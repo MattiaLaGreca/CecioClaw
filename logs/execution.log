@@ -1,0 +1,921 @@
+2026-04-30 19:00:08,497 [INFO] 🚀 Avvio CecioClaw...
+2026-04-30 19:00:08,514 [INFO] ✅ Sistema pronto. In attesa di input...
+2026-04-30 19:00:19,403 [INFO] HTTP Request: POST http://127.0.0.1:1234/v1/chat/completions "HTTP/1.1 200 OK"
+2026-04-30 19:23:25 [INFO] cecioclaw - ============================================================
+2026-04-30 19:23:25 [INFO] cecioclaw - CecioClaw System Starting
+2026-04-30 19:23:25 [INFO] cecioclaw - ============================================================
+2026-04-30 19:23:25 [INFO] cecioclaw - All dependencies available
+2026-04-30 19:23:25 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-04-30 19:23:25 [INFO] cecioclaw - Config loaded and validated
+2026-04-30 19:23:25 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-04-30 19:23:25 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777569805
+2026-04-30 19:23:25 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-04-30 19:23:25 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-04-30 19:23:25 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-04-30 19:23:25 [INFO] cecioclaw - Tools loaded
+2026-04-30 19:23:25 [INFO] cecioclaw - ✅ System ready
+2026-04-30 19:23:51 [ERROR] cecioclaw - Unexpected error: 
+2026-04-30 19:23:54 [INFO] cecioclaw - Interrupted by user
+2026-04-30 19:23:59 [INFO] cecioclaw - ============================================================
+2026-04-30 19:23:59 [INFO] cecioclaw - CecioClaw System Starting
+2026-04-30 19:23:59 [INFO] cecioclaw - ============================================================
+2026-04-30 19:23:59 [INFO] cecioclaw - All dependencies available
+2026-04-30 19:23:59 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-04-30 19:23:59 [INFO] cecioclaw - Config loaded and validated
+2026-04-30 19:23:59 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-04-30 19:23:59 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777569839
+2026-04-30 19:23:59 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-04-30 19:23:59 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-04-30 19:23:59 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-04-30 19:23:59 [INFO] cecioclaw - Tools loaded
+2026-04-30 19:23:59 [INFO] cecioclaw - ✅ System ready
+2026-04-30 19:42:14 [ERROR] cecioclaw - Unexpected error: 
+2026-04-30 19:42:17 [INFO] cecioclaw - Interrupted by user
+2026-04-30 20:44:54 [INFO] cecioclaw - ============================================================
+2026-04-30 20:44:54 [INFO] cecioclaw - CecioClaw System Starting
+2026-04-30 20:44:54 [INFO] cecioclaw - ============================================================
+2026-04-30 20:44:54 [INFO] cecioclaw - All dependencies available
+2026-04-30 20:44:54 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-04-30 20:44:54 [INFO] cecioclaw - Config loaded and validated
+2026-04-30 20:44:54 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-04-30 20:44:54 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777574694
+2026-04-30 20:44:54 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-04-30 20:44:54 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-04-30 20:44:54 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-04-30 20:44:54 [INFO] cecioclaw - Tools loaded
+2026-04-30 20:44:54 [INFO] cecioclaw - ✅ System ready
+2026-04-30 21:06:46 [INFO] cecioclaw.engine - Tool call detected: 
+2026-04-30 21:06:46 [INFO] cecioclaw.engine - Iteration 1: executing tool 
+2026-04-30 21:06:46 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Tool '' not registered
+2026-04-30 23:55:44 [INFO] cecioclaw - ============================================================
+2026-04-30 23:55:44 [INFO] cecioclaw - CecioClaw System Starting
+2026-04-30 23:55:44 [INFO] cecioclaw - ============================================================
+2026-04-30 23:55:44 [INFO] cecioclaw - All dependencies available
+2026-04-30 23:55:44 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-04-30 23:55:44 [INFO] cecioclaw - Config loaded and validated
+2026-04-30 23:55:44 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-04-30 23:55:44 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777586144
+2026-04-30 23:55:44 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-04-30 23:55:44 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-04-30 23:55:44 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-04-30 23:55:44 [INFO] cecioclaw - Tools loaded
+2026-04-30 23:55:44 [INFO] cecioclaw - ✅ System ready
+2026-05-01 00:14:11 [INFO] cecioclaw - ============================================================
+2026-05-01 00:14:11 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 00:14:11 [INFO] cecioclaw - ============================================================
+2026-05-01 00:14:11 [INFO] cecioclaw - All dependencies available
+2026-05-01 00:14:11 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 00:14:11 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 00:14:11 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 00:14:11 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777587251
+2026-05-01 00:14:11 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 00:14:11 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 00:14:11 [INFO] cecioclaw.tools - Loaded 4 tools
+2026-05-01 00:14:11 [INFO] cecioclaw - Tools loaded
+2026-05-01 00:14:11 [INFO] cecioclaw - ✅ System ready
+2026-05-01 00:15:54 [INFO] cecioclaw.engine - Tool call detected: 
+2026-05-01 00:15:54 [INFO] cecioclaw.engine - Iteration 1: executing tool 
+2026-05-01 00:15:54 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Tool '' not registered
+2026-05-01 00:17:26 [INFO] cecioclaw.engine - Tool call detected: 
+2026-05-01 00:17:26 [INFO] cecioclaw.engine - Iteration 1: executing tool 
+2026-05-01 00:17:26 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Tool '' not registered
+2026-05-01 00:17:36 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 00:17:37 [INFO] cecioclaw - Interrupted by user
+2026-05-01 00:17:40 [INFO] cecioclaw - ============================================================
+2026-05-01 00:17:40 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 00:17:40 [INFO] cecioclaw - ============================================================
+2026-05-01 00:17:40 [INFO] cecioclaw - All dependencies available
+2026-05-01 00:17:40 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 00:17:40 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 00:17:40 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 00:17:40 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777587460
+2026-05-01 00:17:40 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 00:17:40 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 00:17:40 [INFO] cecioclaw.tools - Loaded 4 tools
+2026-05-01 00:17:40 [INFO] cecioclaw - Tools loaded
+2026-05-01 00:17:40 [INFO] cecioclaw - ✅ System ready
+2026-05-01 00:17:42 [INFO] cecioclaw.engine - Tool call detected: 
+2026-05-01 00:17:42 [INFO] cecioclaw.engine - Iteration 1: executing tool 
+2026-05-01 00:17:42 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Tool '' not registered
+2026-05-01 00:21:01 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 00:21:03 [INFO] cecioclaw - Interrupted by user
+2026-05-01 00:40:59 [INFO] cecioclaw - ============================================================
+2026-05-01 00:40:59 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 00:40:59 [INFO] cecioclaw - ============================================================
+2026-05-01 00:40:59 [INFO] cecioclaw - All dependencies available
+2026-05-01 00:40:59 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 00:40:59 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 00:40:59 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 00:40:59 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777588859
+2026-05-01 00:40:59 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 00:40:59 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 00:40:59 [ERROR] cecioclaw - Initialization failed: Failed to load tools: 'ToolDispatcher' object has no attribute 'register_tool'
+2026-05-01 00:44:49 [INFO] cecioclaw - ============================================================
+2026-05-01 00:44:49 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 00:44:49 [INFO] cecioclaw - ============================================================
+2026-05-01 00:44:49 [INFO] cecioclaw - All dependencies available
+2026-05-01 00:44:49 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 00:44:49 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 00:44:49 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 00:44:49 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777589089
+2026-05-01 00:44:49 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 00:44:49 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 00:44:49 [INFO] cecioclaw.tools - Loaded 4 tools
+2026-05-01 00:44:49 [INFO] cecioclaw - Tools loaded
+2026-05-01 00:44:49 [INFO] cecioclaw - ✅ System ready
+2026-05-01 00:45:03 [ERROR] cecioclaw.engine - REACT iteration 1 failed: 'ToolDispatcher' object has no attribute 'get_tools_schema'
+2026-05-01 00:48:13 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 00:50:16 [INFO] cecioclaw - Interrupted by user
+2026-05-01 00:50:18 [INFO] cecioclaw - ============================================================
+2026-05-01 00:50:18 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 00:50:18 [INFO] cecioclaw - ============================================================
+2026-05-01 00:50:18 [INFO] cecioclaw - All dependencies available
+2026-05-01 00:50:18 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 00:50:18 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 00:50:18 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 00:50:18 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777589418
+2026-05-01 00:50:18 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 00:50:18 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 00:50:18 [INFO] cecioclaw.tools - Loaded 4 tools
+2026-05-01 00:50:18 [INFO] cecioclaw - Tools loaded
+2026-05-01 00:50:18 [INFO] cecioclaw - ✅ System ready
+2026-05-01 00:50:49 [INFO] cecioclaw.engine - Tool call detected: 
+2026-05-01 00:50:49 [INFO] cecioclaw.engine - Iteration 1: executing tool 
+2026-05-01 00:50:49 [ERROR] cecioclaw.engine - REACT iteration 1 failed: 0
+2026-05-01 09:59:24 [INFO] cecioclaw - ============================================================
+2026-05-01 09:59:24 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 09:59:24 [INFO] cecioclaw - ============================================================
+2026-05-01 09:59:24 [INFO] cecioclaw - All dependencies available
+2026-05-01 09:59:24 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 09:59:24 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 09:59:24 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 09:59:24 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777622364
+2026-05-01 09:59:24 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 09:59:24 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 09:59:24 [INFO] cecioclaw.tools - Loaded 4 tools
+2026-05-01 09:59:24 [INFO] cecioclaw - Tools loaded
+2026-05-01 09:59:24 [INFO] cecioclaw - ✅ System ready
+2026-05-01 16:02:07 [INFO] cecioclaw - ============================================================
+2026-05-01 16:02:07 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 16:02:07 [INFO] cecioclaw - ============================================================
+2026-05-01 16:02:07 [INFO] cecioclaw - All dependencies available
+2026-05-01 16:02:07 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 16:02:07 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 16:02:07 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 16:02:07 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777644127
+2026-05-01 16:02:07 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 16:02:07 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 16:02:07 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 16:02:07 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 16:02:07 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 16:02:07 [INFO] cecioclaw - Tools loaded
+2026-05-01 16:02:07 [INFO] cecioclaw - ✅ System ready
+2026-05-01 16:02:19 [INFO] cecioclaw - ============================================================
+2026-05-01 16:02:19 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 16:02:19 [INFO] cecioclaw - ============================================================
+2026-05-01 16:02:19 [INFO] cecioclaw - All dependencies available
+2026-05-01 16:02:19 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 16:02:19 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 16:02:19 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 16:02:19 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777644139
+2026-05-01 16:02:19 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 16:02:19 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 16:02:19 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 16:02:19 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 16:02:19 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 16:02:19 [INFO] cecioclaw - Tools loaded
+2026-05-01 16:02:19 [INFO] cecioclaw - ✅ System ready
+2026-05-01 16:02:26 [INFO] cecioclaw.engine - Agent focus set to: ciao
+2026-05-01 16:02:39 [INFO] cecioclaw.engine - Agent focus set to: bradibot
+2026-05-01 16:04:31 [INFO] cecioclaw - ============================================================
+2026-05-01 16:04:31 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 16:04:31 [INFO] cecioclaw - ============================================================
+2026-05-01 16:04:31 [INFO] cecioclaw - All dependencies available
+2026-05-01 16:04:31 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 16:04:31 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 16:04:31 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 16:04:31 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777644271
+2026-05-01 16:04:31 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 16:04:31 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 16:04:31 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 16:04:31 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 16:04:31 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 16:04:31 [INFO] cecioclaw - Tools loaded
+2026-05-01 16:04:31 [INFO] cecioclaw - ✅ System ready
+2026-05-01 16:05:39 [INFO] cecioclaw.engine - Agent focus set to: bradibot
+2026-05-01 16:06:28 [INFO] cecioclaw.engine - Agent focus set to: ciao
+2026-05-01 16:07:32 [INFO] cecioclaw.engine - Agent focus set to: BradiBot
+2026-05-01 16:08:26 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 16:08:27 [INFO] cecioclaw - Interrupted by user
+2026-05-01 20:39:57 [INFO] cecioclaw - ============================================================
+2026-05-01 20:39:57 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:39:57 [INFO] cecioclaw - ============================================================
+2026-05-01 20:39:57 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:39:57 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:39:57 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:41:36 [INFO] cecioclaw - ============================================================
+2026-05-01 20:41:36 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:41:36 [INFO] cecioclaw - ============================================================
+2026-05-01 20:41:36 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:41:36 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:41:36 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:44:16 [INFO] cecioclaw - ============================================================
+2026-05-01 20:44:16 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:44:16 [INFO] cecioclaw - ============================================================
+2026-05-01 20:44:16 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:44:16 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:44:16 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:45:12 [INFO] cecioclaw - ============================================================
+2026-05-01 20:45:12 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:45:12 [INFO] cecioclaw - ============================================================
+2026-05-01 20:45:12 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:45:12 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:45:12 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:45:18 [INFO] cecioclaw - ============================================================
+2026-05-01 20:45:18 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:45:18 [INFO] cecioclaw - ============================================================
+2026-05-01 20:45:18 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:45:18 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:45:18 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:45:52 [INFO] cecioclaw - ============================================================
+2026-05-01 20:45:52 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:45:52 [INFO] cecioclaw - ============================================================
+2026-05-01 20:45:52 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:45:52 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:45:52 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:46:18 [INFO] cecioclaw - ============================================================
+2026-05-01 20:46:18 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:46:18 [INFO] cecioclaw - ============================================================
+2026-05-01 20:46:18 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:46:18 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:46:18 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 20:46:18 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 20:46:18 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'get_int'
+2026-05-01 20:54:36 [INFO] cecioclaw - ============================================================
+2026-05-01 20:54:36 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:54:36 [INFO] cecioclaw - ============================================================
+2026-05-01 20:54:36 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:54:36 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:54:36 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 20:56:21 [INFO] cecioclaw - ============================================================
+2026-05-01 20:56:21 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 20:56:21 [INFO] cecioclaw - ============================================================
+2026-05-01 20:56:21 [INFO] cecioclaw - All dependencies available
+2026-05-01 20:56:21 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 20:56:21 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 21:07:18 [INFO] cecioclaw - ============================================================
+2026-05-01 21:07:18 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:07:18 [INFO] cecioclaw - ============================================================
+2026-05-01 21:07:18 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:07:18 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:07:18 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 21:08:48 [INFO] cecioclaw - ============================================================
+2026-05-01 21:08:48 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:08:48 [INFO] cecioclaw - ============================================================
+2026-05-01 21:08:48 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:08:48 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:08:48 [ERROR] cecioclaw - Fatal error: 'default'
+2026-05-01 21:11:26 [INFO] cecioclaw - ============================================================
+2026-05-01 21:11:26 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:11:26 [INFO] cecioclaw - ============================================================
+2026-05-01 21:11:26 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:11:26 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:11:26 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 21:11:26 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 21:11:26 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777662686
+2026-05-01 21:11:26 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 21:11:26 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 21:11:26 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 21:11:26 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 21:11:26 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 21:11:26 [INFO] cecioclaw - Tools loaded
+2026-05-01 21:11:26 [INFO] cecioclaw - ✅ System ready
+2026-05-01 21:12:51 [ERROR] cecioclaw.engine - Input processing failed: 'CecioEngine' object has no attribute 'max_context_chars'
+2026-05-01 21:12:51 [ERROR] cecioclaw - System error: 'CecioEngine' object has no attribute 'max_context_chars'
+2026-05-01 21:19:30 [ERROR] cecioclaw.engine - Input processing failed: 'CecioEngine' object has no attribute 'max_context_chars'
+2026-05-01 21:19:30 [ERROR] cecioclaw - System error: 'CecioEngine' object has no attribute 'max_context_chars'
+2026-05-01 21:19:31 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 21:19:32 [INFO] cecioclaw - Interrupted by user
+2026-05-01 21:19:33 [INFO] cecioclaw - ============================================================
+2026-05-01 21:19:33 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:19:33 [INFO] cecioclaw - ============================================================
+2026-05-01 21:19:33 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:19:33 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:19:33 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 21:19:33 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 21:19:33 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777663173
+2026-05-01 21:19:33 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 21:19:33 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 21:19:33 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 21:19:33 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 21:19:33 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 21:19:33 [INFO] cecioclaw - Tools loaded
+2026-05-01 21:19:33 [INFO] cecioclaw - ✅ System ready
+2026-05-01 21:19:36 [ERROR] cecioclaw.engine - Input processing failed: 'CecioEngine' object has no attribute 'max_context_chars'
+2026-05-01 21:19:36 [ERROR] cecioclaw - System error: 'CecioEngine' object has no attribute 'max_context_chars'
+2026-05-01 21:20:02 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 21:20:02 [INFO] cecioclaw - Interrupted by user
+2026-05-01 21:20:04 [INFO] cecioclaw - ============================================================
+2026-05-01 21:20:04 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:20:04 [INFO] cecioclaw - ============================================================
+2026-05-01 21:20:04 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:20:04 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:20:04 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 21:20:04 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 21:20:04 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777663204
+2026-05-01 21:20:04 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 21:20:04 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 21:20:04 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 21:20:04 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 21:20:04 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 21:20:04 [INFO] cecioclaw - Tools loaded
+2026-05-01 21:20:04 [INFO] cecioclaw - ✅ System ready
+2026-05-01 21:20:05 [INFO] cecioclaw.engine - Rolling session 1777663204
+2026-05-01 21:20:05 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 21:20:05 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 21:20:05 [ERROR] cecioclaw.engine - Session rollover failed: Memory section 'Sessioni Chiuse' not found in BradiBot
+2026-05-01 21:20:05 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Memory section 'Sessioni Chiuse' not found in BradiBot
+2026-05-01 21:23:37 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 21:23:38 [INFO] cecioclaw.engine - Rolling session 1777663204
+2026-05-01 21:23:38 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 21:23:38 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 21:23:38 [ERROR] cecioclaw.engine - Session rollover failed: Memory section 'Sessioni Chiuse' not found in BradiBot
+2026-05-01 21:23:38 [ERROR] cecioclaw.engine - Input processing failed: Memory section 'Sessioni Chiuse' not found in BradiBot
+2026-05-01 21:23:38 [ERROR] cecioclaw - System error: Memory section 'Sessioni Chiuse' not found in BradiBot
+2026-05-01 21:23:39 [INFO] cecioclaw - Interrupted by user
+2026-05-01 21:23:41 [INFO] cecioclaw - ============================================================
+2026-05-01 21:23:41 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:23:41 [INFO] cecioclaw - ============================================================
+2026-05-01 21:23:41 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:23:41 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:23:41 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 21:23:41 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 21:23:41 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777663421
+2026-05-01 21:23:41 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 21:23:41 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 21:23:41 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 21:23:41 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 21:23:41 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 21:23:41 [INFO] cecioclaw - Tools loaded
+2026-05-01 21:23:41 [INFO] cecioclaw - ✅ System ready
+2026-05-01 21:23:42 [INFO] cecioclaw.engine - Rolling session 1777663421
+2026-05-01 21:23:42 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 21:23:42 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 21:23:42 [ERROR] cecioclaw.engine - Session rollover failed: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Sessioni Chiuse', 'Generale'}
+2026-05-01 21:23:42 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Sessioni Chiuse', 'Generale'}
+2026-05-01 21:38:13 [INFO] cecioclaw.engine - Rolling session 1777663421
+2026-05-01 21:38:13 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 21:38:13 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 21:38:13 [ERROR] cecioclaw.engine - Session rollover failed: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Sessioni Chiuse', 'Generale'}
+2026-05-01 21:38:13 [ERROR] cecioclaw.engine - Input processing failed: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Sessioni Chiuse', 'Generale'}
+2026-05-01 21:38:13 [ERROR] cecioclaw - System error: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Sessioni Chiuse', 'Generale'}
+2026-05-01 21:38:14 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 21:38:15 [INFO] cecioclaw - Interrupted by user
+2026-05-01 21:38:17 [INFO] cecioclaw - ============================================================
+2026-05-01 21:38:17 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 21:38:17 [INFO] cecioclaw - ============================================================
+2026-05-01 21:38:17 [INFO] cecioclaw - All dependencies available
+2026-05-01 21:38:17 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 21:38:17 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 21:38:17 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 21:38:17 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777664297
+2026-05-01 21:38:17 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 21:38:17 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 21:38:17 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 21:38:17 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 21:38:17 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 21:38:17 [INFO] cecioclaw - Tools loaded
+2026-05-01 21:38:17 [INFO] cecioclaw - ✅ System ready
+2026-05-01 21:38:19 [INFO] cecioclaw.engine - Rolling session 1777664297
+2026-05-01 21:38:19 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 21:38:19 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 21:38:19 [ERROR] cecioclaw.engine - Session rollover failed: object NoneType can't be used in 'await' expression
+2026-05-01 21:38:19 [ERROR] cecioclaw.engine - REACT iteration 1 failed: object NoneType can't be used in 'await' expression
+2026-05-01 22:05:27 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 22:05:28 [INFO] cecioclaw - Interrupted by user
+2026-05-01 22:05:29 [INFO] cecioclaw - ============================================================
+2026-05-01 22:05:29 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 22:05:29 [INFO] cecioclaw - ============================================================
+2026-05-01 22:05:29 [INFO] cecioclaw - All dependencies available
+2026-05-01 22:05:29 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 22:05:29 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 22:05:29 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 22:05:29 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777665929
+2026-05-01 22:05:29 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 22:05:29 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 22:05:29 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 22:05:29 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 22:05:29 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 22:05:29 [INFO] cecioclaw - Tools loaded
+2026-05-01 22:05:29 [INFO] cecioclaw - ✅ System ready
+2026-05-01 22:05:31 [INFO] cecioclaw.engine - Rolling session 1777665929
+2026-05-01 22:05:31 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 22:05:31 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 22:05:31 [ERROR] cecioclaw.engine - Session rollover failed: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Generale', 'Sessioni Chiuse'}
+2026-05-01 22:05:31 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Invalid section 'Sessioni Chiuse (non promosse)'. Valid: {'Generale', 'Sessioni Chiuse'}
+2026-05-01 22:12:50 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 22:12:50 [INFO] cecioclaw - Interrupted by user
+2026-05-01 22:12:52 [INFO] cecioclaw - ============================================================
+2026-05-01 22:12:52 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 22:12:52 [INFO] cecioclaw - ============================================================
+2026-05-01 22:12:52 [INFO] cecioclaw - All dependencies available
+2026-05-01 22:12:52 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 22:12:52 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 22:12:52 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 22:12:52 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777666372
+2026-05-01 22:12:52 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 22:12:52 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 22:12:52 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 22:12:52 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 22:12:52 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 22:12:52 [INFO] cecioclaw - Tools loaded
+2026-05-01 22:12:52 [INFO] cecioclaw - ✅ System ready
+2026-05-01 22:12:53 [INFO] cecioclaw.engine - Rolling session 1777666372
+2026-05-01 22:12:53 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 22:12:53 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 22:12:53 [ERROR] cecioclaw.engine - Session rollover failed: object NoneType can't be used in 'await' expression
+2026-05-01 22:12:53 [ERROR] cecioclaw.engine - REACT iteration 1 failed: object NoneType can't be used in 'await' expression
+2026-05-01 22:12:54 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 22:13:01 [INFO] cecioclaw - Interrupted by user
+2026-05-01 22:24:54 [INFO] cecioclaw - ============================================================
+2026-05-01 22:24:54 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 22:24:54 [INFO] cecioclaw - ============================================================
+2026-05-01 22:24:54 [INFO] cecioclaw - All dependencies available
+2026-05-01 22:24:54 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 22:24:54 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 22:24:54 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 22:24:54 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777667094
+2026-05-01 22:24:54 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 22:24:54 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 22:24:54 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 22:24:54 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 22:24:54 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 22:24:54 [INFO] cecioclaw - Tools loaded
+2026-05-01 22:24:54 [INFO] cecioclaw - ✅ System ready
+2026-05-01 22:24:56 [INFO] cecioclaw.engine - Rolling session 1777667094
+2026-05-01 22:24:56 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 22:24:56 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 22:24:56 [ERROR] cecioclaw.engine - Session rollover failed: Invalid section 'Sessioni Chiuse'. Valid: {'Generale', 'Sessioni Chiuse (non promosse)'}
+2026-05-01 22:24:56 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Invalid section 'Sessioni Chiuse'. Valid: {'Generale', 'Sessioni Chiuse (non promosse)'}
+2026-05-01 22:25:13 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 22:25:14 [INFO] cecioclaw - Interrupted by user
+2026-05-01 22:25:15 [INFO] cecioclaw - ============================================================
+2026-05-01 22:25:15 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 22:25:15 [INFO] cecioclaw - ============================================================
+2026-05-01 22:25:15 [INFO] cecioclaw - All dependencies available
+2026-05-01 22:25:15 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 22:25:15 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 22:25:15 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 22:25:15 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777667115
+2026-05-01 22:25:15 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 22:25:15 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 22:25:15 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 22:25:15 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 22:25:15 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 22:25:15 [INFO] cecioclaw - Tools loaded
+2026-05-01 22:25:15 [INFO] cecioclaw - ✅ System ready
+2026-05-01 22:25:16 [INFO] cecioclaw.engine - Rolling session 1777667115
+2026-05-01 22:25:16 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 22:25:16 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 22:25:16 [INFO] cecioclaw.engine - New session started: 1777667116
+2026-05-01 22:56:17 [INFO] cecioclaw.engine - Rolling session 1777667116
+2026-05-01 22:56:17 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 22:56:17 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 22:56:17 [INFO] cecioclaw.engine - New session started: 1777668977
+2026-05-01 22:56:26 [INFO] cecioclaw.engine - Rolling session 1777668977
+2026-05-01 22:56:26 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-01 22:56:26 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-01 22:56:26 [INFO] cecioclaw.engine - New session started: 1777668986
+2026-05-01 23:09:05 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:09:06 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:09:08 [INFO] cecioclaw - ============================================================
+2026-05-01 23:09:08 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:09:08 [INFO] cecioclaw - ============================================================
+2026-05-01 23:09:08 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:09:08 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:09:08 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:09:08 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:09:08 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777669748
+2026-05-01 23:09:08 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:09:08 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:09:08 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:09:08 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:09:08 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:09:08 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:09:08 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:10:32 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:10:33 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:10:36 [INFO] cecioclaw - ============================================================
+2026-05-01 23:10:36 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:10:36 [INFO] cecioclaw - ============================================================
+2026-05-01 23:10:36 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:10:36 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:10:36 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:10:36 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:10:36 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777669836
+2026-05-01 23:10:36 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:10:36 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:10:36 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:10:36 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:10:36 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:10:36 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:10:36 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:17:32 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:17:33 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:17:34 [INFO] cecioclaw - ============================================================
+2026-05-01 23:17:34 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:17:34 [INFO] cecioclaw - ============================================================
+2026-05-01 23:17:34 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:17:34 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:17:34 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:17:34 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:17:34 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777670254
+2026-05-01 23:17:34 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:17:34 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:17:34 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:17:34 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:17:34 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:17:34 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:17:34 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:31:06 [INFO] cecioclaw - ============================================================
+2026-05-01 23:31:06 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:31:06 [INFO] cecioclaw - ============================================================
+2026-05-01 23:31:06 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:31:06 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:31:06 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:31:06 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:31:06 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777671066
+2026-05-01 23:31:06 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:31:06 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:31:06 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:31:06 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:31:06 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:31:06 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:31:06 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:31:47 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:31:48 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:31:53 [INFO] cecioclaw - ============================================================
+2026-05-01 23:31:53 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:31:53 [INFO] cecioclaw - ============================================================
+2026-05-01 23:31:53 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:31:53 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:31:53 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:31:53 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:31:53 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777671113
+2026-05-01 23:31:53 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:31:53 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:31:53 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:31:53 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:31:53 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:31:53 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:31:53 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:32:06 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:32:07 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:32:08 [INFO] cecioclaw - ============================================================
+2026-05-01 23:32:08 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:32:08 [INFO] cecioclaw - ============================================================
+2026-05-01 23:32:08 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:32:08 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:32:08 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:32:08 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:32:08 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777671128
+2026-05-01 23:32:08 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:32:08 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:32:08 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:32:08 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:32:08 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:32:08 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:32:08 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:33:03 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:33:03 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:33:06 [INFO] cecioclaw - ============================================================
+2026-05-01 23:33:06 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:33:06 [INFO] cecioclaw - ============================================================
+2026-05-01 23:33:06 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:33:06 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:33:06 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:33:06 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:33:06 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777671186
+2026-05-01 23:33:06 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:33:06 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:33:06 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:33:06 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:33:06 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:33:06 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:33:06 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:33:15 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:33:16 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:35:50 [INFO] cecioclaw - ============================================================
+2026-05-01 23:35:50 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:35:50 [INFO] cecioclaw - ============================================================
+2026-05-01 23:35:50 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:35:50 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:35:50 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:35:50 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:35:50 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777671350
+2026-05-01 23:35:50 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:35:50 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:35:50 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:35:50 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:35:50 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:35:50 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:35:50 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:40:58 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:40:58 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:41:00 [INFO] cecioclaw - ============================================================
+2026-05-01 23:41:00 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:41:00 [INFO] cecioclaw - ============================================================
+2026-05-01 23:41:00 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:41:00 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:41:00 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:41:00 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:41:00 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777671660
+2026-05-01 23:41:00 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:41:00 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:41:00 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:41:00 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:41:00 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:41:00 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:41:00 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:41:10 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:41:11 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:46:57 [INFO] cecioclaw - ============================================================
+2026-05-01 23:46:57 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:46:57 [INFO] cecioclaw - ============================================================
+2026-05-01 23:46:57 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:46:57 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:46:57 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:46:57 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:46:57 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672017
+2026-05-01 23:46:57 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:46:57 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:46:57 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:46:57 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:46:57 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:46:57 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:46:57 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:50:19 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:50:20 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:50:22 [INFO] cecioclaw - ============================================================
+2026-05-01 23:50:22 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:50:22 [INFO] cecioclaw - ============================================================
+2026-05-01 23:50:22 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:50:22 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:50:22 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:50:22 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:50:22 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672222
+2026-05-01 23:50:22 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:50:22 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:50:22 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:50:22 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:50:22 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:50:22 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:50:22 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:54:44 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:54:45 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:54:51 [INFO] cecioclaw - ============================================================
+2026-05-01 23:54:51 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:54:51 [INFO] cecioclaw - ============================================================
+2026-05-01 23:54:51 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:54:51 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:54:51 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:54:51 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:54:51 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672491
+2026-05-01 23:54:51 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:54:51 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:54:51 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:54:51 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:54:51 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:54:51 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:54:51 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:54:59 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:54:59 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:55:46 [INFO] cecioclaw - ============================================================
+2026-05-01 23:55:46 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:55:46 [INFO] cecioclaw - ============================================================
+2026-05-01 23:55:46 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:55:46 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:55:46 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:55:46 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:55:46 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672546
+2026-05-01 23:55:46 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:55:46 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:55:46 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:55:46 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:55:46 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:55:46 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:55:46 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:55:53 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:55:53 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:57:24 [INFO] cecioclaw - ============================================================
+2026-05-01 23:57:24 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:57:24 [INFO] cecioclaw - ============================================================
+2026-05-01 23:57:24 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:57:24 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:57:24 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:57:24 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:57:24 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672644
+2026-05-01 23:57:24 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:57:24 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:57:24 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:57:24 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:57:24 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:57:24 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:57:24 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:58:45 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:58:46 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:58:48 [INFO] cecioclaw - ============================================================
+2026-05-01 23:58:48 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:58:48 [INFO] cecioclaw - ============================================================
+2026-05-01 23:58:48 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:58:48 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:58:48 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:58:48 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:58:48 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672728
+2026-05-01 23:58:48 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:58:48 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:58:48 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:58:48 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:58:48 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:58:48 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:58:48 [INFO] cecioclaw - ✅ System ready
+2026-05-01 23:59:53 [ERROR] cecioclaw - Unexpected error: 
+2026-05-01 23:59:53 [INFO] cecioclaw - Interrupted by user
+2026-05-01 23:59:55 [INFO] cecioclaw - ============================================================
+2026-05-01 23:59:55 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-01 23:59:55 [INFO] cecioclaw - ============================================================
+2026-05-01 23:59:55 [INFO] cecioclaw - All dependencies available
+2026-05-01 23:59:55 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-01 23:59:55 [INFO] cecioclaw - Config loaded and validated
+2026-05-01 23:59:55 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-01 23:59:55 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672795
+2026-05-01 23:59:55 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-01 23:59:55 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-01 23:59:55 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-01 23:59:55 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-01 23:59:55 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-01 23:59:55 [INFO] cecioclaw - Tools loaded
+2026-05-01 23:59:55 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:00:19 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:00:19 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:00:22 [INFO] cecioclaw - ============================================================
+2026-05-02 00:00:22 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:00:22 [INFO] cecioclaw - ============================================================
+2026-05-02 00:00:22 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:00:22 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:00:22 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:00:22 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:00:22 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672822
+2026-05-02 00:00:22 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:00:22 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:00:22 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:00:22 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:00:22 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:00:22 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:00:22 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:00:36 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:00:36 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:00:37 [INFO] cecioclaw - ============================================================
+2026-05-02 00:00:37 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:00:37 [INFO] cecioclaw - ============================================================
+2026-05-02 00:00:37 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:00:37 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:00:37 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:00:37 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:00:37 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672837
+2026-05-02 00:00:37 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:00:37 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:00:37 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:00:37 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:00:37 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:00:37 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:00:37 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:00:49 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:00:50 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:00:51 [INFO] cecioclaw - ============================================================
+2026-05-02 00:00:51 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:00:51 [INFO] cecioclaw - ============================================================
+2026-05-02 00:00:51 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:00:51 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:00:51 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:00:51 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:00:51 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777672851
+2026-05-02 00:00:51 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:00:51 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:00:51 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:00:51 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:00:51 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:00:51 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:00:51 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:04:33 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:04:34 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:04:35 [INFO] cecioclaw - ============================================================
+2026-05-02 00:04:35 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:04:35 [INFO] cecioclaw - ============================================================
+2026-05-02 00:04:35 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:04:35 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:04:35 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:04:35 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:04:35 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777673075
+2026-05-02 00:04:35 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:04:35 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:04:35 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:04:35 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:04:35 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:04:35 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:04:35 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:08:31 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:08:32 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:08:37 [INFO] cecioclaw - ============================================================
+2026-05-02 00:08:37 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:08:37 [INFO] cecioclaw - ============================================================
+2026-05-02 00:08:37 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:08:37 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:08:37 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:08:37 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:08:37 [INFO] cecioclaw.engine - Engine initialized with agent: , session: 1777673317
+2026-05-02 00:08:37 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:08:37 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:08:37 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:08:37 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:08:37 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:08:37 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:08:37 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:08:41 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:08:42 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:08:44 [INFO] cecioclaw - ============================================================
+2026-05-02 00:08:44 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:08:44 [INFO] cecioclaw - ============================================================
+2026-05-02 00:08:44 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:08:44 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:08:44 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:08:44 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:08:44 [INFO] cecioclaw.engine - Engine initialized with agent: , session: 1777673324
+2026-05-02 00:08:44 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:08:44 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:08:44 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:08:44 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:08:44 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:08:44 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:08:44 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:08:51 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:08:51 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:08:52 [INFO] cecioclaw - ============================================================
+2026-05-02 00:08:52 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:08:52 [INFO] cecioclaw - ============================================================
+2026-05-02 00:08:52 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:08:52 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:08:52 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:08:52 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:08:52 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777673332
+2026-05-02 00:08:52 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:08:52 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:08:52 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:08:52 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:08:52 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:08:52 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:08:52 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:39:02 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:39:02 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:39:04 [INFO] cecioclaw - ============================================================
+2026-05-02 00:39:04 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:39:04 [INFO] cecioclaw - ============================================================
+2026-05-02 00:39:04 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:39:04 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:39:04 [ERROR] cecioclaw - Fatal error: Configurazione non valida:
+  - providers.lm_studio.models.lm_studio_default.provider: provider dichiarato '', ma il modello è sotto 'lm_studio'
+  - agents.BradiBot.config.gate_shell_commands: tipo non valido: atteso bool, trovato str con valore ''
+2026-05-02 00:46:29 [INFO] cecioclaw - ============================================================
+2026-05-02 00:46:29 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:46:29 [INFO] cecioclaw - ============================================================
+2026-05-02 00:46:29 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:46:29 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:46:29 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:46:29 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:46:29 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777675589
+2026-05-02 00:46:29 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:46:29 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:46:29 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:46:29 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:46:29 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:46:29 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:46:29 [INFO] cecioclaw - ✅ System ready
+2026-05-02 00:46:45 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 00:46:45 [INFO] cecioclaw - Interrupted by user
+2026-05-02 00:47:03 [INFO] cecioclaw - ============================================================
+2026-05-02 00:47:03 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 00:47:03 [INFO] cecioclaw - ============================================================
+2026-05-02 00:47:03 [INFO] cecioclaw - All dependencies available
+2026-05-02 00:47:03 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 00:47:03 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 00:47:03 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 00:47:03 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777675623
+2026-05-02 00:47:03 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 00:47:03 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 00:47:03 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 00:47:03 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 00:47:03 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 00:47:03 [INFO] cecioclaw - Tools loaded
+2026-05-02 00:47:03 [INFO] cecioclaw - ✅ System ready
+2026-05-02 01:08:02 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 01:08:05 [INFO] cecioclaw - Interrupted by user

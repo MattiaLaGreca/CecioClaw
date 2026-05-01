@@ -1,0 +1,15 @@
+Config scartata
+================
+Originale: C:\Users\matti\Desktop\CecioClaw\config.yaml
+Salvata in: C:\Users\matti\Desktop\CecioClaw\config.yaml.incompatible.20260502_003904
+Timestamp: 2026-05-02T00:39:04
+
+Debug originale:
+path=C:\Users\matti\Desktop\CecioClaw\config.yaml, size=5379 bytes, mtime=2026-05-02T00:11:26, sha256=18aa56c7e256207c
+
+Motivo:
+Errore validazione schema nel config primario 'C:\Users\matti\Desktop\CecioClaw\config.yaml'.
+Configurazione non valida:
+  - providers.lm_studio.models.Qwen3.6-35b-reasoning.id: ID modello duplicato 'qwen3.6-35b-a3b'; già usato in providers.lm_studio.models.Qwen3.6-35b-general
+  - providers.lm_studio.models.Qwen3.6-35b-reasoning-thinking.id: ID modello duplicato 'qwen3.6-35b-a3b'; già usato in providers.lm_studio.models.Qwen3.6-35b-general
+  - providers.lm_studio.models.Qwen3.6-27b-reasoning-thinking.id: ID modello duplicato 'qwen3.6-27b'; già usato in providers.lm_studio.models.Qwen3.6-27b-general

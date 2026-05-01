@@ -1,0 +1,13 @@
+Config scartata
+================
+Originale: C:\Users\matti\Desktop\CecioClaw\config.yaml
+Salvata in: C:\Users\matti\Desktop\CecioClaw\config.yaml.incompatible.20260502_004703
+Timestamp: 2026-05-02T00:47:03
+
+Debug originale:
+path=C:\Users\matti\Desktop\CecioClaw\config.yaml, size=7052 bytes, mtime=2026-05-02T00:46:56, sha256=759e82dc754c8f65
+
+Motivo:
+Errore validazione schema nel config primario 'C:\Users\matti\Desktop\CecioClaw\config.yaml'.
+Configurazione non valida:
+  - providers.lm_studio.models.Qwen3.6-35b-reasoning.temperature: tipo non valido: atteso float, trovato int con valore 1

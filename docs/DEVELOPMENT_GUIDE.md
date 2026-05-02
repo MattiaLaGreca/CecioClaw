@@ -2,7 +2,7 @@
 
 ## Struttura Presente
 
-```
+```txt
 CecioClaw/
 ├── core/                          # Core system
 │   ├── exceptions.py             # Custom exception hierarchy ✅
@@ -60,6 +60,7 @@ await dispatcher.register_tool(
 ### 3. Implementare Tool Reali
 
 #### web_search (attualmente mock)
+
 ```python
 async def _web_search(self, args: List[str], agent: str) -> str:
     """Implementare ricerca web reale."""
@@ -70,6 +71,7 @@ async def _web_search(self, args: List[str], agent: str) -> str:
 ```
 
 #### _summarize_session (attualmente mock)
+
 ```python
 async def _summarize_session(self, args: List[str], agent: str) -> str:
     """Implementare riassunto reale con LM Studio."""
@@ -100,6 +102,7 @@ async def telegram_start():
 ## API Interne
 
 ### CecioEngine
+
 ```python
 # Setup
 config = Config(Path("config.yaml"))
@@ -116,6 +119,7 @@ await engine._auto_roll_session(dispatcher, memory_mgr)
 ```
 
 ### ToolDispatcher
+
 ```python
 dispatcher = ToolDispatcher(engine)
 await dispatcher.load_tools()
@@ -138,6 +142,7 @@ tools_schema = dispatcher.get_tools_schema()
 ```
 
 ### MemoryManager
+
 ```python
 memory_mgr = MemoryManager(Path("agents"))
 
@@ -161,6 +166,7 @@ profile = memory_mgr.read_user_profile(user_id)
 ```
 
 ### LoggerManager
+
 ```python
 from core.logger import LoggerManager
 
@@ -175,6 +181,7 @@ logger.error("...")
 ```
 
 ### Config
+
 ```python
 config = Config(Path("config.yaml"))
 
@@ -190,6 +197,7 @@ config.validate()  # Lancia ConfigError se invalido
 ## Pattern Comuni
 
 ### Async Tool Implementation
+
 ```python
 async def my_tool(args: List[str], agent: str) -> str:
     try:
@@ -214,6 +222,7 @@ async def my_tool(args: List[str], agent: str) -> str:
 ```
 
 ### Error Handling
+
 ```python
 from core.exceptions import *
 
@@ -237,17 +246,20 @@ except CecioException as e:
 ## Testing
 
 ### Syntax Check
+
 ```bash
 cd CecioClaw
 python -m py_compile core/*.py tools/*.py memory/*.py main.py
 ```
 
 ### Import Check
+
 ```bash
 python -c "from main import *; print('Imports OK')"
 ```
 
 ### Basic Run
+
 ```bash
 python main.py
 # Testare comandi: /status, /agent BradiBot, /search test
@@ -288,4 +300,4 @@ cat agents/BradiBot/memory.md
 
 ---
 
-**Pronto per feature development! 🚀**
+### Pronto per feature development! 🚀

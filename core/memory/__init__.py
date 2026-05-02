@@ -1,5 +1,5 @@
 """Memory management modules."""
 
-from .manager import MemoryManager
+from .memory_manager import MemoryManager
 
 __all__ = ["MemoryManager"]

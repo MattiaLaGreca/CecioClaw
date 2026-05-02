@@ -31,6 +31,11 @@ class ConfigValidator:
                 return
             if value is None:
                 return
+            
+            # Permetti int dove ci si aspetta float (YAML parserebbe 1.0 come float, ma 1 come int)
+            if expected_type in (float,) and isinstance(value, int):
+                return  # int è un sotto-tipo accettabile di float qui
+            
             if not isinstance(value, expected_type):
                 add(
                     path,

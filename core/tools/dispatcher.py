@@ -9,7 +9,7 @@ from logging import getLogger
 from dataclasses import dataclass
 from importlib import import_module
 
-from core.exceptions import ToolExecutionError, ValidationError
+from core.common.exceptions import ToolExecutionError, ValidationError
 
 logger = getLogger("cecioclaw.tools")
 

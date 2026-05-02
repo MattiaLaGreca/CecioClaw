@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Tuple, Optional
 from logging import getLogger
 
-from core.exceptions import MemoryError, ValidationError
+from core.common.exceptions import MemoryError, ValidationError
 
 logger = getLogger("cecioclaw.memory")
 

@@ -8,7 +8,8 @@ import logging
 import shutil
 import hashlib
 
-from .schema import ConfigError, CONFIG_SCHEMA
+from .schema import CONFIG_SCHEMA
+from core.common import ConfigError
 
 logger = logging.getLogger(__name__)
 

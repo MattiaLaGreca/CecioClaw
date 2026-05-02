@@ -154,8 +154,3 @@ CONFIG_SCHEMA = {
         }
     }
 }
-
-
-class ConfigError(Exception):
-    """Raised for configuration validation failures."""
-    pass

@@ -1,6 +1,6 @@
 """Core CecioClaw modules."""
 
-from .exceptions import (
+from .common.exceptions import (
     CecioException,
     ConfigError,
     EngineError,
@@ -11,8 +11,8 @@ from .exceptions import (
     LMStudioError,
 )
 
-from .config import ConfigManager
-from .logger import LoggerManager
+from core.config.config_manager import ConfigManager
+from .common.logger import LoggerManager
 from .engine import CecioEngine
 
 __all__ = [

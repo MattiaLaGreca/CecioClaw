@@ -2,11 +2,13 @@
 
 import yaml
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from datetime import datetime
 import logging
 import shutil
 import hashlib
+
+from .schema import ConfigError, CONFIG_SCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -163,33 +165,57 @@ class ConfigBackupManager:
             )
             return None
 
-    def _try_restore_backup(self, bak_path: Path) -> bool:
-        """Tenta di ripristinare il config da un backup. Restituisce True se riuscito."""
+    def try_restore_backup(self, bak_path: Path) -> Optional[Dict[str, Any]]:
+        """Tenta di ripristinare il config da un backup.
+
+        Restituisce i dati del backup se il file esiste e il parsing YAML ha successo,
+        altrimenti None. La validazione dello schema viene eseguita dal chiamante.
+        """
         logger.info("Tentativo di ripristino dal backup '%s'...", bak_path)
 
         if not bak_path.exists():
             logger.warning("File di backup non trovato: '%s'.", bak_path)
-            return False
+            return None
 
         logger.debug("Backup trovato: %s", self._file_debug_info(bak_path))
 
         try:
             restored_data = self._load_yaml(bak_path)
+            logger.info("Backup '%s' caricato con successo (%d bytes).",
+                        bak_path, len(yaml.dump(restored_data)))
+            return restored_data
+
         except ConfigError as e:
-            reason = f"Backup non caricabile/parsing YAML fallito.\nBackup: {bak_path}\nErrore: {e}"
+            reason = (f"Backup non caricabile/parsing YAML fallito.\n"
+                      f"Backup: {bak_path}\nErrore: {e}")
             logger.error(reason)
-            self._save_discarded_config(bak_path, None, label="incompatible_backup", reason=reason)
+            self._save_discarded_config(bak_path, None,
+                                        label="incompatible_backup", reason=reason)
+            return None
+
+    def validate_against_schema(self, data: Dict[str, Any]) -> bool:
+        """Valida i dati contro CONFIG_SCHEMA usando ConfigValidator.
+
+        Restituisce True se valido, False altrimenti. Usa import locale
+        per evitare circular dependency con __init__.py.
+        """
+        try:
+            from .validator import ConfigValidator
+        except ImportError as e:
+            logger.error("Impossibile importare ConfigValidator: %s", e)
             return False
 
         try:
-            from .validator import ConfigValidator  # noqa — import locale per evitare cicli
-        except ImportError:
-            pass  # Il validator verrà importato dal chiamante
+            validator = ConfigValidator()
+            validator.validate(data)
+            return True
+        except ConfigError as e:
+            logger.warning("Backup non valido secondo schema: %s", e)
+            return False
 
-        raise NotImplementedError(
-            "_try_restore_backup richiede l'accesso al validator. "
-            "Usare _ensure_integrity() invece."
-        )
+    def _ensure_integrity(self):
+        """Placeholder — l'implementazione completa è in ConfigManager._ensure_integrity()."""
+        pass
 
     def _generate_template(self) -> None:
         """Writes a clean, commented YAML template derived directly from CONFIG_SCHEMA."""
@@ -201,11 +227,13 @@ class ConfigBackupManager:
                 return '""'
             return f'"{raw}"' if isinstance(raw, str) else repr(raw)
 
+        # ── Global Settings ──
         lines.append("# ── Global Settings ──")
         for key, field in CONFIG_SCHEMA["global"].items():
             val = _fmt(field)
             lines.append(f'{key}: {val} # {field["desc"]}')
 
+        # ── Providers ──
         lines.append("\n# ── Providers ──")
         lines.append(f"# {CONFIG_SCHEMA['providers']['desc']}")
         lines.append("providers:")
@@ -215,11 +243,38 @@ class ConfigBackupManager:
             lines.append(f"    {k}: {val} # {v.get('desc', '')}")
 
         lines.append("    models:")
-        lines.append("# Definisce i modelli disponibili in questo provider.")
+        lines.append(f"      # {CONFIG_SCHEMA['providers']['models_section']['desc']}")
         lines.append("      lm_studio_default:")
         for k, v in CONFIG_SCHEMA["providers"]["models_section"]["model_fields"].items():
             val = _fmt(v)
             lines.append(f"        {k}: {val} # {v.get('desc', '')}")
+
+        # OpenRouter provider (from legacy code)
+        lines.append("\n  openrouter:")
+        lines.append('    type: "openai_compatible"')
+        lines.append('    base_url: "https://openrouter.ai/api/v1"')
+        lines.append('    api_key: "" # Inserisci la tua chiave qui')
+        lines.append("    models:")
+        lines.append("      openrouter_default:")
+        lines.append('        provider: "openrouter"')
+        lines.append('        id: ""')
+
+        # ── Agents Config ──
+        lines.append("\n# ── Agents Config ──")
+        lines.append(f"# {CONFIG_SCHEMA['agents']['desc']}")
+        lines.append("agents:")
+        lines.append("  BradiBot:")
+        lines.append("    config:")
+        for k, v in CONFIG_SCHEMA["agents"]["agent_fields"]["config"].items():
+            val = _fmt(v)
+            lines.append(f"      {k}: {val} # {v.get('desc', '')}")
+        lines.append("    models:")
+        for k, v in CONFIG_SCHEMA["agents"]["agent_fields"]["models"].items():
+            val = _fmt(v)
+            lines.append(f"      {k}: {val} # {v.get('desc', '')}")
+        lines.append("    tools:")
+        lines.append('      - name: "web_search"')
+        lines.append('        gate_after_use: true # Richiede approvazione dopo l\'uso')
 
         with open(self.path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))

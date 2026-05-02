@@ -919,3 +919,62 @@
 2026-05-02 00:47:03 [INFO] cecioclaw - ✅ System ready
 2026-05-02 01:08:02 [ERROR] cecioclaw - Unexpected error: 
 2026-05-02 01:08:05 [INFO] cecioclaw - Interrupted by user
+2026-05-02 02:21:19 [INFO] cecioclaw - ============================================================
+2026-05-02 02:21:19 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 02:21:19 [INFO] cecioclaw - ============================================================
+2026-05-02 02:21:19 [INFO] cecioclaw - All dependencies available
+2026-05-02 02:21:19 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 02:21:19 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 02:21:19 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 02:21:19 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777681279
+2026-05-02 02:21:19 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 02:21:19 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 02:21:19 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 02:21:19 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 02:21:19 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 02:21:19 [INFO] cecioclaw - Tools loaded
+2026-05-02 02:21:19 [INFO] cecioclaw - ✅ System ready
+2026-05-02 02:21:26 [INFO] cecioclaw.engine - Rolling session 1777681279
+2026-05-02 02:21:26 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-02 02:21:26 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-02 02:21:26 [INFO] cecioclaw.engine - New session started: 1777681286
+2026-05-02 02:21:56 [INFO] cecioclaw.engine - Rolling session 1777681286
+2026-05-02 02:21:56 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-02 02:21:56 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-02 02:21:56 [INFO] cecioclaw.engine - New session started: 1777681316
+2026-05-02 02:21:58 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 02:21:58 [INFO] cecioclaw - Interrupted by user
+2026-05-02 02:22:00 [INFO] cecioclaw - ============================================================
+2026-05-02 02:22:00 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 02:22:00 [INFO] cecioclaw - ============================================================
+2026-05-02 02:22:00 [INFO] cecioclaw - All dependencies available
+2026-05-02 02:22:00 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 02:22:00 [ERROR] cecioclaw - Fatal error: Configurazione non valida:
+  - default_agent: campo obbligatorio mancante
+  - providers: campo mancante o non valido: atteso dizionario
+  - agents: campo mancante o non valido: atteso dizionario
+2026-05-02 10:18:42 [INFO] cecioclaw - ============================================================
+2026-05-02 10:18:42 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-02 10:18:42 [INFO] cecioclaw - ============================================================
+2026-05-02 10:18:42 [INFO] cecioclaw - All dependencies available
+2026-05-02 10:18:42 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-02 10:18:42 [INFO] cecioclaw - Config loaded and validated
+2026-05-02 10:18:42 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-02 10:18:42 [INFO] cecioclaw.engine - Engine initialized with agent: BradiBot, session: 1777709922
+2026-05-02 10:18:42 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-02 10:18:42 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-02 10:18:42 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-02 10:18:42 [INFO] cecioclaw.tools - Loaded tool: _summarize_session
+2026-05-02 10:18:42 [INFO] cecioclaw.tools - Loaded 2 tools
+2026-05-02 10:18:42 [INFO] cecioclaw - Tools loaded
+2026-05-02 10:18:42 [INFO] cecioclaw - ✅ System ready
+2026-05-02 10:19:06 [INFO] cecioclaw.engine - Rolling session 1777709922
+2026-05-02 10:19:06 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-02 10:19:06 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-02 10:19:06 [INFO] cecioclaw.engine - New session started: 1777709946
+2026-05-02 10:19:30 [INFO] cecioclaw.engine - Rolling session 1777709946
+2026-05-02 10:19:30 [INFO] cecioclaw.tools.summarize_session - Session summarization executed by BradiBot
+2026-05-02 10:19:30 [INFO] cecioclaw.tools - Tool executed: _summarize_session by BradiBot
+2026-05-02 10:19:30 [INFO] cecioclaw.engine - New session started: 1777709970
+2026-05-02 10:20:02 [ERROR] cecioclaw - Unexpected error: 
+2026-05-02 10:20:02 [INFO] cecioclaw - Interrupted by user

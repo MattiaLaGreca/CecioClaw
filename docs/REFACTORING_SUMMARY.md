@@ -151,7 +151,7 @@
 
 ### Dependency Flow
 
-```
+```txt
 main.py
   ├─ Config (core/config.py)
   ├─ LoggerManager (core/logger.py)

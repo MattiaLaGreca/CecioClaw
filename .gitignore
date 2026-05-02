@@ -1,6 +1,9 @@
 config.yaml.bak
+config.bak
 core/config/__pycache__/validator.cpython-312.pyc
 core/config/__pycache__/schema.cpython-312.pyc
 core/config/__pycache__/normalizer.cpython-312.pyc
 core/config/__pycache__/backup_manager.cpython-312.pyc
 core/config/__pycache__/__init__.cpython-312.pyc
+logs/
+sessions/

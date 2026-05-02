@@ -11,7 +11,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from logging import getLogger
 
 from core.config import ConfigManager
-from core.exceptions import EngineError, LMStudioError, SessionError, ValidationError
+from core.common.exceptions import EngineError, LMStudioError, SessionError, ValidationError
 
 logger = getLogger("cecioclaw.engine")
 

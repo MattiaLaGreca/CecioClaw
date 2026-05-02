@@ -7,3 +7,4 @@ core/config/__pycache__/backup_manager.cpython-312.pyc
 core/config/__pycache__/__init__.cpython-312.pyc
 logs/
 sessions/
+logs/execution.log

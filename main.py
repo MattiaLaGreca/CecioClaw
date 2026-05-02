@@ -8,12 +8,12 @@ import asyncio
 from pathlib import Path
 from logging import getLogger
 
-from core.common.logger import LoggerManager
+from core.common import LoggerManager
+from core.common import CecioException
 from core.config import ConfigManager
-from core.common.exceptions import CecioException
 from core.engine import CecioEngine
-from core.Tools.dispatcher import ToolDispatcher
-from core.memory.memory_manager import MemoryManager
+from core.handler import ToolDispatcher
+from core.memory import MemoryManager
 
 # Setup
 ROOT = Path(__file__).parent

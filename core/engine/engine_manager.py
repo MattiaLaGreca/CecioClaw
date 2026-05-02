@@ -2,16 +2,15 @@
 
 import json
 import time
-import re
 import httpx
-import asyncio
 from pathlib import Path
-from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 from logging import getLogger
 
 from core.config import ConfigManager
-from core.common.exceptions import EngineError, LMStudioError, SessionError, ValidationError
+from core.common import EngineError, LMStudioError, SessionError, ValidationError
+from .commands import CommandRouter
+from .session_writer import SessionWriter
 
 logger = getLogger("cecioclaw.engine")
 
@@ -39,6 +38,10 @@ class CecioEngine:
         self.context_window: List[Dict[str, Any]] = []
         self.current_agent = self.config.get_str("default_agent")
         self.session_id = self._generate_session_id()
+        
+        # Sub-modules
+        self._router = CommandRouter(self)
+        self._session_writer = SessionWriter(self.current_agent, self.session_id)
         
         logger.info(f"Engine initialized with agent: {self.current_agent}, session: {self.session_id}")
     
@@ -103,48 +106,62 @@ class CecioEngine:
         dispatcher,
         memory_mgr
     ) -> None:
-        """Handle global system commands."""
+        """Handle global system commands and direct tool calls via router."""
         parts = raw_text.split(None, 1)
-        cmd = parts[0][1:]  # Remove /
-        args = parts[1] if len(parts) > 1 else ""
-        
-        # Global system commands
-        if cmd == "agent" and args:
-            self.current_agent = args.strip()
+        cmd = parts[0][1:] if parts[0].startswith("/") else ""
+
+        # ── Known global commands ────────────────────────────────
+        if cmd == "agent" and raw_text.split():
+            agent_name = parts[1].strip() if len(parts) > 1 else ""
+            if not agent_name:
+                print("❌ Usage: /agent <agent_name>")
+                return
+            self.current_agent = agent_name
             logger.info(f"Agent focus set to: {self.current_agent}")
             print(f"🎯 Focus on agent: {self.current_agent}")
             return
-        
-        elif cmd == "new-session":
+
+        if cmd == "new-session":
             await self._auto_roll_session(dispatcher, memory_mgr)
             return
-        
-        elif cmd == "status":
+
+        if cmd == "status":
             stats = self._get_context_size_info()
+            limit_chars = self.config.get_int("context_max_chars", default=65536)
             print(f"📊 Agent: {self.current_agent} | Session: {self.session_id}")
-            print(f"   Context: {stats['chars']}/{stats['limit_chars']} chars, "
-                  f"~{stats['tokens']} tokens, {stats['messages']} messages")
+            print(
+                f"   Context: {stats['chars']}/{limit_chars} chars, "
+                f"~{stats['tokens']} tokens, {stats['messages']} messages"
+            )
             return
-        
-        # Direct tool execution
+
+        if cmd == "help":
+            print("Available commands:")
+            print("  /agent <name>     Switch active agent")
+            print("  /new-session      Start a new session (summarizes current)")
+            print("  /status           Show context statistics")
+            print("  /help             Show this help message")
+            return
+
+        # ── Direct tool execution (not a known command) ─────────
         try:
             result = await dispatcher.execute_direct(raw_text, self.current_agent)
             no_ctx = dispatcher.parse_no_ctx_flag(raw_text)
-            
+
             await self._append_session({
                 "role": "user_tool",
                 "content": raw_text,
-                "output": str(result)
+                "output": str(result),
             })
-            
+
             if not no_ctx:
                 self.context_window.append({
                     "role": "assistant",
-                    "content": f"[Direct Tool]: {result}"
+                    "content": f"[Direct Tool]: {result}",
                 })
-            
+
             print(f"📝 {result}")
-            
+
         except Exception as e:
             logger.error(f"Tool execution failed: {e}")
             print(f"❌ Error: {e}")
@@ -384,65 +401,36 @@ class CecioEngine:
         """Roll session when context is saturated."""
         try:
             logger.info(f"Rolling session {self.session_id}")
-            
-            # Summarize current session
+
             summary_result = await dispatcher.execute_tool(
                 {"name": "_summarize_session", "arguments": {}},
-                self.current_agent
+                self.current_agent,
             )
-            
-            # Save to memory
+
             memory_mgr.append_to_memory(
                 self.current_agent,
                 f"## Session {self.session_id}\n{summary_result}",
-                section="Sessioni Chiuse (non promosse)"
+                section="Sessioni Chiuse (non promosse)",
             )
-            
-            # Reset context
+
             self.context_window = []
+            old_session = self.session_id
             self.session_id = self._generate_session_id()
-            
+            self._update_session_writer(self.current_agent, self.session_id)
+
             logger.info(f"New session started: {self.session_id}")
             print(f"✅ Session rolled. New ID: {self.session_id}")
-            
+
         except Exception as e:
             logger.error(f"Session rollover failed: {e}")
             raise SessionError(str(e))
     
     async def _append_session(self, entry: Dict[str, Any]) -> None:
-        """
-        Append entry to session JSONL and MD files atomically.
-        
-        Args:
-            entry: Session entry dict
-        """
-        try:
-            sess_dir = Path("sessions") / self.current_agent
-            sess_dir.mkdir(parents=True, exist_ok=True)
-            
-            jsonl_path = sess_dir / f"{self.session_id}.jsonl"
-            md_path = sess_dir / f"{self.session_id}.md"
-            
-            # Append to JSONL
-            with open(jsonl_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-            
-            # Append to MD
-            role_map = {
-                "user": "[USER]",
-                "ai": "[AI]",
-                "tool": "[TOOL]",
-                "user_tool": "[DIRECT TOOL]",
-                "system": "[SYSTEM]"
-            }
-            
-            prefix = role_map.get(entry.get("role"), "[LOG]")
-            content = entry.get("content", "")[:150]
-            
-            with open(md_path, "a", encoding="utf-8") as f:
-                f.write(f"\n{prefix} {content}...\n")
-            
-        except Exception as e:
-            logger.error(f"Failed to append to session: {e}")
+        """Append entry to session files via the SessionWriter."""
+        self._session_writer.append(entry)
+
+    def _update_session_writer(self, agent: str, session_id: str) -> None:
+        """Recreate the session writer when agent or session changes."""
+        self._session_writer = SessionWriter(agent, session_id)
 
 

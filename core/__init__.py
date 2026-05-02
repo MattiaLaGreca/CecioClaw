@@ -11,9 +11,10 @@ from .common.exceptions import (
     LMStudioError,
 )
 
-from core.config.config_manager import ConfigManager
+from .config.config_manager import ConfigManager
 from .common.logger import LoggerManager
-from .engine import CecioEngine
+from .engine.engine_manager import CecioEngine
+from .memory.memory_manager import MemoryManager
 
 __all__ = [
     "CecioException",
@@ -27,4 +28,5 @@ __all__ = [
     "Config",
     "LoggerManager",
     "CecioEngine",
+    "MemoryManager",
 ]

@@ -9,20 +9,10 @@ from logging import getLogger
 from dataclasses import dataclass
 from importlib import import_module
 
-from core.common.exceptions import ToolExecutionError, ValidationError
+from core.common import ToolExecutionError, ValidationError
+from tool_config import ToolConfig
 
 logger = getLogger("cecioclaw.tools")
-
-
-@dataclass
-class ToolConfig:
-    """Configuration for a registered tool."""
-    name: str
-    func: Callable
-    gate_pause: bool = False
-    description: str = ""
-    parameters: Optional[Dict[str, Any]] = None
-
 
 class ToolDispatcher:
     """Register, validate, and execute tools with error handling."""

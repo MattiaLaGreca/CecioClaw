@@ -1,4 +1,9 @@
-"""Backup, restore and integrity management for CecioClaw configuration."""
+"""Backup, restore and integrity management for CecioClaw configuration.
+
+Uses ruamel.yaml round-trip to preserve template comments when generating configs.
+Template location: core/config/config_template.yaml
+To add new fields/sections, edit the template YAML — no code change needed.
+"""
 
 import yaml
 from pathlib import Path
@@ -7,9 +12,10 @@ from datetime import datetime
 import logging
 import shutil
 import hashlib
+import copy
 
-from .schema import CONFIG_SCHEMA
-from core.common import ConfigError
+from .template_generator import TemplateGenerator
+from core.common.exceptions import ConfigError
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +53,9 @@ class ConfigBackupManager:
                 loaded = yaml.safe_load(f)
 
             if loaded is None:
-                logger.debug("YAML vuoto in '%s'; interpretato come dizionario vuoto.", filepath)
+                logger.debug(
+                    "YAML vuoto in '%s'; interpretato come dizionario vuoto.", filepath
+                )
                 return {}
 
             if not isinstance(loaded, dict):
@@ -70,9 +78,7 @@ class ConfigBackupManager:
             ) from e
 
         except OSError as e:
-            raise ConfigError(
-                f"Impossibile leggere '{filepath}': {e}"
-            ) from e
+            raise ConfigError(f"Impossibile leggere '{filepath}': {e}") from e
 
     def _save_backup(self) -> None:
         """Saves a .bak copy of the current valid configuration."""
@@ -82,9 +88,7 @@ class ConfigBackupManager:
             if self.path.exists():
                 shutil.copy2(self.path, bak_path)
                 logger.debug(
-                    "Backup config creato: '%s' -> '%s'.",
-                    self.path,
-                    bak_path,
+                    "Backup config creato: '%s' -> '%s'.", self.path, bak_path
                 )
             else:
                 with open(bak_path, "w", encoding="utf-8") as f:
@@ -96,10 +100,7 @@ class ConfigBackupManager:
                         sort_keys=False,
                     )
 
-                logger.debug(
-                    "Backup config scritto da self.data in '%s'.",
-                    bak_path,
-                )
+                logger.debug("Backup config scritto da self.data in '%s'.", bak_path)
 
         except Exception as e:
             logger.warning("Failed to create backup at '%s': %s", bak_path, e)
@@ -140,7 +141,11 @@ class ConfigBackupManager:
                         f"Timestamp: {datetime.now().isoformat(timespec='seconds')}",
                         "",
                         "Debug originale:",
-                        self._file_debug_info(filepath) if filepath.exists() else "file originale non esistente",
+                        (
+                            self._file_debug_info(filepath)
+                            if filepath.exists()
+                            else "file originale non esistente"
+                        ),
                         "",
                         "Motivo:",
                         reason_text,
@@ -182,24 +187,26 @@ class ConfigBackupManager:
 
         try:
             restored_data = self._load_yaml(bak_path)
-            logger.info("Backup '%s' caricato con successo (%d bytes).",
-                        bak_path, len(yaml.dump(restored_data)))
+            logger.info(
+                "Backup '%s' caricato con successo (%d bytes).",
+                bak_path,
+                len(yaml.dump(restored_data)),
+            )
             return restored_data
 
         except ConfigError as e:
-            reason = (f"Backup non caricabile/parsing YAML fallito.\n"
-                      f"Backup: {bak_path}\nErrore: {e}")
+            reason = (
+                f"Backup non caricabile/parsing YAML fallito.\n"
+                f"Backup: {bak_path}\nErrore: {e}"
+            )
             logger.error(reason)
-            self._save_discarded_config(bak_path, None,
-                                        label="incompatible_backup", reason=reason)
+            self._save_discarded_config(
+                bak_path, None, label="incompatible_backup", reason=reason
+            )
             return None
 
     def validate_against_schema(self, data: Dict[str, Any]) -> bool:
-        """Valida i dati contro CONFIG_SCHEMA usando ConfigValidator.
-
-        Restituisce True se valido, False altrimenti. Usa import locale
-        per evitare circular dependency con __init__.py.
-        """
+        """Valida i dati contro lo schema del template usando ConfigValidator."""
         try:
             from .validator import ConfigValidator
         except ImportError as e:
@@ -218,77 +225,144 @@ class ConfigBackupManager:
         """Placeholder — l'implementazione completa è in ConfigManager._ensure_integrity()."""
         pass
 
-    def _generate_template(self) -> None:
-        """Writes a clean, commented YAML template derived directly from CONFIG_SCHEMA."""
-        lines = ["# CecioClaw Configuration", "# Auto-generated from CONFIG_SCHEMA. Edit safely.", ""]
+    def generate_from_template(
+        self, template_path: Path, output_path: Optional[Path] = None
+    ) -> Dict[str, Any]:
+        """Generates a config.yaml from the template preserving comments.
 
-        def _fmt(field_dict):
-            raw = field_dict.get("default")
-            if raw is None:
-                return '""'
-            return f'"{raw}"' if isinstance(raw, str) else repr(raw)
+        This is called when no valid config exists — generates one using
+        ruamel.yaml round-trip from the template with default placeholder values.
 
-        # ── Global Settings ──
-        lines.append("# ── Global Settings ──")
-        for key, field in CONFIG_SCHEMA["global"].items():
-            val = _fmt(field)
-            lines.append(f'{key}: {val} # {field["desc"]}')
+        Args:
+            template_path: Path to the config_template.yaml file
+            output_path: Where to write the generated config (defaults to self.path)
 
-        # ── Providers ──
-        lines.append("\n# ── Providers ──")
-        lines.append(f"# {CONFIG_SCHEMA['providers']['desc']}")
-        lines.append("providers:")
-        lines.append("  lm_studio:")
-        for k, v in CONFIG_SCHEMA["providers"]["provider_fields"].items():
-            val = _fmt(v)
-            lines.append(f"    {k}: {val} # {v.get('desc', '')}")
-
-        lines.append("    models:")
-        lines.append(f"      # {CONFIG_SCHEMA['providers']['models_section']['desc']}")
-        lines.append("      lm_studio_default:")
-        for k, v in CONFIG_SCHEMA["providers"]["models_section"]["model_fields"].items():
-            val = _fmt(v)
-            lines.append(f"        {k}: {val} # {v.get('desc', '')}")
-
-        # OpenRouter provider (from legacy code)
-        lines.append("\n  openrouter:")
-        lines.append('    type: "openai_compatible"')
-        lines.append('    base_url: "https://openrouter.ai/api/v1"')
-        lines.append('    api_key: "" # Inserisci la tua chiave qui')
-        lines.append("    models:")
-        lines.append("      openrouter_default:")
-        lines.append('        provider: "openrouter"')
-        lines.append('        id: ""')
-
-        # ── Agents Config ──
-        lines.append("\n# ── Agents Config ──")
-        lines.append(f"# {CONFIG_SCHEMA['agents']['desc']}")
-        lines.append("agents:")
-        lines.append("  BradiBot:")
-        lines.append("    config:")
-        for k, v in CONFIG_SCHEMA["agents"]["agent_fields"]["config"].items():
-            val = _fmt(v)
-            lines.append(f"      {k}: {val} # {v.get('desc', '')}")
-        lines.append("    models:")
-        for k, v in CONFIG_SCHEMA["agents"]["agent_fields"]["models"].items():
-            val = _fmt(v)
-            lines.append(f"      {k}: {val} # {v.get('desc', '')}")
-        lines.append("    tools:")
-        lines.append('      - name: "web_search"')
-        lines.append('        gate_after_use: true # Richiede approvazione dopo l\'uso')
-
-        with open(self.path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
-        self.data = self._load_yaml(self.path)
-
-    def _ensure_integrity(self):
+        Returns:
+            The generated configuration data
         """
-        Robust configuration lifecycle management:
-        1. Try loading primary config.yaml.
-        2. Validate against schema & check uniqueness.
-        3. If valid -> Save backup to .bak and finish.
-        4. If invalid/missing -> Attempt restore from .bak.
-        5. If .bak missing/fails -> Generate fresh template from CONFIG_SCHEMA.
-        """
-        # Placeholder — l'implementazione completa verrà inserita in ConfigManager
-        pass
+        if output_path is None:
+            output_path = self.path
+
+        try:
+            generator = TemplateGenerator(template_path)
+
+            # Load template with ruamel.yaml for comment preservation
+            from ruamel.yaml import YAML
+            yaml_obj = YAML()
+            yaml_obj.preserve_quotes = True
+            with open(template_path, "r", encoding="utf-8") as f:
+                raw_template = yaml_obj.load(f)
+
+            # Replace placeholders with sensible defaults
+            result = copy.deepcopy(raw_template)
+
+            # Helper to recursively replace placeholders in template keys AND values
+            def replace_placeholders(obj):
+                if isinstance(obj, dict):
+                    new_dict = {}
+                    for key, val in obj.items():
+                        # Replace placeholder patterns in keys first
+                        replaced_key = _resolve_placeholder_key(key)
+                        new_dict[replaced_key] = replace_placeholders(val)
+                    return new_dict
+                elif isinstance(obj, list):
+                    result_list = []
+                    for item in obj:
+                        result_list.append(replace_placeholders(item))
+                    # Mutate in place to preserve ruamel structure
+                    obj[:] = result_list
+                    return obj
+                elif isinstance(obj, str):
+                    return _resolve_placeholder_value(obj)
+                return obj
+
+            def _resolve_placeholder_key(key: str) -> str:
+                """Resolve placeholder patterns found in YAML dict keys."""
+                if not isinstance(key, str):
+                    return key
+                
+                stripped = key.strip()
+                
+                # Pattern: <agent_name>, <provider_name>, <model_name> (dict keys)
+                if stripped.startswith("<") and stripped.endswith(">"):
+                    inner = stripped[1:-1].lower()
+                    if "agent" in inner:
+                        return "BradiBot"
+                    elif "provider" in inner or "lm_studio" in inner:
+                        return "lm_studio"
+                    elif "model" in inner:
+                        return "default_model"
+                    elif "tool" in inner:
+                        return "web_search"
+                
+                # Pattern: agents/agent_name, etc. (paths inside values)
+                if "/agent_name" in stripped or "/provider_name" in stripped:
+                    return stripped.replace("agent_name", "BradiBot").replace("provider_name", "lm_studio")
+                
+                return key
+
+            def _resolve_placeholder_value(value: str) -> str:
+                """Resolve placeholder patterns found in YAML values."""
+                if not isinstance(value, str):
+                    return value
+                
+                # Empty strings stay empty — they are valid defaults (e.g. api_key, fallback_model)
+                if not value or value == "<placeholder>":
+                    return value
+                
+                # Provider/model reference pattern: <provider_name>/<model_name>
+                if "/" in value and value.count("/") == 1:
+                    parts = [p.strip() for p in value.split("/")]
+                    resolved = []
+                    for part in parts:
+                        lower = part.lower()
+                        if "provider" in lower or "<" in part:
+                            resolved.append("lm_studio")
+                        elif "model" in lower or "<" in part:
+                            resolved.append("default_model")
+                        else:
+                            resolved.append(part)
+                    return "/".join(resolved)
+                
+                # Direct placeholder markers like <model_id>, <provider_type>, etc.
+                if value.startswith("<") and value.endswith(">"):
+                    lower = value.lower()
+                    if "agent" in lower:
+                        return "BradiBot"
+                    elif "provider" in lower or "type" in lower:
+                        return "openai_compatible"
+                    elif "endpoint" in lower or "url" in lower:
+                        return "http://localhost:8080/v1"
+                    else:
+                        return value  # Keep unknown placeholders as-is
+                
+                # Known literal placeholder strings (from template comments)
+                if value == "<model_id>":
+                    return "default_model"
+                if value == "<API endpoint URL>" or "endpoint" in value.lower():
+                    return "http://localhost:8080/v1"
+                if value == "<provider_type>":
+                    return "openai_compatible"
+                
+                # Path patterns like agents/agent_name (in working_dir)
+                if "/agent_name" in value:
+                    return value.replace("agent_name", "BradiBot")
+                
+                return value
+
+            result = replace_placeholders(result)
+
+            # Write to output path preserving all comments/structure
+            with open(output_path, "w", encoding="utf-8") as f:
+                yaml_obj.dump(result, f)
+
+            self.data = self._load_yaml(output_path)
+            logger.info(
+                "Config generato dal template '%s' -> '%s'", template_path, output_path
+            )
+            return self.data
+
+        except Exception as e:
+            raise ConfigError(
+                f"Impossibile generare config dal template '{template_path}': {e}"
+            ) from e

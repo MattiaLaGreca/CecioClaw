@@ -121,10 +121,10 @@ class ToolDispatcher:
             agent_name: Agent executing the command
             
         Returns:
-            Tool execution result
+            Tool execution result (or error message if execution fails)
             
         Raises:
-            ToolExecutionError: If execution fails
+            ValidationError: If command format is invalid
         """
         if not raw_text.startswith("/"):
             raise ValidationError("Direct execution requires command starting with /")
@@ -142,17 +142,22 @@ class ToolDispatcher:
                 return f"⚠️ Tool '{cmd}' not found. Available: {available}"
             
             tool_config = self.tools_registry[actual_cmd]
-            result = await tool_config.func([args] if args else [], agent_name)
             
-            logger.info(f"Tool executed: {actual_cmd} by {agent_name}")
-            return str(result)
+            try:
+                result = await tool_config.func([args] if args else [], agent_name)
+                logger.info(f"Tool executed: {actual_cmd} by {agent_name}")
+                return str(result)
+            except Exception as e:
+                error_msg = f"⚠️ Error executing '{cmd}': {e}"
+                logger.error(error_msg)
+                return error_msg
             
         except ValidationError:
             raise
         except Exception as e:
-            error_msg = f"Error executing '{cmd}': {e}"
+            error_msg = f"⚠️ Command execution error: {e}"
             logger.error(error_msg)
-            raise ToolExecutionError(error_msg)
+            return error_msg
     
     async def execute_tool(self, tool_call: Dict[str, Any], agent_name: str) -> str:
         """

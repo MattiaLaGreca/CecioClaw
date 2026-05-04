@@ -30,14 +30,16 @@ class LoggerManager:
         log_dir.mkdir(parents=True, exist_ok=True)
         
         logger = logging.getLogger("cecioclaw")
+        
+        # Close and clear existing handlers to avoid duplicates
+        for handler in logger.handlers[:]:  # Create a copy of the list
+            handler.close()
+            logger.removeHandler(handler)
+        
         logger.setLevel(level)
         
-        # Console handler (UTF-8 safe for Windows)
-        if sys.platform == 'win32':
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        
-        console_stream = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-        console_handler = logging.StreamHandler(console_stream)
+        # Console handler - use stdout directly without wrapping
+        console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setLevel(level)
         
         # File handler
@@ -89,11 +91,7 @@ class LoggerManager:
         
         logger.setLevel(level)
         
-        if sys.platform == 'win32':
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        
-        console_stream = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-        console_handler = logging.StreamHandler(console_stream)
+        console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setLevel(level)
         
         file_handler = logging.FileHandler(

@@ -70,6 +70,7 @@ def check_dependencies() -> bool:
 
 async def main():
     """Main async entry point."""
+    config = None
     try:
         # Check dependencies
         if not check_dependencies():
@@ -92,12 +93,34 @@ async def main():
         await dispatcher.load_tools()
         logger.info("Tools loaded")
         
+        # Register config reload callback
+        def on_config_reload(new_config_data):
+            """Callback when config is reloaded - reinitialize engine."""
+            nonlocal engine
+            try:
+                logger.info("Reloading engine due to config changes...")
+                old_agent = engine.current_agent
+                engine = CecioEngine(config)
+                new_agent = engine.current_agent
+                if old_agent != new_agent:
+                    logger.warning(f"Agent changed: {old_agent} → {new_agent}")
+                logger.info("Engine reloaded successfully")
+            except Exception as e:
+                logger.error(f"Failed to reload engine: {e}")
+        
+        config.on_reload(on_config_reload)
+        
+        # Start config file watching
+        config.start_watching(poll_interval=2)
+        logger.info("Config file watching enabled")
+        
         logger.info("✅ System ready")
         print("\n" + "=" * 60)
         print("  CecioClaw Ready")
         print("=" * 60)
         print(f"  Agent: {engine.current_agent}")
         print(f"  Commands: /agent <name>, /new-session, /status")
+        print(f"  (Config file watching: ON)")
         print("=" * 60 + "\n")
         
         # Main loop
@@ -134,6 +157,13 @@ async def main():
         logger.error(f"Fatal error: {e}")
         print(f"❌ Fatal error: {e}")
         return 1
+    finally:
+        # Cleanup: stop config file watching
+        if config:
+            try:
+                config.stop_watching()
+            except Exception as e:
+                logger.error(f"Error stopping config watch: {e}")
     
     return 0
 

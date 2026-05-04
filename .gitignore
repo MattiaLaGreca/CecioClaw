@@ -8,3 +8,12 @@ core/config/__pycache__/__init__.cpython-312.pyc
 logs/
 sessions/
 logs/execution.log
+core/config/__pycache__/backup.cpython-312.pyc
+core/engine/__pycache__/__init__.cpython-312.pyc
+core/engine/__pycache__/commands.cpython-312.pyc
+core/engine/__pycache__/engine_manager.cpython-312.pyc
+core/engine/__pycache__/session_writer.cpython-312.pyc
+core/handler/__pycache__/dispatcher.cpython-312.pyc
+core/handler/__pycache__/tool_config.cpython-312.pyc
+core/memory/__pycache__/memory_manager.cpython-312.pyc
+core/handler/__pycache__/__init__.cpython-312.pyc

@@ -1,18 +1,18 @@
 # ── Global Settings ──
-default_agent: "BradiBot"
-auto_install_deps: true # If true, the system will automatically install any missing dependencies when starting CecioClaw. 
-gate_shell_commands: true # If true, any tool that executes shell commands will require user approval before executing.
-log_level: "INFO" # Log level for the system.
+
 
 # ── Default Provider / Model (used when agent has none) ──
-provider: "lm_studio"
-model: "lm_studio_default"
+global:
+  default_agent: "BradiBot"
+  default_model: "LMStudio/Qwen3.6-35b-general"
 
 # ── Providers ──
+# List of providers identifiers.
 # Fields:
 #   - type: the type of the provider, used to determine how to make requests to it.
 #   - base_url: the base url for the provider's API, used to make requests to it.
 #   - api_key (only when needed): the api key for the provider, used to authenticate requests to it
+#   - models: the list of models available for this provider, each with its own configuration (see below).
 
 # ── Model Configurations (each has full defaults) ──
 # Fields:
@@ -29,21 +29,15 @@ model: "lm_studio_default"
 #   - enable_thinking: (optional) if true, the model will use thinking flags in the responses to indicate its internal thought process
 
 providers:
-  lm_studio:
+  LMStudio:
     type: "openai_compatible"
     base_url: "http://127.0.0.1:1234/v1/chat/completions"
     models:
-      lm_studio_default:
-        provider: "lm_studio"
-        id: ""
-        max_tokens: 4096
-        context_tokens: 100000
       Qwen3.6-35b-general:
-        provider: "lm_studio"
         id: "qwen3.6-35b-a3b"
         temperature: 0.7
         max_tokens: 4096
-        context_tokens: 250000
+        max_context_tokens: 250000
         top_p: 0.8
         top_k: 20
         min_p: 0.0
@@ -51,11 +45,10 @@ providers:
         repetition_penalty: 1.0
         enable_thinking: false
       Qwen3.6-35b-reasoning:
-        provider: "lm_studio"
         id: "qwen3.6-35b-a3b"
         temperature: 1
         max_tokens: 4096
-        context_tokens: 250000
+        max_context_tokens: 250000
         top_p: 1.0
         top_k: 40
         min_p: 0.0
@@ -63,11 +56,10 @@ providers:
         repetition_penalty: 1.0
         enable_thinking: false
       Qwen3.6-35b-reasoning-thinking:
-        provider: "lm_studio"
         id: "qwen3.6-35b-a3b"
         temperature: 0.6
         max_tokens: 4096
-        context_tokens: 250000
+        max_context_tokens: 250000
         top_p: 0.95
         top_k: 20
         min_p: 0.0
@@ -75,11 +67,10 @@ providers:
         repetition_penalty: 1.0
         enable_thinking: true
       Qwen3.6-27b-general:
-        provider: "lm_studio"
         id: "qwen3.6-27b"
         temperature: 0.7
         max_tokens: 4096
-        context_tokens: 120000
+        max_context_tokens: 120000
         top_p: 0.8
         top_k: 20
         min_p: 0.0
@@ -87,25 +78,23 @@ providers:
         repetition_penalty: 1.0
         enable_thinking: false
       Qwen3.6-27b-reasoning-thinking:
-        provider: "lm_studio"
         id: "qwen3.6-27b"
         temperature: 0.6
         max_tokens: 4096
-        context_tokens: 120000
+        max_context_tokens: 120000
         top_p: 0.95
         top_k: 20
         min_p: 0.0
         presence_penalty: 0.0
         repetition_penalty: 1.0
         enable_thinking: true
-  openrouter:
+  Google:
     type: "openai_compatible"
-    base_url: "https://openrouter.ai/api/v1"
-    api_key: ""
+    base_url: "https://generativelanguage.googleapis.com/v1beta"
+    api_key: "AIzaSyCNqd11V1BCL10WlWhQ-R85vZQDu3YdJOc"
     models:
-      openrouter_default:
-        provider: "openrouter"
-        id: ""
+      Gemini:
+        id: "gemini-3.1-flash-lite-preview"
 
 # ── Agents config ──
 # Fields:
@@ -117,7 +106,7 @@ providers:
 #       - Make sure to keep the token secure and do not share it with anyone.
 #       - User callable tools will be automatically dispatched to be executed without llm calls.
 #   - streaming: (optional) if set to true, the agent will use streaming when writing messages.
-#   - summarize_on_load: (optional) if set to true, the agent will write to memory last session key information of the conversation in the "Sessioni chiuse (non promosse)" section.
+#   - summarize_sessions_on_startup: (optional) if set to true, the agent will write to memory last session key information of the conversation in the "Sessioni chiuse (non promosse)" section.
 #   - load_shared_context: (optional) if set to true, the agent will load context from the shared context directory. This is useful for global knowledge.
 #   - load_previous_sessions_on_startup: (optional) if set to true, the agent will load previous sessions when starting up.
 
@@ -134,34 +123,29 @@ providers:
 
 agents:
   BradiBot:
-    config:
-      working_directory: "agents/BradiBot"
-      shared_directories: 
-        - "agents/shared/ResearchResults"
-      telegram_token: "8633952940:AAH_lwAS5CcXjBM8HlC5r7BPVU6tiVtfi60"
-      streaming: true
-      summarize_on_load: true
-      load_previous_sessions_on_startup: true
-      load_shared_context: true
-    models:
-      model: "lm_studio_default"
-      fallback_model: "openrouter_default"
+    model: "LMStudio/Qwen3.6-35b-general"
+    fallback_model: "Google/Gemini"
+    working_dir: "agents/BradiBot"
+    shared_dirs: 
+      - "shared/ResearchResults"
+    telegram_token: "8633952940:AAH_lwAS5CcXjBM8HlC5r7BPVU6tiVtfi60"
+    streaming: true
+    summarize_sessions_on_startup: true
+    load_shared_context: true
     tools:
-      - name: "web_search"
+      search_web:
         gate_after_use: true
-      - name: "file_search"
-        gate_after_use: false # Gate after use is false by default, so this is just for demonstration
-      - name: "read_file"
-      - name: "write_file"
+      search_file:
+      search_session:
+      read_file:
+      write_file:
   ResearchBot:
-    config:
-      working_directory: "agents/ResearchBot"
-      shared_directories: "agents/shared/ResearchResults"
-      load_shared_context: true
-    models:
-      model: "lm_studio_default"
-      fallback_model: "openrouter_default"
+    model: "Google/Gemini"
+    working_dir: "agents/ResearchBot"
+    shared_dirs: 
+      - "shared/ResearchResults"
+    load_shared_context: true
     tools:
-      - name: "web_search"
+      search_web:
         gate_after_use: false
 

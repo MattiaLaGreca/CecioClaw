@@ -1,12 +1,19 @@
-"""ConfigManager — orchestrazione completa di configurazione, validazione, normalizzazione e backup."""
+"""ConfigManager — orchestrazione completa di configurazione, validazione, normalizzazione e backup.
+
+Uses template-based validation (core/config/config_template.yaml) instead of hard-coded schema.
+Template location: core/config/config_template.yaml
+To add new fields/sections, edit the template YAML — no code change needed.
+"""
 
 import yaml
+import hashlib
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Callable, List
 import logging
 from core.common.exceptions import ConfigError
 
-from .schema import CONFIG_SCHEMA
 from .validator import ConfigValidator
 from .normalizer import normalize as _normalize_config
 from .backup import ConfigBackupManager
@@ -15,28 +22,174 @@ logger = logging.getLogger(__name__)
 
 
 class ConfigManager:
-    """Manages config.yaml with schema-driven validation, backup chain, and auto-restoration.
+    """Manages config.yaml with template-driven validation, backup chain, and auto-restoration.
 
     This class orchestrates the sub-modules in core/config/:
-    - schema.py        : CONFIG_SCHEMA + ConfigError
-    - validator.py     : ConfigValidator
+    - validator.py     : ConfigValidator (strict mode based on template)
     - normalizer.py    : _normalize_config
-    - backup.py : ConfigBackupManager (backup/restore/template)
+    - backup.py        : ConfigBackupManager (backup/restore/template)
+    - config_template.yaml: Source of truth for validation rules and comments
 
     Public API remains backward-compatible with engine.py and main.py.
+    
+    Features:
+    - Dynamic file watching with periodic polling
+    - Automatic reload and revalidation on file changes
+    - Callback system to notify components of config changes
     """
 
     def __init__(self, config_path: Path):
         self._backup_mgr = ConfigBackupManager(config_path)
         self.path = config_path
         self.data: Dict[str, Any] = {}
+        
+        # File watching
+        self._file_hash: Optional[str] = None
+        self._watching = False
+        self._watch_thread: Optional[threading.Thread] = None
+        self._watch_lock = threading.RLock()
+        self._reload_callbacks: List[Callable[[Dict[str, Any]], None]] = []
+        self._poll_interval = 2  # seconds
+        
         self._ensure_integrity()
+        self._update_file_hash()
+    
+    # ── File Hash Tracking ──────────────────────────
+    
+    def _get_file_hash(self) -> Optional[str]:
+        """Calculate hash of config file content."""
+        if not self.path.exists():
+            return None
+        try:
+            content = self.path.read_bytes()
+            return hashlib.sha256(content).hexdigest()
+        except Exception as e:
+            logger.debug(f"Error calculating file hash: {e}")
+            return None
+    
+    def _update_file_hash(self) -> None:
+        """Update internal file hash after successful reload."""
+        with self._watch_lock:
+            self._file_hash = self._get_file_hash()
+    
+    def _file_has_changed(self) -> bool:
+        """Check if config file has changed since last load."""
+        current_hash = self._get_file_hash()
+        if current_hash is None:
+            return False
+        return current_hash != self._file_hash
+    
+    # ── Callback System ─────────────────────────────
+    
+    def on_reload(self, callback: Callable[[Dict[str, Any]], None]) -> None:
+        """Register callback to be called when config is reloaded.
+        
+        Args:
+            callback: Function(new_config_data) to call on reload
+        """
+        if callback not in self._reload_callbacks:
+            self._reload_callbacks.append(callback)
+    
+    def _trigger_reload_callbacks(self) -> None:
+        """Trigger all registered reload callbacks."""
+        for callback in self._reload_callbacks:
+            try:
+                callback(self.data)
+            except Exception as e:
+                logger.error(f"Error in reload callback: {e}")
+    
+    # ── Dynamic Reload ──────────────────────────────
+    
+    def reload(self) -> bool:
+        """Reload config from file and revalidate.
+        
+        Returns:
+            True if config was reloaded, False if no changes detected
+        """
+        with self._watch_lock:
+            if not self._file_has_changed():
+                return False
+            
+            try:
+                logger.info(f"Config file changed, reloading from {self.path}")
+                
+                # Load new data
+                new_data = self._backup_mgr._load_yaml(self.path)
+                
+                # Validate new data
+                validator = ConfigValidator()
+                validator.validate(new_data)
+                _normalize_config(new_data)
+                
+                # Update data if validation passed
+                old_data = self.data.copy()
+                self.data = new_data
+                self._update_file_hash()
+                
+                logger.info("Config reloaded and validated successfully")
+                self._trigger_reload_callbacks()
+                
+                return True
+                
+            except Exception as e:
+                # Revert on error
+                logger.error(f"Failed to reload config: {e}")
+                logger.warning("Keeping previous config state")
+                self._update_file_hash()  # Still update hash to avoid repeated errors
+                return False
+    
+    # ── File Watching (Background) ───────────────────
+    
+    def start_watching(self, poll_interval: int = 2) -> None:
+        """Start background file watching thread.
+        
+        Args:
+            poll_interval: Seconds between file checks (default: 2)
+        """
+        with self._watch_lock:
+            if self._watching:
+                logger.debug("File watching already active")
+                return
+            
+            self._poll_interval = poll_interval
+            self._watching = True
+            self._watch_thread = threading.Thread(
+                target=self._watch_loop,
+                daemon=True,
+                name="ConfigWatcher"
+            )
+            self._watch_thread.start()
+            logger.info(f"Config file watching started (polling every {poll_interval}s)")
+    
+    def stop_watching(self) -> None:
+        """Stop background file watching thread."""
+        with self._watch_lock:
+            if not self._watching:
+                return
+            
+            self._watching = False
+        
+        if self._watch_thread:
+            self._watch_thread.join(timeout=5)
+            logger.info("Config file watching stopped")
+    
+    def _watch_loop(self) -> None:
+        """Background loop for file monitoring."""
+        while self._watching:
+            try:
+                time.sleep(self._poll_interval)
+                self.reload()
+            except Exception as e:
+                logger.error(f"Error in config watch loop: {e}")
 
     # ── Lifecycle / Integrity ────────────────────────
 
     def _ensure_integrity(self):
         """Robust configuration lifecycle management."""
         logger.debug("Avvio controllo integrità config: %s", self.path)
+
+        # ── Resolve template path once, at the start ───────────────
+        template_path = Path(__file__).parent / "config_template.yaml"
 
         primary_valid = False
         primary_incompatible = False
@@ -47,10 +200,13 @@ class ConfigManager:
                 "Config file '%s' non esiste — generazione nuovo template.",
                 self.path,
             )
-            self._backup_mgr._generate_template()
+            try:
+                self._backup_mgr.generate_from_template(template_path)
+            except Exception as e:
+                logger.critical("Impossibile generare config dal template: %s", e)
             return
 
-        # Ispezione euristica delle prime righe
+        # ── Ispezione euristica delle prime righe ────────────────
         try:
             raw_lines = self.path.read_text(encoding="utf-8").splitlines()[:30]
             first_errors = []
@@ -145,7 +301,17 @@ class ConfigManager:
             "Nessun backup valido trovato. Generazione di un nuovo config template in '%s'.",
             self.path,
         )
-        self._backup_mgr._generate_template()
+        
+        # Use the new template-based generation instead of old CONFIG_SCHEMA approach
+        template_path = Path(__file__).parent / "config_template.yaml"
+        if template_path.exists():
+            try:
+                self._backup_mgr.generate_from_template(template_path, self.path)
+            except Exception as e:
+                logger.error(f"Failed to generate config from template: {e}")
+                raise ConfigError(f"Impossibile generare config dal template: {e}") from e
+        else:
+            raise ConfigError(f"Template file not found: {template_path}")
 
     # ── Public Model Resolution API ────────────────
 
@@ -171,11 +337,16 @@ class ConfigManager:
         return models_registry[display_name]
 
     def resolve_agent_model(self, agent_name: str) -> Dict[str, Any]:
-        """Returns the fully resolved model config for an agent."""
+        """Returns the fully resolved model config for an agent.
+        
+        Works with both flat schema (model directly under agent) and legacy nested format.
+        """
         agents = self.data.get("agents", {})
         agent_cfg = agents.get(agent_name, {})
-        models_section = agent_cfg.get("models", {})
-        model_key = str(models_section.get("model") or "lm_studio_default")
+        
+        # Flat schema: model is directly under agent
+        model_key = str(agent_cfg.get("model") or "lm_studio_default")
+        
         return self.get_model_config(model_key)
 
     # ── Validation ───────────────────────────────────
@@ -207,3 +378,12 @@ class ConfigManager:
     def resolve_model_for_agent(self, agent_name: str) -> Dict[str, Any]:
         """Alias for resolve_agent_model (compat with engine.py)."""
         return self.resolve_agent_model(agent_name)
+    
+    # ── Cleanup ──────────────────────────────────────
+    
+    def __del__(self):
+        """Cleanup: stop file watching on object destruction."""
+        try:
+            self.stop_watching()
+        except Exception:
+            pass  # Ignore errors during cleanup

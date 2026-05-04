@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from importlib import import_module
 
 from core.common import ToolExecutionError, ValidationError
-from tool_config import ToolConfig
+from .tool_config import ToolConfig
 
 logger = getLogger("cecioclaw.tools")
 

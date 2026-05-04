@@ -3,7 +3,8 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from .schema import CONFIG_SCHEMA, ConfigError
+from .schema import CONFIG_SCHEMA
+from core.common import ConfigError
 
 logger = logging.getLogger(__name__)
 

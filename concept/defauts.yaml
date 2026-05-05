@@ -1,0 +1,33 @@
+defaults:
+
+
+providers:
+  api_key: ""
+
+models:
+  temperature: 0.7
+  max_tokens: 4096
+  max_context_tokens: 100000
+  top_p: 1.0
+  top_k: 0
+  min_p: 0.0
+  presence_penalty: 0.0
+  repetition_penalty: 1.0
+  enable_thinking: false
+
+agents:
+  model: "default_model"
+  fallback_model: ""
+  working_dir: "agents/agent_name"
+  load_shared_context: true
+  telegram_token: ""
+  streaming: true
+  new_session_on_startup: false
+  summarize_sessions_on_startup: false
+
+tools:
+  gate_before_use: false
+  gate_after_use: false
+  keep_to_context: true
+  show_output: false
+  no_agent_response: false

@@ -1457,3 +1457,51 @@ agents.ResearchBot.summarize_sessions_on_startup: campo obbligatorio mancante o 
 2026-05-04 23:22:25 [INFO] cecioclaw - Config loaded and validated
 2026-05-04 23:22:25 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
 2026-05-04 23:22:25 [ERROR] cecioclaw - Initialization failed: Model 'lm_studio_default' (agent 'BradiBot') not found in any provider.
+2026-05-05 00:58:25 [INFO] cecioclaw - ============================================================
+2026-05-05 00:58:25 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 00:58:25 [INFO] cecioclaw - ============================================================
+2026-05-05 00:58:25 [INFO] cecioclaw - All dependencies available
+2026-05-05 00:58:25 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 00:58:25 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 01:00:34 [INFO] cecioclaw - ============================================================
+2026-05-05 01:00:34 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 01:00:34 [INFO] cecioclaw - ============================================================
+2026-05-05 01:00:34 [INFO] cecioclaw - All dependencies available
+2026-05-05 01:00:34 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 01:00:34 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 01:01:35 [INFO] cecioclaw - ============================================================
+2026-05-05 01:01:35 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 01:01:35 [INFO] cecioclaw - ============================================================
+2026-05-05 01:01:35 [INFO] cecioclaw - All dependencies available
+2026-05-05 01:01:35 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 01:01:35 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 01:01:44 [INFO] cecioclaw - ============================================================
+2026-05-05 01:01:44 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 01:01:44 [INFO] cecioclaw - ============================================================
+2026-05-05 01:01:44 [INFO] cecioclaw - All dependencies available
+2026-05-05 01:01:44 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 01:01:44 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 01:03:42 [INFO] cecioclaw - ============================================================
+2026-05-05 01:03:42 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 01:03:42 [INFO] cecioclaw - ============================================================
+2026-05-05 01:03:42 [INFO] cecioclaw - All dependencies available
+2026-05-05 01:03:42 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 01:03:42 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 01:04:48 [INFO] cecioclaw - ============================================================
+2026-05-05 01:04:48 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 01:04:48 [INFO] cecioclaw - ============================================================
+2026-05-05 01:04:48 [INFO] cecioclaw - All dependencies available
+2026-05-05 01:04:48 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 01:04:48 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 10:37:20 [INFO] cecioclaw - ============================================================
+2026-05-05 10:37:20 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 10:37:20 [INFO] cecioclaw - ============================================================
+2026-05-05 10:37:20 [INFO] cecioclaw - All dependencies available
+2026-05-05 10:37:20 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 10:37:20 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 11:46:16 [INFO] cecioclaw - ============================================================
+2026-05-05 11:46:16 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 11:46:16 [INFO] cecioclaw - ============================================================
+2026-05-05 11:46:16 [INFO] cecioclaw - All dependencies available
+2026-05-05 11:46:16 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 11:46:16 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'

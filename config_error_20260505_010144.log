@@ -1,0 +1,16 @@
+# Config Validation Error — 2026-05-05T01:01:44.892662
+
+# Source: C:\Users\matti\Desktop\CecioClaw\config.yaml
+
+Errors:
+  1. Missing required field: 'default_agent'
+  2. Missing required field: 'default_model'
+  3. Missing required field: 'type'
+  4. Missing required field: 'base_url'
+  5. Missing required field: 'id'
+  6. Missing required field: 'tool_name'
+  7. Missing required field: 'providers.LMStudio.models.Qwen3.6-35b-general.id'
+  8. Missing required field: 'providers.LMStudio.models.Qwen3.6-35b-reasoning.id'
+  9. Missing required field: 'providers.LMStudio.models.Qwen3.6-35b-reasoning-thinking.id'
+  10. Missing required field: 'providers.LMStudio.models.Qwen3.6-27b-general.id'
+  11. Missing required field: 'providers.LMStudio.models.Qwen3.6-27b-reasoning-thinking.id'

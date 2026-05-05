@@ -133,12 +133,12 @@ agents:
     summarize_sessions_on_startup: true
     load_shared_context: true
     tools:
-      search_web:
-        gate_after_use: true
-      search_file:
-      search_session:
-      read_file:
-      write_file:
+        search_web:
+          gate_after_use: true
+        search_file:
+        search_session:
+        read_file:
+        write_file:
   ResearchBot:
     model: "Google/Gemini"
     working_dir: "agents/ResearchBot"
@@ -146,6 +146,6 @@ agents:
       - "shared/ResearchResults"
     load_shared_context: true
     tools:
-      search_web:
-        gate_after_use: false
+        search_web:
+          gate_after_use: false
 

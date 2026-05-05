@@ -1,290 +1,241 @@
-"""Template parser — extracts validation rules from config_template.yaml.
+"""Template parser for CecioClaw configuration validation.
 
-This module reads the template YAML file and builds a schema structure that
-the validator uses to validate user configs in strict mode.
+Parses the YAML template file to extract:
+- Required field markers (comments containing `(required)`)
+- Default values for all fields  
+- Dynamic key patterns (`<name>` placeholders)
+- Field descriptions from inline comments
 
-Template location: core/config/config_template.yaml
-To add new fields/sections, edit the template YAML — no code change needed.
+The template is the single source of truth — adding or modifying fields
+requires ONLY editing the template file, no code changes needed.
 """
 
-import logging
+import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
-
-logger = logging.getLogger(__name__)
 
 
-class TemplateSchemaParser:
-    """Parses config_template.yaml and extracts a validation schema."""
+class TemplateParser:
+    """Parses the config template and extracts validation metadata."""
+
+    # Pattern to match dynamic key placeholders like <agent_name>
+    DYNAMIC_KEY_PATTERN = re.compile(r'^<([^>]+)>$')
+    # Pattern to match required marker in comments
+    REQUIRED_MARKER = re.compile(r'\(required\)')
+    # Pattern to match field descriptions: "field — description"  
+    FIELD_DESC_RE = re.compile(r'(\w+)\s+—\s+(.+)', re.DOTALL)
 
     def __init__(self, template_path: Path):
-        self.template_path = template_path
-        self._schema: Optional[Dict[str, Any]] = None
+        """Initialize with the path to the template file.
+
+        Args:
+            template_path: Absolute path to config_template.yaml
+        """
+        self._template_path = template_path
+        # Parsed metadata (filled by parse())
+        self.required_fields: list[str] = []
+        self.default_values: dict[str, any] = {}
+        self.field_descriptions: dict[str, str] = {}
+        self.dynamic_key_patterns: list[tuple[str, str]] = []
 
     @property
-    def schema(self) -> Dict[str, Any]:
-        """Returns the parsed schema dict. Loads if not yet loaded."""
-        if self._schema is None:
-            self._schema = self._parse_template()
-        return self._schema
+    def template_path(self) -> Path:
+        return self._template_path
 
-    def _parse_template(self) -> Dict[str, Any]:
-        """Parses the template YAML and extracts validation rules."""
-        try:
-            from ruamel.yaml import YAML
-            yaml_obj = YAML()
-            yaml_obj.preserve_quotes = True
-            
-            with open(self.template_path, "r", encoding="utf-8") as f:
-                raw = yaml_obj.load(f)
-                
-            # Convert ruamel CommentedMap/CommentedSeq to standard Python dict/list
-            import json
-            raw = self._ruamel_to_dict(raw)
-        except ImportError:
-            raise ImportError(
-                "ruamel.yaml is required for template-based validation. "
-                "Install it with: pip install ruamel.yaml"
-            )
-        except Exception as e:
-            from core.common.exceptions import ConfigError
-            raise ConfigError(f"Impossibile leggere il template '{self.template_path}': {e}")
+    # ── Parsing ────────────────────────────────────────
 
-        if not isinstance(raw, dict):
-            from core.common.exceptions import ConfigError
-            raise ConfigError("Template root deve essere un dizionario YAML.")
-
-        schema = self._extract_global_fields(raw)
-        schema["providers"] = self._extract_providers_schema(raw.get("providers", {}))
-        schema["agents"] = self._extract_agents_schema(raw.get("agents", {}))
-
-        logger.info(
-            f"Template parsed: {len(schema['global_required'])} global required, "
-            f"{schema['providers'].get('has_section', False)} providers section, "
-            f"{schema['agents'].get('has_section', False)} agents section"
-        )
-
-        return schema
-
-    def _ruamel_to_dict(self, obj) -> Any:
-        """Recursively convert ruamel.yaml CommentedMap/CommentedSeq to standard Python dict/list."""
-        from ruamel.yaml.comments import CommentedMap, CommentedSeq
+    def parse(self):
+        """Parse the template and extract all validation metadata."""
+        from ruamel.yaml import YAML as RuYAML
         
-        if isinstance(obj, CommentedMap):
-            return {k: self._ruamel_to_dict(v) for k, v in obj.items()}
-        elif isinstance(obj, CommentedSeq):
-            return [self._ruamel_to_dict(item) for item in obj]
-        else:
-            return obj
+        # Load raw text for comment extraction
+        with open(self._template_path, 'r', encoding='utf-8') as f:
+            self._raw_lines = f.readlines()
 
-    def _extract_global_fields(self, raw: Dict[str, Any]) -> Dict[str, Any]:
-        """Extract global field rules from root-level or global section.
+        # Parse structure (without comments for clean data)
+        yaml_clean = RuYAML()
+        yaml_clean.preserve_quotes = True
+        yaml_clean.width = 120
+        with open(self._template_path, 'r', encoding='utf-8') as f:
+            self._parsed_yaml = yaml_clean.load(f)
 
-        Required fields are determined dynamically by checking which fields have
-        placeholder values in the template (meaning the user must provide a real value).
-        
-        No hardcoded field names — everything is derived from the template YAML.
+        # Extract metadata from comments
+        self._parse_required_fields_from_comments()
+        # Extract defaults and dynamic keys from parsed structure  
+        self._extract_defaults_and_dynamic_keys(self._parsed_yaml, '')
+
+    @property
+    def parsed_yaml(self):
+        """Return the parsed YAML (loads on first access)."""
+        if not hasattr(self, '_parsed_yaml'):
+            self.parse()
+        return getattr(self, '_parsed_yaml', None)
+
+    # ── Comment extraction ──────────────────────────────
+
+    def _parse_required_fields_from_comments(self):
+        """Scan template comments for (required) markers and extract field paths."""
+        in_section = ""  # track current section like "global" or "providers.<provider_name>"
+
+        # First, identify top-level sections from the raw YAML structure + comments
+        top_level_keys = []
+        if self._parsed_yaml:
+            top_level_keys = list(self._parsed_yaml.keys())
+
+        extracted_fields = set()  # track fields we successfully extracted for validation
+
+        for line in self._raw_lines:
+            stripped = line.strip()
+
+            # Detect section headers to track context
+            if '─── Global' in stripped or '─── General' in stripped:
+                in_section = "global"
+            elif '─── Providers' in stripped or '─── Provider' in stripped:
+                in_section = "providers.<provider_name>"
+            elif '─── Agents' in stripped or '─── Agent' in stripped:
+                in_section = "agents.<agent_name>"
+
+            # Look for required markers in comments describing fields
+            if self.REQUIRED_MARKER.search(stripped):
+                # Extract field name from the comment line itself
+                m = re.match(r'#\s+(\S+)\s+—', stripped)
+                if m:
+                    field_name = m.group(1)
+                    full_path = f"{in_section}.{field_name}"
+                    clean_path = full_path.lstrip('.')
+                    if clean_path and clean_path not in self.required_fields:
+                        self.required_fields.append(clean_path)
+                        extracted_fields.add(clean_path)
+                else:
+                    # Could not extract field name from comment — emit warning
+                    print(f"[WARNING] Template parser: (required) marker found but could not "
+                          f"extract field name from line: {stripped}")
+
+            # Also check inline descriptions like "type               — (required)"
+            desc_match = re.match(r'#\s+(\S+)\s+—\s+(.+)', stripped)
+            if desc_match:
+                field_name = desc_match.group(1)
+                description_text = desc_match.group(2).strip()
+
+                # Check for required in the description itself
+                if self.REQUIRED_MARKER.search(description_text):
+                    full_path = f"{in_section}.{field_name}"
+                    clean_path = full_path.lstrip('.')
+                    if clean_path and clean_path not in self.required_fields:
+                        self.required_fields.append(clean_path)
+                        extracted_fields.add(clean_path)
+
+        # Validate that required fields correspond to actual keys in the template structure
+        if extracted_fields and self._parsed_yaml:
+            for field_path in extracted_fields:
+                if not _path_exists_in_dict(self._parsed_yaml, field_path):
+                    print(f"[WARNING] Template parser: required field '{field_path}' does not "
+                          f"match any key in the template structure — check your template comments")
+
+    # ── Structure extraction ──────────────────────────────
+
+    def _extract_defaults_and_dynamic_keys(self, data, prefix: str = ''):
+        """Recursively extract defaults and dynamic key patterns from parsed YAML."""
+        if not isinstance(data, dict):
+            return
+
+        for key, value in data.items():
+            full_key = f"{prefix}.{key}" if prefix else str(key)
+            clean_full_key = full_key.lstrip('.')
+
+            # Check if this key is a dynamic placeholder (e.g., <provider_name>)
+            if isinstance(key, str) and self.DYNAMIC_KEY_PATTERN.match(key):
+                parent_prefix = prefix.rstrip('. ')
+                if value and isinstance(value, dict):
+                    # Track this as a dynamic key pattern  
+                    self.dynamic_key_patterns.append((parent_prefix, key))
+                    # Recurse into the structure under this dynamic key
+                    self._extract_defaults_and_dynamic_keys(value, f"{prefix}.{key}")
+            elif isinstance(value, dict):
+                # Nested section — recurse deeper
+                new_prefix = f"{prefix}.{key}" if prefix else str(key)
+                self._extract_defaults_and_dynamic_keys(value, new_prefix)
+            else:
+                # Leaf node — check if it's a default or placeholder value
+                val_str = str(value).strip('"').strip("'")
+                if not self.DYNAMIC_KEY_PATTERN.match(val_str):
+                    # This is an actual default value (not a <placeholder>)
+                    clean_key = clean_full_key
+                    if clean_key:
+                        self.default_values[clean_key] = _yaml_value_to_python(value)
+
+    def get_required_for_section(self, section_name: str) -> list[str]:
+        """Get required fields for a specific top-level section.
+
+        Args:
+            section_name: Top-level key like "global" or "providers"
+
+        Returns:
+            List of dotted paths to required fields in that section
         """
-        result = {
-            "global_required": [],
-            "global_optional": {},
-            "known_keys": set(),  # For strict mode unknown-key detection
-        }
+        return [f for f in self.required_fields if f.startswith(f"{section_name}.")]
 
-        known_keys: Set[str] = {"global", "providers", "agents"}
-        
-        # Check if there's a "global" section
-        global_section = raw.get("global")
-        if isinstance(global_section, dict):
-            for key in list(global_section.keys()):
-                result["known_keys"].add(key)
-                
-                val = global_section[key]
-                str_val = str(val) if val is not None else ""
-                
-                # Placeholder values mean user MUST provide → required
-                if self._is_placeholder(str_val):
-                    result["global_required"].append(key)
-                else:
-                    result["global_optional"][key] = {
-                        "type": type(val),
-                        "default": val,
-                    }
-        else:
-            # Backward compatibility: check root level if no global section.
-            # Even here we iterate dynamically over known global field names from template.
-            for key in list(raw.keys()):
-                if key == "global" or key in ("providers", "agents"):
-                    continue
-                
-                result["known_keys"].add(key)
-                val = raw[key]
-                
-                if self._is_placeholder(str(val) if val is not None else ""):
-                    result["global_required"].append(key)
-                else:
-                    result["global_optional"][key] = {
-                        "type": type(val),
-                        "default": val,
-                    }
 
-        # Add any other top-level keys found in template as optional known keys
-        for key in raw.keys():
-            if key not in known_keys:
-                result["known_keys"].add(key)
+# ── Helpers ──────────────────────────────────────────────
 
-        return result
+def _yaml_value_to_python(value):
+    """Convert a YAML scalar value to Python native type."""
+    if value is None:
+        return ""
+    val = str(value)
+    # Remove surrounding quotes
+    if (val.startswith('"') and val.endswith('"')) or \
+       (val.startswith("'") and val.endswith("'")):
+        return val[1:-1]
+    # Boolean conversion
+    if val.lower() == 'true':
+        return True
+    if val.lower() == 'false':
+        return False
+    # Numeric conversion  
+    try:
+        return int(val)
+    except ValueError:
+        pass
+    try:
+        return float(val)
+    except ValueError:
+        return val
 
-    def _extract_providers_schema(self, providers_data: Any) -> Dict[str, Any]:
-        """Extract provider and model field rules from template."""
-        if not isinstance(providers_data, dict):
-            return {
-                "has_section": False,
-                "required_provider_fields": ["type", "base_url"],
-                "optional_provider_fields": {"api_key": str},
-                "model_required_fields": ["id"],
-                "model_optional_fields": {},
-                "sample_provider_keys": [],
-            }
 
-        # Get first provider as template reference
-        first_key = list(providers_data.keys())[0]
-        sample_prov = providers_data[first_key]
-        prov_name = first_key
-        
-        result = {
-            "has_section": True,
-            "required_provider_fields": ["type", "base_url"],
-            "optional_provider_fields": {},
-            "model_required_fields": ["id"],
-            "model_optional_fields": {},
-            "sample_provider_keys": [prov_name],
-        }
+def _path_exists_in_dict(data, path: str) -> bool:
+    """Check if a dotted path exists in a nested dictionary structure.
 
-        if isinstance(sample_prov, dict):
-            for k in list(sample_prov.keys()):
-                if k == "models":
-                    continue
-                
-                val = sample_prov[k]
-                if self._is_placeholder(str(val) if val is not None else ""):
-                    # Check if already required
-                    if k not in result["required_provider_fields"]:
-                        pass  # Still optional but flagged for review
-                else:
-                    result["optional_provider_fields"][k] = type(val) if val is not None else str
-            
-            # Models section
-            models_data = sample_prov.get("models", {})
-            if isinstance(models_data, dict):
-                # Extract all model fields from the first model in the template
-                # This will be the template model with placeholder key
-                for model_key, model_def in models_data.items():
-                    if isinstance(model_def, dict):
-                        # Extract all fields except 'id' as optional
-                        for mfield, mval in model_def.items():
-                            if mfield != "id":
-                                result["model_optional_fields"][mfield] = type(mval) if mval is not None else str
-                        break  # Only process first model template
+    Handles dynamic key placeholders like `<provider_name>` by treating them as wildcards.
 
-        return result
+    Args:
+        data: Nested dict to search.
+        path: Dotted path string, e.g. "providers.<provider_name>.type".
 
-    def _extract_agents_schema(self, agents_data: Any) -> Dict[str, Any]:
-        """Extract agent field rules from template.
+    Returns:
+        True if the path resolves to an existing key in the structure.
+    """
+    parts = path.split('.')
+    current = data
 
-        Required fields are determined automatically by checking which fields have
-        placeholder values (requiring user input). Fields with concrete default values
-        are treated as optional.
-        
-        No hardcoded required_agent_fields — everything is derived from the template.
-        """
-        if not isinstance(agents_data, dict):
-            return {
-                "has_section": False,
-                "required_agent_fields": ["model"],  # Minimal fallback (only 'model' exists in every agent)
-                "optional_agent_fields": {},
-                "tool_required_fields": ["name"],
-                "sample_agent_keys": [],
-            }
+    for part in parts:
+        if not isinstance(current, dict):
+            return False
 
-        first_item = next(iter(agents_data.items()))
-        sample_agent = first_item[1]  # value of the first agent entry
-        agent_name = list(agents_data.keys())[0]
+        # Check for exact match first
+        if part in current:
+            current = current[part]
+            continue
 
-        result = {
-            "has_section": True,
-            "required_agent_fields": [],   # Populated dynamically below
-            "optional_agent_fields": {},
-            "tool_required_fields": ["name"],
-            "sample_agent_keys": [agent_name],
-            "sample_tools": [],
-        }
+        # If no exact match, check if any dynamic placeholder matches this segment
+        matched = False
+        for key in current:
+            if re.compile(r'^<([^>]+)>$').match(str(key)):
+                # This is a dynamic placeholder — treat it as matching anything
+                current = current[key]
+                matched = True
+                break
 
-        if isinstance(sample_agent, dict):
-            for k in list(sample_agent.keys()):
-                if k == "tools":
-                    # Extract tool field structure — tools are a dict of configs
-                    tools_val = sample_agent[k]
-                    if isinstance(tools_val, dict):
-                        result["optional_agent_fields"][k] = dict
-                    elif isinstance(tools_val, list):
-                        result["sample_tools"] = tools_val
-                    continue
-                
-                val = sample_agent.get(k)
-                
-                # Determine if this field is required by checking its value in the template
-                str_val = str(val) if val is not None else ""
-                
-                if self._is_placeholder(str_val):
-                    # Placeholder values mean the user MUST provide a real value → required
-                    result["required_agent_fields"].append(k)
-                else:
-                    # Concrete default value → optional
-                    result["optional_agent_fields"][k] = type(val) if val is not None else str
+        if not matched:
+            return False
 
-        return result
-
-    def _is_placeholder(self, value: Any) -> bool:
-        """Check if a template value represents a placeholder that needs user input.
-
-        Only values matching the angle-bracket pattern <...> are placeholders 
-        (e.g., '<model_name>', '<provider_type>'). Everything else — including 
-        booleans, numbers, regular strings, and empty strings — are concrete 
-        default values that make the field optional.
-        
-        Examples of NOT placeholders:
-            - True, False (booleans with explicit defaults)
-            - 0.7, 4096 (numbers with explicit defaults)  
-            - "default_model", "" (regular strings as defaults)
-        
-        Examples of placeholders:
-            - "<agent_name>", "<model_id>" (must be filled by user)
-        """
-        # Convert to string first for consistent checking
-        str_val = str(value).strip() if value is not None else ""
-        
-        # Only angle-bracket patterns are placeholders
-        return bool(str_val.startswith("<") and str_val.endswith(">"))
-
-    def get_all_known_top_level_keys(self) -> Set[str]:
-        """Returns the set of known top-level keys from the template."""
-        schema = self.schema
-        keys: Set[str] = {"global", "providers", "agents"}
-        keys.update(schema.get("global_required", []))
-        keys.update(schema.get("global_optional", {}).keys())
-        
-        if isinstance(schema.get("providers"), dict) and schema["providers"].get("has_section"):
-            keys.add("providers")
-        
-        if isinstance(schema.get("agents"), dict) and schema["agents"].get("has_section"):
-            keys.add("agents")
-        
-        return keys
-
-    def get_model_required_fields(self) -> List[str]:
-        """Returns the list of required model fields."""
-        providers = self.schema.get("providers", {})
-        if isinstance(providers, dict):
-            return providers.get("model_required_fields", ["id"])
-        return ["id"]
+    return True

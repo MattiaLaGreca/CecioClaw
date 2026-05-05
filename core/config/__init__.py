@@ -1,13 +1,14 @@
-﻿from .backup import ConfigBackupManager
-from .config_manager import ConfigManager
-from .normalizer import normalize as _normalize_config
+"""Configuration module for CecioClaw."""
+
+from .config_manager import ConfigManager, CONFIG_TEMPLATE_PATH
+from .exceptions import ConfigError
+from .template_parser import TemplateParser
 from .validator import ConfigValidator
-from .template_parser import TemplateSchemaParser
 
 __all__ = [
-    "ConfigBackupManager",
     "ConfigManager",
-    "_normalize_config",
+    "CONFIG_TEMPLATE_PATH",
+    "TemplateParser",
     "ConfigValidator",
-    "TemplateSchemaParser",
+    "ConfigError",
 ]

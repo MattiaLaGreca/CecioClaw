@@ -37,7 +37,7 @@ providers:
   #   models             — Map of available model names → their full configuration below.
   <provider_name>:
     type: "<provider_type>"
-    base_url: "<API endpoint URL>"
+    base_url: "<provider_api_endpoint>"
     api_key: ""
     # ── Models ──────────────────────────────────────────────────────
     # Every model declares its identity and may override any global default shown here:
@@ -82,7 +82,6 @@ agents:
     model: "default_model"
     fallback_model: ""
     working_dir: "agents/agent_name"
-    shared_dirs: ""
     load_shared_context: true
     telegram_token: ""
     streaming: true
@@ -91,7 +90,7 @@ agents:
     # ── Tools ──────────────────────────────────────────────────────────────
     # Only tools listed here are available to the agent.
     # Each tool entry supports these flags (all default to false):
-    #   tool_name               — (required) Tool identifier — must match a registered tool in the system.
+    #   tool_name          — (required) Tool identifier — must match a registered tool in the system.
     #   gate_before_use    — Default: false — When true, requires user approval before the agent can use this tool.
     #   gate_after_use     — Default: false — When true, requires user approval before the agent proceeds after using this tool.
     #   keep_to_context    — Default: true — When true, the tool's usage is added to the agent's session context.

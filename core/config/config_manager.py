@@ -1,389 +1,408 @@
-"""ConfigManager — orchestrazione completa di configurazione, validazione, normalizzazione e backup.
+"""Configuration manager for CecioClaw.
 
-Uses template-based validation (core/config/config_template.yaml) instead of hard-coded schema.
-Template location: core/config/config_template.yaml
-To add new fields/sections, edit the template YAML — no code change needed.
+Loads, validates, backs up and writes back config.yaml based on
+the template in core/config/config_template.yaml.
+
+Flow:
+  1. Load user config.yaml (if it exists)
+  2. Validate against template schema
+  3. If valid → backup to backup/ dir, write merged config
+  4. If invalid → try last backup; if backup fails → create from template with valid parts
+  5. Write error log for invalid configs
+
+All config writes preserve the template format (comments, structure).
 """
 
-import yaml
+import copy
 import hashlib
+import os
+import sys
 import threading
-import time
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Callable, List
-import logging
-from core.common.exceptions import ConfigError
 
-from .validator import ConfigValidator
-from .normalizer import normalize as _normalize_config
-from .backup import ConfigBackupManager
+# ── ruamel.yaml import (lazy with install-on-demand) ──────────────
 
-logger = logging.getLogger(__name__)
+_RuYAML_GLOBAL = None
+
+
+def _ensure_ruamel():
+    """Ensure ruamel.yaml is available, installing if necessary."""
+    global _RuYAML_GLOBAL
+    if _RuYAML_GLOBAL is not None:
+        return True
+    try:
+        from ruamel.yaml import YAML as RuYAML
+        _RuYAML_GLOBAL = RuYAML
+        return True
+    except ImportError:
+        pass
+    # Install on demand
+    try:
+        import subprocess
+        subprocess.check_call(
+            [sys.executable, '-m', 'pip', 'install', '--quiet', 'ruamel.yaml'],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        from ruamel.yaml import YAML as RuYAML
+        _RuYAML_GLOBAL = RuYAML
+        return True
+    except Exception:
+        print("[ERROR] Failed to install ruamel.yaml — config will not work")
+        return False
+
+
+def _make_yaml_instance():
+    """Create a configured ruamel.yaml.YAML instance."""
+    Cls = _RuYAML_GLOBAL
+    if Cls is None:
+        raise RuntimeError("ruamel.yaml is not available — ensure it's installed")
+    y = Cls()
+    y.preserve_quotes = True
+    y.width = 120
+    return y
+
+
+# ── Constants ──────────────────────────────────────────────
+
+ROOT_DIR = Path(__file__).parent.parent.parent  # project root
+CONFIG_TEMPLATE_PATH = ROOT_DIR / 'core' / 'config' / 'config_template.yaml'
+CONFIG_FILE_PATH = ROOT_DIR / 'config.yaml'
+BACKUP_DIR = ROOT_DIR / 'backup'
+ERROR_LOG_DIR = ROOT_DIR
 
 
 class ConfigManager:
-    """Manages config.yaml with template-driven validation, backup chain, and auto-restoration.
+    """Manages config.yaml lifecycle: load, validate, backup, write."""
 
-    This class orchestrates the sub-modules in core/config/:
-    - validator.py     : ConfigValidator (strict mode based on template)
-    - normalizer.py    : _normalize_config
-    - backup.py        : ConfigBackupManager (backup/restore/template)
-    - config_template.yaml: Source of truth for validation rules and comments
-
-    Public API remains backward-compatible with engine.py and main.py.
-    
-    Features:
-    - Dynamic file watching with periodic polling
-    - Automatic reload and revalidation on file changes
-    - Callback system to notify components of config changes
-    """
-
-    def __init__(self, config_path: Path):
-        self._backup_mgr = ConfigBackupManager(config_path)
-        self.path = config_path
-        self.data: Dict[str, Any] = {}
-        
-        # File watching
-        self._file_hash: Optional[str] = None
+    def __init__(self, path=None):
+        self.path = Path(path) if path else CONFIG_FILE_PATH
+        self._data = {}
         self._watching = False
-        self._watch_thread: Optional[threading.Thread] = None
-        self._watch_lock = threading.RLock()
-        self._reload_callbacks: List[Callable[[Dict[str, Any]], None]] = []
-        self._poll_interval = 2  # seconds
-        
-        self._ensure_integrity()
-        self._update_file_hash()
-    
-    # ── File Hash Tracking ──────────────────────────
-    
-    def _get_file_hash(self) -> Optional[str]:
-        """Calculate hash of config file content."""
+        self._on_reload_callback = None
+        self._last_hash = None
+        self._lock = threading.Lock()  # Protects _data, _last_hash, _on_reload_callback
+
+        os.makedirs(self.path.parent, exist_ok=True)
+
+        # Ensure ruamel.yaml is available
+        if not _ensure_ruamel():
+            raise RuntimeError("ruamel.yaml could not be loaded or installed")
+
+        # Parse template
+        from .template_parser import TemplateParser
+        self.template_parser = TemplateParser(CONFIG_TEMPLATE_PATH)
+        self.template_parser.parse()
+
+        # Load and validate config
+        self._load_and_process()
+
+    @property
+    def data(self):
+        """The current validated config data (deep copy)."""
+        return copy.deepcopy(self._data)
+
+    @data.setter
+    def data(self, value):
+        if isinstance(value, dict):
+            self._data = copy.deepcopy(value)
+        else:
+            raise TypeError("Config data must be a dict")
+
+    # ── Load & Process Pipeline ──────────────────────────────
+
+    def _load_and_process(self):
+        """Main load → validate → backup/write pipeline."""
+
         if not self.path.exists():
-            return None
+            self._create_template_config()
+            return
+
+        raw_data = self._parse_yaml_file_safe(self.path)
+        if raw_data is None:
+            self._handle_parse_failure()
+            return
+
+        # Validate against template schema (Level 1 + Level 2)
+        from .validator import ConfigValidator
+        validator = ConfigValidator(self.template_parser)
+        is_valid, errors = validator.validate(raw_data)
+
+        if is_valid:
+            self._data = raw_data
+            self._write_merged_config(raw_data)
+            # Already validated, skip redundant validation in backup
+            self._backup_config(validated=False)
+            return
+
+        # ── Invalid config handling ──────────────────────
+        print(f"[WARNING] Invalid config.yaml:\n  " + "\n  ".join(errors))
+        self._write_error_log(errors)
+
+        last_backup = self._find_last_backup()
+        if last_backup and last_backup.exists():
+            backup_data = self._parse_yaml_file_safe(last_backup)
+            if backup_data is not None:
+                validator2 = ConfigValidator(self.template_parser)
+                valid2, errors2 = validator2.validate(backup_data)
+                if valid2:
+                    print(f"[INFO] Restoring config from backup: {last_backup.name}")
+                    self._data = backup_data
+                    self._write_merged_config(backup_data)
+                    return
+
+        # No usable backup → partial template with valid parts
+        print("[INFO] Creating new config from template with partial data")
+        self._create_partial_template(raw_data or {})
+
+    def _parse_yaml_file_safe(self, filepath):
+        """Parse YAML safely; returns dict or None on any failure."""
         try:
-            content = self.path.read_bytes()
-            return hashlib.sha256(content).hexdigest()
+            y = _make_yaml_instance()
+            with open(filepath, 'r', encoding='utf-8') as f:
+                result = y.load(f)
+            return result if isinstance(result, dict) else {}
         except Exception as e:
-            logger.debug(f"Error calculating file hash: {e}")
+            print(f"[ERROR] YAML parse failed for {filepath}: {e}")
             return None
-    
-    def _update_file_hash(self) -> None:
-        """Update internal file hash after successful reload."""
-        with self._watch_lock:
-            self._file_hash = self._get_file_hash()
-    
-    def _file_has_changed(self) -> bool:
-        """Check if config file has changed since last load."""
-        current_hash = self._get_file_hash()
-        if current_hash is None:
-            return False
-        return current_hash != self._file_hash
-    
-    # ── Callback System ─────────────────────────────
-    
-    def on_reload(self, callback: Callable[[Dict[str, Any]], None]) -> None:
-        """Register callback to be called when config is reloaded.
-        
+
+    def _handle_parse_failure(self):
+        """Complete YAML parse failure — try backup or create template."""
+        last_backup = self._find_last_backup()
+        if last_backup and last_backup.exists():
+            print(f"[INFO] Restoring config from backup: {last_backup.name}")
+            data = self._parse_yaml_file_safe(last_backup)
+            if data is not None:
+                from .validator import ConfigValidator
+                validator = ConfigValidator(self.template_parser)
+                valid, errors = validator.validate(data)
+                if valid:
+                    self._data = data
+                    self._write_merged_config(data)
+                    return
+
+        print("[INFO] Creating new config from template")
+        self._create_template_config()
+
+    # ── Template creation helpers ──────────────────────────────
+
+    def _create_template_config(self):
+        """Create a fresh config.yaml from the template."""
+        y = _make_yaml_instance()
+        with open(CONFIG_TEMPLATE_PATH, 'r', encoding='utf-8') as f:
+            data = y.load(f)
+        if not isinstance(data, dict):
+            data = {}
+
+        self._data = data
+        self._write_yaml_file(self.path, data)
+        # Template is already valid (it's the template itself), skip validation
+        self._backup_config(validated=False)
+        print(f"[INFO] Created new config.yaml from template at {self.path}")
+
+    def _create_partial_template(self, user_data: dict):
+        """Create a config from template with only valid parts of user data."""
+        y = _make_yaml_instance()
+        with open(CONFIG_TEMPLATE_PATH, 'r', encoding='utf-8') as f:
+            template_data = y.load(f)
+        if not isinstance(template_data, dict):
+            template_data = {}
+
+        merged = self._merge_valid_parts(user_data, template_data)
+        self._data = merged
+        self._write_yaml_file(self.path, merged)
+        print(f"[INFO] Created partial config.yaml at {self.path}")
+
+    def _merge_valid_parts(self, user_data: dict, template_data: dict) -> dict:
+        """Merge only valid (non-placeholder, non-error) parts of user data into template."""
+        result = copy.deepcopy(template_data)
+
+        for section in ['global', 'providers', 'agents']:
+            if section in user_data and isinstance(user_data[section], dict):
+                if not isinstance(result.get(section), dict):
+                    result[section] = {}
+                self._safe_merge_section(result[section], user_data[section])
+
+        return result
+
+    def _safe_merge_section(self, target: dict, source: dict):
+        """Deep merge source→target, skipping placeholders and invalid entries."""
+        for key, value in source.items():
+            if isinstance(value, dict) and key in target and isinstance(target[key], dict):
+                self._safe_merge_section(target[key], value)
+            elif not (isinstance(value, str) and value.startswith('<')):
+                target[key] = copy.deepcopy(value)
+
+    # ── Write & Backup ──────────────────────────────
+
+    def _write_merged_config(self, config_data: dict):
+        """Merge validated config into template format and write to disk."""
+        from .validator import ConfigValidator
+        y = _make_yaml_instance()
+
+        with open(CONFIG_TEMPLATE_PATH, 'r', encoding='utf-8') as f:
+            template_yaml = y.load(f)
+
+        validator = ConfigValidator(self.template_parser)
+        merged = validator.merge_config_into_template(config_data, template_yaml)
+        self._write_yaml_file(self.path, merged)
+
+    def _backup_config(self, validated: bool = True):
+        """Backup current config to backup/ with timestamp.
+
         Args:
-            callback: Function(new_config_data) to call on reload
+            validated: If True, validates config before backing up.
+                      If False, skips validation (use only for already-validated configs).
         """
-        if callback not in self._reload_callbacks:
-            self._reload_callbacks.append(callback)
-    
-    def _trigger_reload_callbacks(self) -> None:
-        """Trigger all registered reload callbacks."""
-        for callback in self._reload_callbacks:
-            try:
-                callback(self.data)
-            except Exception as e:
-                logger.error(f"Error in reload callback: {e}")
-    
-    # ── Dynamic Reload ──────────────────────────────
-    
-    def reload(self) -> bool:
-        """Reload config from file and revalidate.
-        
-        Returns:
-            True if config was reloaded, False if no changes detected
-        """
-        with self._watch_lock:
-            if not self._file_has_changed():
-                return False
-            
-            try:
-                logger.info(f"Config file changed, reloading from {self.path}")
-                
-                # Load new data
-                new_data = self._backup_mgr._load_yaml(self.path)
-                
-                # Validate new data
-                validator = ConfigValidator()
-                validator.validate(new_data)
-                _normalize_config(new_data)
-                
-                # Update data if validation passed
-                old_data = self.data.copy()
-                self.data = new_data
-                self._update_file_hash()
-                
-                logger.info("Config reloaded and validated successfully")
-                self._trigger_reload_callbacks()
-                
-                return True
-                
-            except Exception as e:
-                # Revert on error
-                logger.error(f"Failed to reload config: {e}")
-                logger.warning("Keeping previous config state")
-                self._update_file_hash()  # Still update hash to avoid repeated errors
-                return False
-    
-    # ── File Watching (Background) ───────────────────
-    
-    def start_watching(self, poll_interval: int = 2) -> None:
-        """Start background file watching thread.
-        
+        # Only validate if not already validated upstream
+        if validated:
+            from .validator import ConfigValidator
+            validator = ConfigValidator(self.template_parser)
+            is_valid, errors = validator.validate(self._data)
+            if not is_valid:
+                print(f"[ERROR] Backup skipped — invalid config: {'; '.join(errors)}")
+                return
+
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        backup_path = BACKUP_DIR / f"config_{ts}.yaml"
+
+        try:
+            self._write_yaml_file(backup_path, self._data)
+        except Exception as e:
+            print(f"[ERROR] Backup failed: {e}")
+
+    def _find_last_backup(self):
+        """Find the most recent backup file."""
+        if not BACKUP_DIR.exists():
+            return None
+        backups = sorted(BACKUP_DIR.glob('config_*.yaml'), reverse=True)
+        return backups[0] if backups else None
+
+    def _write_yaml_file(self, filepath: Path, data: dict):
+        """Write dict to YAML using ruamel.yaml (preserves comments/structure)."""
+        y = _make_yaml_instance()
+        os.makedirs(filepath.parent, exist_ok=True)
+        with open(filepath, 'w', encoding='utf-8') as f:
+            y.dump(data, f)
+
+    # ── File watching & reload ──────────────────────────────
+
+    def start_watching(self, poll_interval=2):
+        """Start background thread that polls for file changes."""
+        if self._watching:
+            return
+        self._watching = True
+        self._last_hash = self._get_file_hash()
+        t = threading.Thread(target=self._watch_loop, args=(poll_interval,), daemon=True)
+        t.start()
+
+    def stop_watching(self):
+        """Stop watching the config file."""
+        self._watching = False
+
+    def on_reload(self, callback):
+        """Set a callback called when validated config changes are detected.
+
         Args:
-            poll_interval: Seconds between file checks (default: 2)
+            callback: Callable[[dict], None] — receives the new config data.
         """
-        with self._watch_lock:
-            if self._watching:
-                logger.debug("File watching already active")
-                return
-            
-            self._poll_interval = poll_interval
-            self._watching = True
-            self._watch_thread = threading.Thread(
-                target=self._watch_loop,
-                daemon=True,
-                name="ConfigWatcher"
-            )
-            self._watch_thread.start()
-            logger.info(f"Config file watching started (polling every {poll_interval}s)")
-    
-    def stop_watching(self) -> None:
-        """Stop background file watching thread."""
-        with self._watch_lock:
-            if not self._watching:
-                return
-            
-            self._watching = False
-        
-        if self._watch_thread:
-            self._watch_thread.join(timeout=5)
-            logger.info("Config file watching stopped")
-    
-    def _watch_loop(self) -> None:
-        """Background loop for file monitoring."""
+        with self._lock:
+            self._on_reload_callback = callback
+
+    def _watch_loop(self, poll_interval=2):
         while self._watching:
             try:
-                time.sleep(self._poll_interval)
-                self.reload()
+                current_hash = self._get_file_hash()
+
+                # Acquire lock to safely read/write shared state
+                with self._lock:
+                    if current_hash and self._last_hash != current_hash:
+                        new_data = self._parse_yaml_file_safe(self.path)
+
+                        if new_data is not None:
+                            from .validator import ConfigValidator
+                            validator = ConfigValidator(self.template_parser)
+                            valid, errors = validator.validate(new_data)
+
+                            if valid and callable(self._on_reload_callback):
+                                old_hash = self._last_hash
+                                try:
+                                    self._data = new_data
+                                    self._write_merged_config(new_data)
+                                    # Update hash ONLY after successful validation + callback setup
+                                    self._last_hash = current_hash
+
+                                    # Notify callback in its own thread to avoid blocking watcher
+                                    t2 = threading.Thread(
+                                        target=self._on_reload_callback, args=(new_data,), daemon=True
+                                    )
+                                    t2.start()
+                                except Exception as e:
+                                    print(f"[ERROR] Config reload failed: {e}")
+                                    self._last_hash = old_hash  # don't corrupt state
+                            else:
+                                if errors and not valid:
+                                    self._write_error_log(errors)
+                                    # Don't update _last_hash for invalid configs — retry next cycle
+                        else:
+                            # new_data is None, file unreadable — keep old hash to retry
+                            pass
+                    elif current_hash is None:
+                        # File doesn't exist or can't be read — don't update hash, will retry
+                        pass
+
             except Exception as e:
-                logger.error(f"Error in config watch loop: {e}")
+                print(f"[ERROR] Watch loop error: {e}")
 
-    # ── Lifecycle / Integrity ────────────────────────
+            import time
+            time.sleep(poll_interval)
 
-    def _ensure_integrity(self):
-        """Robust configuration lifecycle management."""
-        logger.debug("Avvio controllo integrità config: %s", self.path)
-
-        # ── Resolve template path once, at the start ───────────────
-        template_path = Path(__file__).parent / "config_template.yaml"
-
-        primary_valid = False
-        primary_incompatible = False
-        primary_error: Optional[str] = None
-
-        if not self.path.exists():
-            logger.warning(
-                "Config file '%s' non esiste — generazione nuovo template.",
-                self.path,
-            )
-            try:
-                self._backup_mgr.generate_from_template(template_path)
-            except Exception as e:
-                logger.critical("Impossibile generare config dal template: %s", e)
-            return
-
-        # ── Ispezione euristica delle prime righe ────────────────
+    def _get_file_hash(self):
+        """MD5 hash of the config file, or None."""
         try:
-            raw_lines = self.path.read_text(encoding="utf-8").splitlines()[:30]
-            first_errors = []
+            with open(self.path, 'rb') as f:
+                return hashlib.md5(f.read()).hexdigest()
+        except Exception:
+            return None
 
-            for i, line in enumerate(raw_lines):
-                stripped = line.strip()
-                if stripped.startswith("#"):
-                    continue
-                if ":" not in stripped and stripped not in ("", "-", "[]", "{}"):
-                    first_errors.append(
-                        f"  Linea {i + 1}: {stripped!r} — possibile YAML non valido"
-                    )
+    # ── Error logging ──────────────────────────────
 
-            if first_errors:
-                logger.warning(
-                    "Rilevati possibili problemi di sintassi nelle prime righe di '%s':\n%s",
-                    self.path,
-                    "\n".join(first_errors),
-                )
+    def _write_error_log(self, errors: list):
+        """Write validation error to root directory."""
+        os.makedirs(ERROR_LOG_DIR, exist_ok=True)
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        log_path = ERROR_LOG_DIR / f"config_error_{ts}.log"
 
-        except Exception as e:
-            logger.debug("Impossibile ispezionare le righe iniziali del config: %s", e)
+        with open(log_path, 'w', encoding='utf-8') as f:
+            f.write(f"# Config Validation Error — {datetime.now().isoformat()}\n\n")
+            f.write(f"# Source: {self.path}\n\nErrors:\n")
+            for i, err in enumerate(errors, 1):
+                f.write(f"  {i}. {err}\n")
 
-        # Parsing YAML
-        try:
-            self.data = self._backup_mgr._load_yaml(self.path)
-        except ConfigError as e:
-            primary_error = f"Errore parsing YAML nel config primario '{self.path}'.\n{e}"
-            logger.error(primary_error)
-            primary_incompatible = True
-
-        # Validazione schema
-        if not primary_incompatible:
-            try:
-                validator = ConfigValidator()
-                validator.validate(self.data)
-                _normalize_config(self.data)
-                primary_valid = True
-            except ConfigError as e:
-                primary_error = f"Errore validazione schema nel config primario '{self.path}'.\n{e}"
-                logger.error(primary_error)
-                primary_incompatible = True
-
-        if primary_valid:
-            logger.info("Config '%s' caricato e validato con successo.", self.path)
-            self._backup_mgr._save_backup()
-            return
-
-        # Config primaria non valida: salva copia scartata
-        if primary_incompatible:
-            discarded_path = self._backup_mgr._save_discarded_config(
-                self.path,
-                self.data if self.data else None,
-                label="incompatible",
-                reason=primary_error,
-            )
-            logger.warning("Config primario incompatibile scartato. File salvato: %s", discarded_path or "salvataggio fallito")
-
-        # Tentativo backup
-        bak_path = Path(str(self.path) + ".bak")
-        logger.info("Tentativo di ripristino da backup dopo config primario non valido.")
-
-        restored_data = self._backup_mgr.try_restore_backup(bak_path)
-        if restored_data is not None:
-            # Validazione del backup contro lo schema
-            try:
-                validator = ConfigValidator()
-                validator.validate(restored_data)
-                _normalize_config(restored_data)
-                # Scrittura del backup validato come config primario
-                with open(self.path, "w", encoding="utf-8") as f:
-                    yaml.dump(
-                        restored_data,
-                        f,
-                        allow_unicode=True,
-                        default_flow_style=False,
-                        sort_keys=False,
-                    )
-                self.data = restored_data
-                logger.info(
-                    "Config ripristinato con successo dal backup '%s' verso '%s'.",
-                    bak_path, self.path,
-                )
-                self._backup_mgr._save_backup()
-                return
-            except ConfigError as e:
-                logger.warning(
-                    "Backup valido ma non conforme allo schema: %s", e)
-                # Prosegui con la generazione del template
-
-        logger.critical(
-            "Nessun backup valido trovato. Generazione di un nuovo config template in '%s'.",
-            self.path,
-        )
-        
-        # Use the new template-based generation instead of old CONFIG_SCHEMA approach
-        template_path = Path(__file__).parent / "config_template.yaml"
-        if template_path.exists():
-            try:
-                self._backup_mgr.generate_from_template(template_path, self.path)
-            except Exception as e:
-                logger.error(f"Failed to generate config from template: {e}")
-                raise ConfigError(f"Impossibile generare config dal template: {e}") from e
-        else:
-            raise ConfigError(f"Template file not found: {template_path}")
-
-    # ── Public Model Resolution API ────────────────
-
-    def get_model_config(self, display_name: str) -> Dict[str, Any]:
-        """Resolves a model by its key (display name) to full config + provider details."""
-        models_registry = {}
-        for prov_name, prov_cfg in self.data.get("providers", {}).items():
-            if not isinstance(prov_cfg, dict):
-                continue
-            base_url = prov_cfg.get("base_url")
-            api_key = prov_cfg.get("api_key", "")
-            for key, model_def in (prov_cfg.get("models") or {}).items():
-                models_registry[key] = {
-                    "provider_name": prov_name,
-                    "id": model_def.get("id"),
-                    "base_url": base_url,
-                    "api_key": api_key,
-                    **model_def,
-                }
-
-        if display_name not in models_registry:
-            raise ConfigError(f"Model '{display_name}' not found. Check spelling or providers.")
-        return models_registry[display_name]
-
-    def resolve_agent_model(self, agent_name: str) -> Dict[str, Any]:
-        """Returns the fully resolved model config for an agent.
-        
-        Works with both flat schema (model directly under agent) and legacy nested format.
-        """
-        agents = self.data.get("agents", {})
-        agent_cfg = agents.get(agent_name, {})
-        
-        # Flat schema: model is directly under agent
-        model_key = str(agent_cfg.get("model") or "lm_studio_default")
-        
-        return self.get_model_config(model_key)
-
-    # ── Validation ───────────────────────────────────
-
-    def validate(self):
-        """Public validation method."""
-        validator = ConfigValidator()
-        validator.validate(self.data)
-
-    # ── Compat helpers for engine.py ────────────────
+    # ── Convenience accessors ──────────────────────────────
 
     def get(self, key: str, default=None):
-        """Generic getter from top-level config data."""
-        return self.data.get(key, default)
+        """Get a value by dotted path (e.g. 'global.default_agent')."""
+        parts = key.split('.')
+        current = self._data
+        for part in parts:
+            if isinstance(current, dict) and part in current:
+                current = current[part]
+            else:
+                return default
+        return current
 
-    def get_str(self, key: str, default: Optional[str] = None) -> str:
-        val = self.data.get(key, default)
-        return str(val) if val is not None else (default or "")
-
-    def get_int(self, key: str, default: int = 0) -> int:
-        raw = self.data.get(key)
-        if raw is None:
+    def get_int(self, key: str, default=0):
+        val = self.get(key)
+        if val is None:
             return default
         try:
-            return int(raw)
-        except (TypeError, ValueError):
+            return int(val)
+        except (ValueError, TypeError):
             return default
 
-    def resolve_model_for_agent(self, agent_name: str) -> Dict[str, Any]:
-        """Alias for resolve_agent_model (compat with engine.py)."""
-        return self.resolve_agent_model(agent_name)
-    
-    # ── Cleanup ──────────────────────────────────────
-    
-    def __del__(self):
-        """Cleanup: stop file watching on object destruction."""
-        try:
-            self.stop_watching()
-        except Exception:
-            pass  # Ignore errors during cleanup
+    def get_str(self, key: str, default=''):
+        val = self.get(key)
+        return '' if val is None or not isinstance(val, str) else str(val)

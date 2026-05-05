@@ -1505,3 +1505,44 @@ agents.ResearchBot.summarize_sessions_on_startup: campo obbligatorio mancante o 
 2026-05-05 11:46:16 [INFO] cecioclaw - All dependencies available
 2026-05-05 11:46:16 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
 2026-05-05 11:46:16 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 15:06:08 [INFO] cecioclaw - ============================================================
+2026-05-05 15:06:08 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 15:06:08 [INFO] cecioclaw - ============================================================
+2026-05-05 15:06:08 [INFO] cecioclaw - All dependencies available
+2026-05-05 15:06:08 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 15:06:08 [ERROR] cecioclaw - Fatal error: 'ConfigManager' object has no attribute 'validate'
+2026-05-05 15:06:08 [ERROR] cecioclaw - Error stopping config watch: 'ConfigManager' object has no attribute 'stop_watching'
+2026-05-05 15:13:19 [INFO] cecioclaw - ============================================================
+2026-05-05 15:13:19 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 15:13:19 [INFO] cecioclaw - ============================================================
+2026-05-05 15:13:19 [INFO] cecioclaw - All dependencies available
+2026-05-05 15:13:19 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 15:13:19 [INFO] cecioclaw - Config loaded and validated
+2026-05-05 15:13:19 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-05 15:13:19 [ERROR] cecioclaw - Initialization failed: Model 'lm_studio_default' (agent 'BradiBot') not found in any provider.
+2026-05-05 15:19:54 [INFO] cecioclaw - ============================================================
+2026-05-05 15:19:54 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 15:19:54 [INFO] cecioclaw - ============================================================
+2026-05-05 15:19:54 [INFO] cecioclaw - All dependencies available
+2026-05-05 15:19:54 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 15:19:54 [INFO] cecioclaw - Config loaded and validated
+2026-05-05 15:19:54 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-05 15:19:54 [ERROR] cecioclaw - Initialization failed: Model 'LMStudio/Qwen3.6-35b-general' (agent 'BradiBot') not found in any provider.
+2026-05-05 15:25:20 [INFO] cecioclaw - ============================================================
+2026-05-05 15:25:20 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 15:25:20 [INFO] cecioclaw - ============================================================
+2026-05-05 15:25:20 [INFO] cecioclaw - All dependencies available
+2026-05-05 15:25:20 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 15:25:20 [INFO] cecioclaw - Config loaded and validated
+2026-05-05 15:25:20 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-05 15:25:20 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-05 15:25:20 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-05 15:25:20 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-05 15:25:20 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-05 15:25:20 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-05 15:25:20 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-05 15:25:20 [INFO] cecioclaw - Tools loaded
+2026-05-05 15:25:20 [INFO] cecioclaw - Config file watching enabled
+2026-05-05 15:25:20 [INFO] cecioclaw - ✅ System ready
+2026-05-05 15:27:31 [ERROR] cecioclaw - Unexpected error: 
+2026-05-05 15:27:32 [INFO] cecioclaw - Interrupted by user

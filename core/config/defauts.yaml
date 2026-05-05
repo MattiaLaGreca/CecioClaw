@@ -1,0 +1,55 @@
+# ───────────────────────
+# CecioClaw Defaults Configuration
+# ───────────────────────
+# These values are the FALLBACK for optional fields.
+# If a field is not declared in config.yaml, the validator looks here.
+#
+# Lookup hierarchy (most specific first):
+#   1) config.yaml → agents.<agent>.tools.<tool>.<field>
+#   2) defaults.yaml → agents._defaults_.tools._defaults_.<field>
+#   3) defaults.yaml → tools.<field> (legacy flat path, deprecated)
+#
+# Convention:
+#   • Sections use `_defaults_` as an explicit key for repeatable slots.
+#   • Flat paths (e.g. "models:") are kept for backward compatibility but prefer the nested form.
+
+# ── Global ────────────────────────────────────────────────────────────
+global: {}  # No defaults — all global fields are required in template
+
+# ── Providers Defaults ────────────────────────────────────────────────
+providers._defaults_:
+  type: "openai_compatible"
+  api_key: ""
+
+# ── Provider Models Defaults ──────────────────────────────────────────
+# Applied to every model of every provider.
+providers.models._defaults_:
+  temperature: 0.7
+  max_tokens: 4096
+  max_context_tokens: 100000
+  top_p: 1.0
+  top_k: 0
+  min_p: 0.0
+  presence_penalty: 0.0
+  repetition_penalty: 1.0
+  enable_thinking: false
+
+# ── Agents Defaults ───────────────────────────────────────────────────
+agents._defaults_:
+  model: "default_model"
+  fallback_model: ""
+  working_dir: "agents/agent_name"
+  shared_dirs: []
+  load_shared_context: true
+  telegram_token: ""
+  streaming: true
+  new_session_on_startup: false
+  summarize_sessions_on_startup: false
+
+# ── Agent Tools Defaults ──────────────────────────────────────────────
+agents.tools._defaults_:
+  gate_before_use: false
+  gate_after_use: false
+  keep_to_context: true
+  show_output: false
+  no_agent_response: false

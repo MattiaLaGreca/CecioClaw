@@ -1,399 +1,529 @@
 """Configuration validator for CecioClaw.
 
-Validates a config.yaml file against the template schema.
-The validator dynamically reads required fields, defaults, and dynamic key patterns
-from the template — no code changes needed when adding new config fields.
-
-Validation levels:
-  Level 1 (structural): YAML syntax, required fields present, type correctness
-  Level 2 (referential): model references valid providers, agent exists in agents section
-  Level 3 (semantic): handled by downstream layers (engine, dispatcher)
+Validates config.yaml against template.yaml and fills missing optional fields from defaults.yaml.
+Reports errors and warnings to console.
 """
 
-import copy
 from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .exceptions import ValidationError
+import yaml
+
+
+class ValidationError:
+    """Represents a validation error or warning."""
+
+    def __init__(self, message: str, field: str = None, severity: str = "error"):
+        self.message = message
+        self.field = field
+        self.severity = severity  # "error" or "warning"
 
 
 class ConfigValidator:
-    """Validates config.yaml against the template schema."""
+    """Validates configuration against template and defaults."""
 
-    def __init__(self, template_parser):
-        """Initialize with a parsed TemplateParser.
+    def __init__(self, config_path):
+        self.config_path = Path(config_path)
+        self.template_path = Path(__file__).parent / "template.yaml"
+        self.defaults_path = Path(__file__).parent / "defauts.yaml"
+        self.errors: List[ValidationError] = []
+        self.data: Dict[str, Any] = {}
+        self._config_raw: Dict[str, Any] = {}
+        self._template: Dict[str, Any] = {}
+        self._defaults: Dict[str, Any] = {}
 
-        Args:
-            template_parser: An instantiated and already-parsed TemplateParser
+    def load_all(self) -> Dict[str, Any]:
+        """Load and parse config, template, and defaults files."""
+        try:
+            with open(self.config_path, "r", encoding="utf-8") as f:
+                raw = yaml.safe_load(f)
+            self._config_raw = raw if isinstance(raw, dict) else {}
+        except yaml.YAMLError as e:
+            raise Exception(
+                f"Invalid YAML syntax in config file: {e}"
+            )
+
+        try:
+            with open(self.template_path, "r", encoding="utf-8") as f:
+                self._template = yaml.safe_load(f) or {}
+        except Exception as e:
+            raise Exception(
+                f"Failed to load template: {e}"
+            )
+
+        try:
+            with open(self.defaults_path, "r", encoding="utf-8") as f:
+                self._defaults = yaml.safe_load(f) or {}
+        except Exception as e:
+            raise Exception(
+                f"Failed to load defaults: {e}"
+            )
+
+        return self._config_raw
+
+    def validate(self, config_data):
+        """Run full validation pipeline.
+
+        Returns (is_valid, list_of_errors).
+        Warnings are included but don't invalidate the config.
         """
-        self._parser = template_parser
-        self._required_fields = template_parser.required_fields
-        self._defaults = template_parser.default_values
+        self.errors = []
+        self.data = dict(config_data)
 
-    # ── Main entry points ──────────────────────────────
+        # Phase 1: Check structural placeholders
+        self._validate_required_sections()
 
-    def validate(self, config_data: dict) -> tuple[bool, list[str]]:
-        """Run all validation levels on the given config data.
+        # Phase 2: Validate providers
+        self._validate_providers()
 
-        Args:
-            config_data: Parsed YAML dict from ruamel.yaml or PyYAML
+        # Phase 3: Validate agents
+        self._validate_agents()
 
-        Returns:
-            (is_valid, error_messages)
-        """
-        errors = []
+        # Phase 4: Check for unknown fields (against defaults)
+        self._check_unknown_fields()
 
-        # Level 1 — Structural checks
-        struct_errors = self._validate_structural(config_data)
-        errors.extend(struct_errors)
+        # Phase 5: Cross-reference references
+        self._cross_reference()
 
-        if not struct_errors:
-            # Level 2 — Referential checks (only if structural is OK)
-            ref_errors = self._validate_referential(config_data)
-            errors.extend(ref_errors)
+        is_valid = not any(e.severity == "error" for e in self.errors)
+        return is_valid, self.errors
 
-        return len(errors) == 0, errors
+    def fill_defaults(self):
+        """Fill missing optional fields with defaults. Modifies self.data in place."""
+        data = self.data
+        defaults = self._defaults
 
-    def validate_structural(self, config_data: dict) -> tuple[bool, list[str]]:
-        """Run only Level 1 structural validation.
+        # Fill global defaults (none expected, but safe to have)
+        if "global" in data and isinstance(data["global"], dict):
+            for key, value in defaults.get("global", {}).items():
+                if key not in data["global"]:
+                    data["global"][key] = value
 
-        Args:
-            config_data: Parsed YAML dict
+        # Fill provider defaults
+        providers = data.get("providers", {})
+        provider_defaults = defaults.get("providers._defaults_", {})
 
-        Returns:
-            (is_valid, error_messages)
-        """
-        errors = self._validate_structural(config_data)
-        return len(errors) == 0, errors
+        for provider_name, provider_data in providers.items():
+            if isinstance(provider_data, dict):
+                self._fill_dict_defaults(provider_data, provider_defaults)
 
-    # ── Level 1: Structural validation ──────────────────────
+                # Fill model defaults
+                models = provider_data.get("models", {})
+                model_defaults = defaults.get("providers.models._defaults_", defaults.get("models", {}))
 
-    def _validate_structural(self, config_data: dict) -> list[str]:
-        """Check required fields and basic type correctness."""
-        errors = []
+                for model_name, model_data in models.items():
+                    if isinstance(model_data, dict):
+                        self._fill_dict_defaults(model_data, model_defaults)
 
+        # Fill agent defaults
+        agents = data.get("agents", {})
+        agent_defaults = defaults.get("agents._defaults_", {})
+
+        for agent_name, agent_data in agents.items():
+            if isinstance(agent_data, dict):
+                self._fill_dict_defaults(agent_data, agent_defaults)
+
+                # Fill tool defaults
+                tools = agent_data.get("tools", {})
+                tool_defaults = defaults.get("agents.tools._defaults_", defaults.get("tools", {}))
+
+                for tool_name, tool_data in tools.items():
+                    if isinstance(tool_data, dict):
+                        self._fill_dict_defaults(tool_data, tool_defaults)
+
+        return self.data
+
+    def _validate_required_sections(self):
+        """Check that required top-level sections exist."""
+        data = self.data
+
+        # Check global section with required fields
+        if "global" not in data or not isinstance(data.get("global"), dict):
+            self.errors.append(ValidationError(
+                message="Missing 'global' section in config",
+                field="global",
+                severity="error"
+            ))
+            return
+
+        global_data = data["global"]
+
+        # Check required global fields
+        template_global = self._template.get("global", {})
+        for key, value in template_global.items():
+            if isinstance(value, str) and self._is_placeholder(value):
+                if key not in global_data:
+                    self.errors.append(ValidationError(
+                        message=f"Missing required field 'global.{key}'",
+                        field=f"global.{key}",
+                        severity="error"
+                    ))
+
+    def _validate_providers(self):
+        """Validate providers section against template."""
+        data = self.data
+        providers = data.get("providers", {})
+
+        if not isinstance(providers, dict):
+            self.errors.append(ValidationError(
+                message="'providers' must be a mapping",
+                field="providers",
+                severity="error"
+            ))
+            return
+
+        # Template requires at least one provider (<_provider_name_>)
+        template_providers = self._template.get("providers", {})
+        has_repeatable_slot = any(
+            isinstance(k, str) and self._is_repeatable_placeholder(k) for k in template_providers.keys()
+        )
+
+        if has_repeatable_slot and not providers:
+            self.errors.append(ValidationError(
+                message="At least one provider must be declared",
+                field="providers",
+                severity="error"
+            ))
+            return
+
+        # Get template provider structure from the repeatable slot
+        template_provider = {}
+        for key, value in template_providers.items():
+            if isinstance(key, str) and self._is_repeatable_placeholder(key):
+                template_provider = value
+                break
+
+        provider_defaults = self._defaults.get("providers._defaults_", {})
+
+        for name, provider_data in providers.items():
+            prefix = f"providers.{name}"
+
+            if not isinstance(provider_data, dict):
+                self.errors.append(ValidationError(
+                    message=f"Provider '{name}' must be a mapping",
+                    field=prefix,
+                    severity="error"
+                ))
+                continue
+
+            # Check required fields from template
+            for key, value in template_provider.items():
+                if isinstance(value, str) and self._is_placeholder(value):
+                    if key not in provider_data:
+                        self.errors.append(ValidationError(
+                            message=f"Missing required field '{prefix}.{key}'",
+                            field=f"{prefix}.{key}",
+                            severity="error"
+                        ))
+
+            # Check models section (required to have at least one)
+            template_models = template_provider.get("models", {})
+            has_model_slot = any(
+                isinstance(k, str) and self._is_repeatable_placeholder(k)
+                for k in template_models.keys()
+            )
+
+            if "models" not in provider_data:
+                self.errors.append(ValidationError(
+                    message=f"Provider '{name}' missing 'models' section",
+                    field=f"{prefix}.models",
+                    severity="error"
+                ))
+            elif has_model_slot:
+                models = provider_data["models"]
+                if not isinstance(models, dict) or len(models) == 0:
+                    self.errors.append(ValidationError(
+                        message=f"Provider '{name}' must have at least one model",
+                        field=f"{prefix}.models",
+                        severity="error"
+                    ))
+
+                # Get template model structure
+                template_model = {}
+                for k, v in template_models.items():
+                    if self._is_repeatable_placeholder(k) and isinstance(v, dict):
+                        template_model = v
+                        break
+
+                # Validate each model
+                for model_name, model_data in models.items():
+                    model_prefix = f"{prefix}.models.{model_name}"
+
+                    if not isinstance(model_data, dict):
+                        self.errors.append(ValidationError(
+                            message=f"Model '{model_name}' must be a mapping",
+                            field=model_prefix,
+                            severity="error"
+                        ))
+                        continue
+
+                    # Check required model fields
+                    for key, value in template_model.items():
+                        if isinstance(value, str) and self._is_placeholder(key):
+                            if key not in model_data:
+                                self.errors.append(ValidationError(
+                                    message=f"Missing required field '{model_prefix}.{key}'",
+                                    field=f"{model_prefix}.{key}",
+                                    severity="error"
+                                ))
+
+    def _validate_agents(self):
+        """Validate agents section against template."""
+        data = self.data
+        agents = data.get("agents", {})
+
+        if not isinstance(agents, dict):
+            self.errors.append(ValidationError(
+                message="'agents' must be a mapping",
+                field="agents",
+                severity="error"
+            ))
+            return
+
+        # Template requires at least one agent (<_agent_name_>)
+        template_agents = self._template.get("agents", {})
+
+        if not agents:
+            self.errors.append(ValidationError(
+                message="At least one agent must be declared",
+                field="agents",
+                severity="error"
+            ))
+            return
+
+        # Get template agent structure
+        template_agent = {}
+        for key, value in template_agents.items():
+            if isinstance(key, str) and self._is_repeatable_placeholder(key):
+                template_agent = value
+                break
+
+        agent_defaults = self._defaults.get("agents._defaults_", {})
+
+        for name, agent_data in agents.items():
+            prefix = f"agents.{name}"
+
+            if not isinstance(agent_data, dict):
+                self.errors.append(ValidationError(
+                    message=f"Agent '{name}' must be a mapping",
+                    field=prefix,
+                    severity="error"
+                ))
+                continue
+
+            # Validate tools section structure (if present)
+            template_tools = template_agent.get("tools", {})
+            if "tools" in agent_data:
+                tools = agent_data["tools"]
+                if not isinstance(tools, dict):
+                    self.errors.append(ValidationError(
+                        message=f"Agent '{name}' tools must be a mapping",
+                        field=f"{prefix}.tools",
+                        severity="error"
+                    ))
+
+    def _check_unknown_fields(self):
+        """Check for fields that don't exist in template or defaults."""
+        self._check_section_unknowns(
+            path="",
+            config_data=self.data,
+            known_keys=set(self._template.keys()),
+            defaults_path=None
+        )
+
+    def _check_section_unknowns(self, path, config_data,
+                                 known_keys, defaults_path):
+        """Recursively check for unknown fields."""
         if not isinstance(config_data, dict):
-            return ["Config must be a YAML mapping (dict), got empty or invalid file"]
+            return
 
-        # Check each required field from template
-        for req_field in self._required_fields:
-            value = _resolve_dotted_path(config_data, req_field)
-            if value is None:
-                errors.append(f"Missing required field: '{req_field}'")
+        available_defaults = self._get_available_defaults(defaults_path) if defaults_path else {}
 
-        # Validate known sections exist with correct types
-        if 'global' in config_data and not isinstance(config_data['global'], dict):
-            errors.append("'global' section must be a mapping (dict)")
-        if 'providers' in config_data and not isinstance(config_data.get('providers'), dict):
-            errors.append("'providers' section must be a mapping (dict)")
-        if 'agents' in config_data and not isinstance(config_data.get('agents'), dict):
-            errors.append("'agents' section must be a mapping (dict)")
+        for key in config_data.keys():
+            current_path = f"{path}.{key}" if path else key
 
-        # Validate provider models have required fields
-        providers = config_data.get('providers', {})
-        if isinstance(providers, dict):
-            for prov_name, prov_conf in providers.items():
-                if not isinstance(prov_conf, dict):
-                    errors.append(f"Provider '{prov_name}' must be a mapping (dict)")
-                    continue
+            # Check if key is known from template or has a default
+            if key not in known_keys and key not in available_defaults:
+                self.errors.append(ValidationError(
+                    message=f"Unknown field '{current_path}' - not in template or defaults",
+                    field=current_path,
+                    severity="warning"
+                ))
 
-                # Check provider-level required fields
-                for req_field in ['type', 'base_url']:
-                    full_path = f"providers.{prov_name}.{req_field}"
-                    if not _resolve_dotted_path(config_data, full_path):
-                        errors.append(f"Missing required field: '{full_path}'")
+    def _cross_reference(self):
+        """Cross-reference references between config sections."""
+        data = self.data
+        global_data = data.get("global", {})
 
-                # Validate model entries
-                models = prov_conf.get('models', {})
-                if isinstance(models, dict):
-                    for model_name, model_conf in models.items():
-                        if not isinstance(model_conf, dict):
-                            errors.append(
-                                f"Model '{prov_name}/{model_name}' must be a mapping (dict)"
-                            )
-                            continue
+        # Check default_agent exists in agents section
+        default_agent = global_data.get("default_agent")
+        if default_agent:
+            agents = data.get("agents", {})
+            if default_agent not in agents:
+                self.errors.append(ValidationError(
+                    message=f"Default agent '{default_agent}' not found in agents section",
+                    field="global.default_agent",
+                    severity="error"
+                ))
 
-                        # Check model-level required fields
-                        has_id = _resolve_dotted_path(config_data,
-                                                      f"providers.{prov_name}.models.{model_name}.id")
-                        if not has_id:
-                            errors.append(
-                                f"Missing required field: 'providers.{prov_name}.models.{model_name}.id'"
-                            )
+        # Check default_model references valid provider/model
+        default_model = global_data.get("default_model")
+        if default_model:
+            self._validate_model_ref(default_model, "global.default_model")
 
-        # Validate agent entries
-        agents = config_data.get('agents', {})
-        if isinstance(agents, dict):
-            for agent_name, agent_conf in agents.items():
-                if not isinstance(agent_conf, dict):
-                    errors.append(f"Agent '{agent_name}' must be a mapping (dict)")
+        # Check agent model references
+        agents = data.get("agents", {})
+        for name, agent_data in agents.items():
+            if isinstance(agent_data, dict):
+                model = agent_data.get("model")
+                if model:
+                    self._validate_model_ref(model, f"agents.{name}.model")
 
-        return errors
+                fallback = agent_data.get("fallback_model")
+                if fallback:
+                    self._validate_model_ref(fallback, f"agents.{name}.fallback_model")
 
-    # ── Level 2: Referential validation ──────────────────────
+    def _validate_model_ref(self, ref, field_path):
+        """Validate that a model reference (provider/model) exists."""
+        parts = ref.split("/", 1)
+        if len(parts) != 2:
+            self.errors.append(ValidationError(
+                message=f"Invalid model reference '{ref}' - expected format 'provider_name/model_name'",
+                field=field_path,
+                severity="error"
+            ))
+            return
 
-    def _validate_referential(self, config_data: dict) -> list[str]:
-        """Check cross-references between config sections."""
-        errors = []
+        provider_name, model_name = parts
+        providers = self.data.get("providers", {})
 
-        # Validate model references in global.default_model
-        default_model_ref = _resolve_dotted_path(config_data, 'global.default_model')
-        if default_model_ref and isinstance(default_model_ref, str):
-            valid, err = self._validate_model_reference(
-                config_data, default_model_ref, f"global.default_model"
-            )
-            if not valid:
-                errors.append(err)
+        if provider_name not in providers:
+            self.errors.append(ValidationError(
+                message=f"Provider '{provider_name}' not found for model reference '{ref}'",
+                field=field_path,
+                severity="error"
+            ))
+            return
 
-        # Validate model references in each agent's 'model' field
-        agents = config_data.get('agents', {})
-        if isinstance(agents, dict):
-            for agent_name, agent_conf in agents.items():
-                if not isinstance(agent_conf, dict):
-                    continue
-                agent_model_ref = _resolve_dotted_path(agent_conf, 'model')
-                if agent_model_ref and isinstance(agent_model_ref, str):
-                    # Build full path: providers.<provider>.models.<model>
-                    valid, err = self._validate_model_reference(
-                        config_data, agent_model_ref, f"agents.{agent_name}.model"
-                    )
-                    if not valid:
-                        errors.append(err)
+        models = providers[provider_name].get("models", {})
+        if model_name not in models:
+            self.errors.append(ValidationError(
+                message=f"Model '{model_name}' not found in provider '{provider_name}'",
+                field=field_path,
+                severity="error"
+            ))
 
-        return errors
+    def _fill_dict_defaults(self, target, defaults):
+        """Fill missing keys in target with values from defaults."""
+        for key, value in defaults.items():
+            if key not in target:
+                target[key] = value
 
-    def _validate_model_reference(self, config_data: dict, ref: str, context_path: str):
-        """Validate that a model reference like 'provider_name/model_name' exists.
+    def _get_available_defaults(self, path):
+        """Get all available default field names at a given path."""
+        result = set()
+        parts = path.split(".")
+        current = self._defaults
 
-        Args:
-            config_data: The full parsed config dict
-            ref: Model reference string (e.g., "LMStudio/Qwen3.6-35b-general")
-            context_path: Path in config for error messages (e.g., "global.default_model")
+        for part in parts:
+            if isinstance(current, dict) and part in current:
+                current = current[part]
+            else:
+                return result
 
-        Returns:
-            (is_valid, error_message_or_None)
-        """
-        if not isinstance(ref, str) or '/' not in ref:
-            return False, f"'{context_path}' must be 'provider_name/model_name' format"
-
-        parts = ref.split('/', 1)
-        provider_name = parts[0]
-        model_name = parts[1] if len(parts) > 1 else ''
-
-        providers = config_data.get('providers', {})
-        if isinstance(providers, dict):
-            if provider_name not in providers:
-                return False, f"Provider '{provider_name}' referenced by '{context_path}' is not defined in 'providers'"
-
-            provider_conf = providers[provider_name]
-            if isinstance(provider_conf, dict):
-                models = provider_conf.get('models', {})
-                if isinstance(models, dict) and model_name not in models:
-                    return False, f"Model '{model_name}' referenced by '{context_path}' is not defined in provider '{provider_name}'"
-
-        return True, None
-
-    # ── Merge with template (write-back) ──────────────────────
-
-    def merge_config_into_template(self, config_data: dict, template_yaml=None) -> dict:
-        """Merge validated config data into the template structure.
-
-        This takes values from the user's config.yaml and places them into
-        the template's structure (with comments preserved), producing a clean
-        output file that matches the template format exactly.
-
-        Args:
-            config_data: The parsed user config dict
-            template_yaml: Optional pre-parsed template YAML for reference
-
-        Returns:
-            New dict with template structure + config values merged in
-        """
-        from ruamel.yaml import YAML as RuYAML
-
-        if template_yaml is None:
-            yaml_r = RuYAML()
-            yaml_r.preserve_quotes = True
-            yaml_r.width = 120
-            with open(self._parser.template_path, 'r', encoding='utf-8') as f:
-                template_yaml = yaml_r.load(f)
-
-        # Deep copy the template (we'll modify it)
-        result = _deep_copy_dict(template_yaml or {})
-
-        # Merge global values
-        if isinstance(config_data.get('global'), dict):
-            if 'global' not in result or not isinstance(result['global'], dict):
-                result['global'] = {}
-            for key, value in config_data['global'].items():
-                result['global'][key] = value
-
-        # Merge providers — preserve template structure but accept user values
-        if isinstance(config_data.get('providers'), dict):
-            if 'providers' not in result or not isinstance(result['providers'], dict):
-                result['providers'] = {}
-            result['providers'] = self._merge_providers(
-                config_data['providers'],
-                template_yaml.get('providers', {}) if template_yaml else {},
-            )
-
-        # Merge agents — preserve template structure but accept user values
-        if isinstance(config_data.get('agents'), dict):
-            if 'agents' not in result or not isinstance(result['agents'], dict):
-                result['agents'] = {}
-            result['agents'] = self._merge_agents(
-                config_data['agents'],
-                template_yaml.get('agents', {}) if template_yaml else {},
-            )
+        if isinstance(current, dict):
+            result.update(current.keys())
 
         return result
 
-    def _merge_providers(self, user_providers: dict, template_providers: dict) -> dict:
-        """Merge user providers into template provider structure."""
-        merged = {}
+    def _is_placeholder(self, value):
+        """Check if a value is a placeholder."""
+        return (
+            isinstance(value, str) and
+            value.startswith("<") and
+            value.endswith(">")
+        )
 
-        # Start with all template provider keys (for structure preservation)
-        for prov_key in (template_providers or {}):
-            if isinstance(prov_key, str) and self._parser.DYNAMIC_KEY_PATTERN.match(prov_key):
-                continue  # Skip placeholder keys — handled below
-            merged[prov_key] = _deep_copy_dict(template_providers.get(prov_key, {}))
-
-        # Merge user provider values into template structure
-        for prov_name, prov_conf in (user_providers or {}).items():
-            if not isinstance(prov_conf, dict):
-                continue
-
-            if prov_name in merged:
-                # Existing template entry — update with user values
-                target = merged[prov_name]
-                self._deep_merge(target, prov_conf)
-            else:
-                # New provider from user config — create fresh structure with defaults
-                new_entry = {}
-                new_entry['type'] = prov_conf.get('type', '')
-                new_entry['base_url'] = prov_conf.get('base_url', '')
-                new_entry['api_key'] = prov_conf.get('api_key', '')
-
-                # Merge model configs
-                models = prov_conf.get('models', {})
-                if isinstance(models, dict):
-                    merged_models = {}
-                    for mod_name, mod_conf in models.items():
-                        if not isinstance(mod_conf, dict):
-                            continue
-                        merged_models[mod_name] = _deep_copy_dict(mod_conf)
-                    new_entry['models'] = merged_models
-
-                merged[prov_name] = new_entry
-
-        return merged
-
-    def _merge_agents(self, user_agents: dict, template_agents: dict) -> dict:
-        """Merge user agents into template agent structure."""
-        merged = {}
-
-        # Start with template entries for structure
-        for agent_key in (template_agents or {}):
-            if isinstance(agent_key, str) and self._parser.DYNAMIC_KEY_PATTERN.match(agent_key):
-                continue
-            merged[agent_key] = _deep_copy_dict(template_agents.get(agent_key, {}))
-
-        # Merge user agent values into template structure  
-        for agent_name, agent_conf in (user_agents or {}).items():
-            if not isinstance(agent_conf, dict):
-                continue
-
-            if agent_name in merged:
-                target = merged[agent_name]
-                self._deep_merge(target, agent_conf)
-            else:
-                # New agent — build with defaults from template + user values
-                new_entry = {
-                    'model': agent_conf.get('model', ''),
-                    'fallback_model': agent_conf.get('fallback_model', ''),
-                    'working_dir': agent_conf.get('working_dir', f'agents/{agent_name}'),
-                    'load_shared_context': agent_conf.get('load_shared_context', True),
-                    'telegram_token': agent_conf.get('telegram_token', ''),
-                    'streaming': agent_conf.get('streaming', True),
-                    'new_session_on_startup': agent_conf.get('new_session_on_startup', False),
-                    'summarize_sessions_on_startup': agent_conf.get(
-                        'summarize_sessions_on_startup', False
-                    ),
-                }
-
-                # Merge tools if present
-                tools = agent_conf.get('tools', {})
-                if isinstance(tools, dict):
-                    new_entry['tools'] = tools
-                elif isinstance(tools, list):
-                    # Convert list format to dict format
-                    tool_dict = {}
-                    for t in tools:
-                        if isinstance(t, dict) and 'name' in t:
-                            tool_dict[t['name']] = {
-                                'gate_before_use': False,
-                                'gate_after_use': False,
-                                'keep_to_context': True,
-                                'show_output': False,
-                                'no_agent_response': False,
-                            }
-                        elif isinstance(t, str):
-                            tool_dict[t] = {
-                                'gate_before_use': False,
-                                'gate_after_use': False,
-                                'keep_to_context': True,
-                                'show_output': False,
-                                'no_agent_response': False,
-                            }
-                    new_entry['tools'] = tool_dict
-
-                merged[agent_name] = new_entry
-
-        return merged
-
-    def _deep_merge(self, target: dict, source: dict):
-        """Deep merge source into target in-place."""
-        for key, value in source.items():
-            if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                self._deep_merge(target[key], value)
-            else:
-                target[key] = copy.deepcopy(value)
+    def _is_repeatable_placeholder(self, value):
+        """Check if a string is a repeatable placeholder (<_slot_> pattern)."""
+        inner = value[1:-1]  # Strip < >
+        return inner.startswith("_") and inner.endswith("_")
 
 
-# ── Helpers ──────────────────────────────────────────────
+def print_validation_results(is_valid, errors):
+    """Print validation results to console."""
+    prefix_color_red = "\033[91m"   # ANSI red
+    prefix_color_yellow = "\033[93m"  # ANSI yellow
+    reset = "\033[0m"
 
-def _resolve_dotted_path(data: dict, dotted_path: str) -> any:
-    """Resolve a dotted path like 'providers.openai.models.gpt4' in a dict.
+    print("\n" + "=" * 60)
+    print("CONFIG VALIDATION RESULTS")
+    print("=" * 60)
 
-    Args:
-        data: Nested dict to search
-        dotted_path: Dot-separated path string
+    if not errors:
+        print(f"{reset}No issues found.")
+        return
 
-    Returns:
-        Value at the path, or None if not found
+    error_count = sum(1 for e in errors if e.severity == "error")
+    warning_count = sum(1 for e in errors if e.severity == "warning")
+
+    for error in errors:
+        severity_marker = f"[ERROR] {prefix_color_red}" if error.severity == "error" else f"[WARNING] {prefix_color_yellow}"
+        field_info = f" (field: {error.field})" if error.field else ""
+        print(f"{severity_marker}{error.message}{field_info}{reset}")
+
+    print("\n" + "-" * 60)
+    status = "VALID OK" if is_valid else "INVALID X"
+    print(f"Status: {status} ({error_count} errors, {warning_count} warnings)")
+    print("-" * 60 + "\n")
+
+
+def lookup_value(config_data, defaults, path):
+    """Hierarchical lookup for a configuration value.
+
+    Searches in order:
+    1) Exact match in config
+    2) Default from _defaults_ sections
+    3) Legacy flat defaults
+
+    Raises KeyError if not found.
     """
-    parts = dotted_path.split('.')
-    current = data
+    parts = path.split(".")
+
+    # Navigate through config first
+    current = config_data
     for part in parts:
         if isinstance(current, dict) and part in current:
             current = current[part]
         else:
-            return None
-    return current
+            break
+
+    # If we reached a leaf but it's None/missing, try defaults
+    if not current or (isinstance(current, dict) and len(parts) > 1):
+        # Try hierarchical defaults
+        default_value = _lookup_in_defaults(defaults, path)
+
+        if default_value is not None:
+            return default_value
+
+    raise KeyError(f"No value found at path '{path}'")
 
 
-def _deep_copy_dict(data):
-    """Deep copy a potentially nested dict/list structure (handles ruamel CommentedMap etc)."""
-    import copy
+def _lookup_in_defaults(defaults, path):
+    """Search for a value in the defaults hierarchy."""
+    parts = path.split(".")
 
-    if isinstance(data, dict):
-        result = {}
-        for k, v in data.items():
-            result[k] = _deep_copy_dict(v)
-        return result
-    elif isinstance(data, list):
-        return [_deep_copy_dict(item) for item in data]
-    else:
-        try:
-            return copy.deepcopy(data)
-        except (TypeError, ValueError):
-            return data
+    # Try exact hierarchical match with _defaults_ support
+    current = defaults
+    for part in parts:
+        if isinstance(current, dict):
+            # Check direct key
+            if part in current:
+                current = current[part]
+            else:
+                return None
+
+    if not isinstance(current, dict) and current is not None:
+        return current
+
+    return None

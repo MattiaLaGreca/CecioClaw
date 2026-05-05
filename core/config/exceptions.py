@@ -1,32 +1,25 @@
-"""Configuration-specific exceptions for CecioClaw."""
+"""Custom exceptions for CecioClaw configuration system."""
 
 
 class ConfigError(Exception):
-    """Configuration file or validation error."""
-
-    def __init__(self, message: str = "Configuration error", details: dict | None = None):
-        self.details = details or {}
-        super().__init__(message)
+    """Base exception for all configuration-related errors."""
+    pass
 
 
 class ValidationError(ConfigError):
-    """Raised when config fails schema validation."""
+    """Raised when config validation fails with specific error details."""
 
-    def __init__(self, message: str, errors: list[str] | None = None):
-        self.errors: list[str] = errors or [message]
-        super().__init__(message, {'errors': self.errors})
-
-
-class BackupError(ConfigError):
-    """Raised when backup operations fail."""
-
-    def __init__(self, message: str = "Backup operation failed"):
+    def __init__(self, message: str, field: str = None, severity: str = "error"):
+        self.field = field
+        self.severity = severity  # "error" or "warning"
         super().__init__(message)
 
 
-class ConfigLoadError(ConfigError):
-    """Raised when config file cannot be loaded."""
+class TemplateError(ConfigError):
+    """Raised when template parsing fails."""
+    pass
 
-    def __init__(self, message: str = "Failed to load configuration", path=None):
-        self.path = path
-        super().__init__(message, {'path': str(path) if path else None})
+
+class DefaultsLookupError(ConfigError):
+    """Raised when a default value cannot be resolved."""
+    pass

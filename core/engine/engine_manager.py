@@ -104,8 +104,8 @@ class CecioEngine:
         agent_models = agent_data.get("models", {}) or {}
 
         # ── Model keys ──
-        model_key = agent_models.get("model") or data.get("model") or "lm_studio_default"
-        fallback_key = agent_models.get("fallback_model")
+        model_key = agent_models.get("model") or data.get("model") or agent_data.get("model") or "lm_studio_default"
+        fallback_key = agent_models.get("fallback_model") or agent_data.get("fallback_model")
 
         # ── Risolvo il modello cercando in tutti i providers ──
         model_params, provider_name = self._find_model(model_key, providers)
@@ -129,23 +129,53 @@ class CecioEngine:
             "fallback_model_key": fallback_key,
             "model":              dict(model_params),         # copia difensiva
             "provider":           provider_resolved,
-            "agent_config":       agent_data.get("config", {}) or {},
+            "agent_config":       self._normalize_agent_config(agent_data),
             "tools":              agent_data.get("tools", []) or [],
         }
+
+    @staticmethod
+    def _normalize_agent_config(agent_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Normalize agent config keys from config.yaml format to engine expected names."""
+        raw = dict(agent_data)
+        for k in ("models", "tools"):
+            raw.pop(k, None)
+        if "working_dir" in raw and "working_directory" not in raw:
+            raw["working_directory"] = raw.pop("working_dir")
+        if "shared_dirs" in raw and "shared_directories" not in raw:
+            raw["shared_directories"] = raw.pop("shared_dirs")
+        return raw
 
     @staticmethod
     def _find_model(
         model_key: str,
         providers: Dict[str, Any],
     ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-        """Search every provider's `models` dict for `model_key`. Returns (params, provider_name)."""
+        """Search every provider's `models` dict for `model_key`. Returns (params, provider_name).
+
+        Handles two formats:
+          - "ModelKey" — searched in all providers' models dicts.
+          - "ProviderName/ModelKey" — searched only in the specified provider.
+        """
+        if "/" in model_key and not model_key.startswith("/") and not model_key.endswith("/"):
+            # Format: "provider_name/model_name"
+            prov_name, model_name = model_key.split("/", 1)
+            prov_data = (providers or {}).get(prov_name)
+            if prov_data is None:
+                return None, None
+            models = (prov_data or {}).get("models", {}) or {}
+            params = models.get(model_name)
+            if params is not None:
+                resolved_provider = params.get("provider", prov_name)
+                return dict(params), resolved_provider
+            return None, None
+
+        # Flat lookup across all providers
         for prov_name, prov_data in (providers or {}).items():
             models = (prov_data or {}).get("models", {}) or {}
             if model_key in models:
                 params = models[model_key] or {}
-                # Se il modello specifica esplicitamente un provider diverso, rispettalo
                 resolved_provider = params.get("provider", prov_name)
-                return params, resolved_provider
+                return dict(params), resolved_provider
         return None, None
 
     # ────────────────────────────────────────────────────────────

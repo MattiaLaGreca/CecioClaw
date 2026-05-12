@@ -84,11 +84,14 @@ class CecioEngine:
         if not self.model_config:
             self.model_config = {}
 
-        provider_name = self.model_config.get("provider", agent_data.get("provider"))
+        provider_name = self.model_config.get("provider") or agent_data.get("provider")
+        # Fallback: estraggo il provider dal model_key (formato: ProviderName/ModelName)
+        if not provider_name and self.model_key and "/" in self.model_key:
+            provider_name = self.model_key.split("/")[0]
         self.provider_config = self.config.get_dict(f"providers.{provider_name}") if provider_name else {}
 
         self.context_max_tokens = int(self.model_config.get("context_tokens", 8192))
-        
+
     @staticmethod
     def _normalize_agent_config(agent_data: Dict[str, Any]) -> Dict[str, Any]:
         """Normalize agent config keys from config format to engine expected names."""

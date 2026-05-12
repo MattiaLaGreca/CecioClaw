@@ -1,0 +1,246 @@
+id,data,tipo,categoria,importo,descrizione
+1,2023-08-15,income,lavoro,215.00,18 ore
+2,2023-08-15,income,veronese,20.00,2 ore
+3,2023-08-15,income,paghetta,380.00,maturità + nonno e prozii + IRPEF + monitor + libri
+4,2023-08-15,expense,acquisti,50.00,joy-con switch
+5,2023-08-15,expense,giochi,20.00,switch
+6,2023-08-15,expense,uscite,45.00,bar + ferragosto
+7,2023-09-15,income,lavoro,215.00,20 ore
+8,2023-09-15,income,veronese,70.00,7 ore
+9,2023-09-15,income,paghetta,70.00,paghetta + nonno (x2) + libro + quadro
+10,2023-09-15,income,lavoro,65.00,maschera agosto
+11,2023-09-15,expense,uscite,30.00,bar + feste + grigliata
+12,2023-10-15,income,lavoro,90.00,10 ore
+13,2023-10-15,income,veronese,120.00,8 ore
+14,2023-10-15,income,paghetta,180.00,paghetta + nonno + cashback + starfield
+15,2023-10-15,income,lavoro,370.00,maschera settembre
+16,2023-10-15,expense,hardware,290.00,varie computer
+17,2023-10-15,expense,giochi,5.00,switch
+18,2023-10-15,expense,uscite,20.00,bar + halloween
+19,2023-11-15,income,lavoro,90.00,8 ore
+20,2023-11-15,income,veronese,60.00,4 ore
+21,2023-11-15,income,paghetta,225.00,paghetta + nonno + powerline + maturità zio
+22,2023-11-15,expense,acquisti,45.00,regalo laurea
+23,2023-11-15,expense,uscite,20.00,bar
+24,2023-12-15,income,veronese,160.00,12 ore
+25,2023-12-15,income,paghetta,315.00,paghetta + nonno + natale + bonus
+26,2023-12-15,expense,acquisti,65.00,regali + rasoio
+27,2023-12-15,expense,giochi,10.00,switch
+28,2023-12-15,expense,uscite,30.00,bar
+29,2024-01-15,income,veronese,30.00,2.5 ore
+30,2024-01-15,income,paghetta,105.00,paghetta + nonno + bonus
+31,2024-01-15,expense,uscite,30.00,capodanno + burger + bar
+32,2024-02-15,income,lavoro,75.00,5 ore
+33,2024-02-15,income,veronese,140.00,10 ore
+34,2024-02-15,income,paghetta,60.00,paghetta + nonno (extra)
+35,2024-02-15,expense,uscite,125.00,bar + coreano + shrek + serate + montagna
+36,2024-02-15,invested,bitpanda,750.00,
+37,2024-03-15,income,lavoro,125.00,7.5 ore
+38,2024-03-15,income,veronese,355.00,30 ore
+39,2024-03-15,income,paghetta,55.00,paghetta + nonno
+40,2024-03-15,expense,macchina,5.00,metano
+41,2024-03-15,expense,uscite,225.00,bar + occhiali + shrek + actv + montagna
+43,2024-03-15,invested,bitpanda,550.00,
+42,2024-04-15,income,veronese,180.00,17 ore
+44,2024-04-15,income,lavoro,30.00,2 ore
+46,2024-04-15,income,paghetta,155.00,paghetta + nonni
+47,2024-04-15,expense,macchina,15.00,metano + autostrada
+48,2024-04-15,expense,acquisti,40.00,penna + regalo tommaso e simone
+49,2024-04-15,expense,uscite,260.00,viaggio + shrek + pizze + libro + serate
+50,2024-04-15,invested,bitpanda,50.00,
+51,2024-05-15,income,veronese,60.00,4 ore
+52,2024-05-15,income,paghetta,155.00,paghetta + nonni
+53,2024-05-15,expense,uscite,165.00,morion 2x + bar + viaggio + hamburger + spiaggia + padova
+54,2024-05-15,invested,bitpanda,450.00,
+58,2024-06-10,expense,uscite,75.00,pub + bar + sagra + punta sabbioni + spesa festa
+55,2024-06-15,income,veronese,85.00,6 ore
+56,2024-06-15,income,paghetta,205.00,paghetta + nonni + compleanno
+57,2024-06-15,expense,giochi,5.00,switch
+59,2024-06-15,invested,bitpanda,200.00,
+60,2024-07-15,income,lavoro,85.00,8 ore
+61,2024-07-15,income,veronese,130.00,13 ore
+62,2024-07-15,income,paghetta,260.00,paghetta + nonni + contributo viaggio
+63,2024-07-15,expense,macchina,45.00,metano
+64,2024-07-15,expense,viaggio,115.00,viaggio + buia + serata
+65,2024-07-15,invested,bitpanda,50.00,
+66,2024-08-15,income,lavoro,75.00,7 ore
+67,2024-08-15,income,veronese,50.00,3.5 ore
+68,2024-08-15,income,paghetta,105.00,paghetta + nonni
+69,2024-08-15,expense,acquisti,50.00,ssd
+70,2024-08-15,expense,viaggio,275.00,viaggio + feste + serate
+71,2024-08-15,invested,bitpanda,200.00,
+72,2024-09-15,income,paghetta,105.00,pagetta + nonni
+73,2024-09-15,expense,uscite,120.00,pecca + mari + serate + burano + mosto
+227,2024-09-15,expense,imprevisti,70.00,ladri
+74,2024-10-15,income,paghetta,105.00,paghetta + nonni
+75,2024-10-15,income,lavoro,310.00,befruity + maschera agosto + buoni benzina
+76,2024-10-15,expense,uscite,85.00,mari + aperitivo + mercolegin + simo + colazione + serata + halloween
+77,2024-10-15,invested,bitpanda,150.00,
+78,2024-11-15,income,lavoro,60.00,2 ore
+79,2024-11-15,income,paghetta,110.00,paghetta + nonni
+80,2024-11-15,income,lavoro,820.00,comparsa + maschera settembre
+81,2024-11-15,expense,macchina,15.00,metano
+82,2024-11-15,expense,acquisti,270.00,cuffiette + tastiera + regalo marianna + mamma e papà natale + processore
+83,2024-11-15,expense,varie,75.00,bar + stelle + spesa + bit + pizze + serate
+84,2024-11-15,invested,bitpanda,500.00,
+85,2024-12-15,income,lavoro,50.00,2 ore
+86,2024-12-15,income,lavoro,305.00,paghetta + nonni + natale
+87,2024-12-15,expense,macchina,10.00,metano + autostrada
+88,2024-12-15,expense,acquisti,175.00,7wonders duel e espansione + mobo + regalo alice + regalo tommy
+89,2024-12-15,expense,varie,50.00,the + bar + pizza + mc + caramelle + pizza
+90,2024-12-15,invested,bitpanda,1000.00,
+91,2025-01-15,income,paghetta,105.00,paghetta + nonni
+92,2025-01-15,income,lavoro,140.00,comparsa
+93,2025-01-15,expense,macchina,15.00,benzina
+94,2025-01-15,expense,acquisti,15.00,cs2
+95,2025-01-15,expense,uscite,35.00,capodanno + morion
+96,2025-01-15,invested,bitpanda,2000.00,
+97,2025-02-15,income,lavoro,60.00,6 ore
+98,2025-02-15,income,paghetta,105.00,paghetta + nonni
+99,2025-02-15,income,lavoro,135.00,comparsa
+100,2025-02-15,invested,moneyfarm,650.00,
+101,2025-03-15,income,lavoro,100.00,10 ore
+102,2025-03-15,income,paghetta,105.00,paghetta + nonni
+103,2025-03-15,expense,macchina,10.00,metano
+104,2025-03-15,expense,varie,75.00,montagna + marianna
+105,2025-03-15,invested,moneyfarm,200.00,
+106,2025-04-15,income,lavoro,100.00,10 ore
+107,2025-04-15,income,paghetta,115.00,paghetta + nonni + pasqua
+108,2025-04-15,income,extra,60.00,processore + mobo e ram venduti
+109,2025-04-15,income,lavoro,325.00,comparsa
+110,2025-04-15,expense,macchina,20.00,metano
+111,2025-04-15,expense,acquisti,255.00,cs2
+112,2025-04-15,expense,uscite,80.00,gelato + serate + borsa eivdg + mercolegin + gelato + cena
+113,2025-05-15,income,lavoro,155.00,15.5 ore
+114,2025-05-15,income,paghetta,105.00,paghetta + nonni
+115,2025-05-15,expense,acquisti,50.00,cuffie
+116,2025-05-15,expense,viaggio,100.00,appartamento plitvice (1/2) + biglietto plitvice
+228,2025-05-15,expense,uscite,15.00,birre + bar
+117,2025-06-15,income,lavoro,125.00,8.5 ore
+118,2025-06-15,income,paghetta,305.00,paghetta + nonni + compleanno
+119,2025-06-15,income,extra,40.00,cuffie
+120,2025-06-15,expense,acquisti,20.00,amazon
+121,2025-06-15,expense,uscite,40.00,vino + navigli + pizza
+122,2025-07-15,income,lavoro,135.00,13 ore
+123,2025-07-15,income,paghetta,155.00,paghetta + nonni + montagna
+124,2025-07-15,income,lavoro,190.00,referendum
+125,2025-07-15,expense,macchina,20.00,metano + autostrada
+126,2025-07-15,expense,viaggio,330.00,appartamento plitvice (2/2) + croazia
+229,2025-07-15,expense,varie,20.00,poke + pesca
+127,2025-08-15,income,lavoro,95.00,5.5 ore
+128,2025-08-15,income,paghetta,105.00,paghetta
+129,2025-08-15,income,extra,80.00,telegram
+130,2025-08-15,expense,varie,45.00,regalini Marianna + birre + ferragosto + bar
+131,2025-09-15,income,lavoro,100.00,10 ore
+132,2025-09-15,income,paghetta,105.00,paghetta + nonni
+133,2025-09-15,expense,macchina,27.00,metano + autostrada
+134,2025-09-15,expense,acquisti,16.00,Dome Keeper + teleggram + wallpaper engine
+135,2025-09-15,expense,varie,102.00,pekkka + pranzi + farra + terme + pizzoccheri
+136,2025-10-15,income,lavoro,265.00,15.5 ore
+137,2025-10-15,income,paghetta,105.00,paghetta
+138,2025-10-15,income,extra,88.00,telegram
+139,2025-10-15,income,lavoro,437.00,mostra del cinema
+140,2025-10-15,expense,acquisti,187.20,Kingdom two crowns + volante + assetto corsa + caricatore
+141,2025-10-15,expense,imprevisti,200.00,telegram (ci ho provato)
+142,2025-10-15,expense,varie,62.50,pranzo + mosto + cinese + aperitivo + varie
+143,2025-10-15,invested,bitpanda,300.00,
+144,2025-11-15,income,lavoro,250.00,18 ore
+145,2025-11-15,income,paghetta,105.00,paghetta + nonni
+146,2025-11-15,expense,acquisti,46.00,vari + braccio monitor + cavo dp + gold mine simulator
+147,2025-11-15,expense,varie,128.50,compleanno Marianna + bar + just eat + croissant + candela + libro
+148,2025-12-15,income,lavoro,275.00,18.5 ore
+149,2025-12-15,income,paghetta,255.00,paghetta + nonni + natale
+150,2025-12-15,income,extra,40.00,soldi per terra
+151,2025-12-15,expense,acquisti,81.50,regalo genitori marianna + regalo marianna + regalo tommy + planet zoo
+152,2025-12-15,expense,varie,131.60,caramelle + bar + cioccolate calde + regalo tommaso uni + cena + serate
+153,2026-01-15,income,vecchiuzzo,30.00,3 ore
+154,2026-01-15,income,vecchiuzzo,20.00,2 ore
+155,2026-01-15,income,vecchiuzzo,30.00,3 ore
+156,2026-01-15,income,ripetizioni,125.00,7 ore
+157,2026-01-15,income,paghetta,105.00,paghetta + nonni
+158,2026-01-15,income,lavoro,138.00,regionali
+159,2026-01-15,expense,giochi,8.00,Planet zoo
+160,2026-01-15,expense,regali,54.00,mamma e papà
+161,2026-01-15,expense,varie,59.20,caffe + capodanno + focaccia + spritz
+162,2026-01-15,invested,bitpanda,150.00,
+163,2026-01-15,invested,moneyfarm,100.00,
+164,2026-02-15,income,vecchiuzzo,10.00,1 ora
+165,2026-02-15,income,vecchiuzzo,30.00,3 ore
+166,2026-02-15,income,vecchiuzzo,30.00,3 ore
+167,2026-02-15,income,vecchiuzzo,40.00,4 ore
+168,2026-02-15,income,ripetizioni,230.00,13 ore
+169,2026-02-15,income,paghetta,117.00,paghetta + nonni + esami + rimborsati
+170,2026-02-15,expense,acquisti,12.10,base monitor
+171,2026-02-15,expense,uscite,24.60,piadipizze + lasagne + judo
+172,2026-02-15,expense,regali,7.50,compleanno mamma
+173,2026-02-15,expense,cibo,2.00,focaccia
+174,2026-02-15,invested,bitpanda,50.00,
+175,2026-02-15,invested,moneyfarm,100.00,
+176,2026-03-01,income,ripetizioni,20.00,Greta
+177,2026-03-02,income,ripetizioni,15.00,Amelia
+178,2026-03-03,income,ripetizioni,15.00,Geremia
+179,2026-03-03,income,ripetizioni,15.00,Alessia
+180,2026-03-03,income,ripetizioni,20.00,Greta
+181,2026-03-04,income,ripetizioni,20.00,Greta
+182,2026-03-05,income,ripetizioni,15.00,Amelia
+183,2026-03-06,income,vecchiuzzo,20.00,2 ore
+184,2026-03-09,income,ripetizioni,15.00,Geremia
+185,2026-03-12,income,ripetizioni,15.00,Amelia
+186,2026-03-13,income,vecchiuzzo,15.00,1.5 ore
+187,2026-03-15,income,ripetizioni,15.00,Amelia
+188,2026-03-15,income,paghetta,109.50,paghetta + nonni + rimborsati
+189,2026-03-15,expense,hardware,422.00,scheda video
+190,2026-03-15,expense,giochi,4.00,acquatic pack
+191,2026-03-15,expense,varie,54.00,farra + spritz
+192,2026-03-15,invested,bitpanda,50.00,
+193,2026-03-15,invested,moneyfarm,100.00,
+194,2026-03-16,income,ripetizioni,15.00,Geremia
+195,2026-03-20,income,vecchiuzzo,25.00,2.5 ore
+196,2026-03-21,income,ripetizioni,20.00,Greta
+198,2026-03-23,income,extra,20.00,trovati per terra
+236,2026-03-23,income,lavoro,119.60,referendum
+199,2026-03-24,income,ripetizioni,20.00,Greta
+200,2026-03-25,income,ripetizioni,20.00,Greta
+201,2026-03-26,income,ripetizioni,15.00,Amelia
+202,2026-03-27,income,vecchiuzzo,20.00,2 ore
+203,2026-03-31,income,ripetizioni,20.00,Greta
+204,2026-03-31,income,ripetizioni,15.00,Geremia
+205,2026-03-31,income,extra,180.00,scheda video vecchia
+206,2026-03-31,expense,cibo,3.50,focaccia
+207,2026-04-01,invested,bitpanda,50.00,
+208,2026-04-01,invested,moneyfarm,100.00,
+209,2026-04-01,expense,uscite,14.50,spritz
+210,2026-04-01,expense,varie,2.00,API gemini
+211,2026-04-03,expense,uscite,4.50,compagni di classe
+212,2026-04-03,expense,cibo,9.15,piadipizze
+214,2026-04-05,income,extra,20.00,Pasqua
+215,2026-04-06,income,paghetta,50.00,genitori
+216,2026-04-06,income,paghetta,50.00,nonno
+218,2026-04-08,income,ripetizioni,15.00,Geremia
+219,2026-04-09,expense,hardware,75.50,ram
+221,2026-04-10,income,vecchiuzzo,30.00,3 ore
+225,2026-04-10,expense,uscite,8.00,bar
+223,2026-04-17,income,vecchiuzzo,15.00,1.5 ore
+224,2026-04-18,expected,ripetizioni,15.00,Amelia
+222,2026-04-21,income,ripetizioni,15.00,Geremia
+232,2026-04-23,expense,cibo,5.00,pizza
+226,2026-04-24,income,vecchiuzzo,25.00,2.5 ore
+230,2026-04-25,expense,uscite,5.00,birra san giuliano
+233,2026-04-28,income,ripetizioni,15.00,Geremia
+239,2026-04-30,expense,cibo,2.20,Patatine
+240,2026-04-30,expense,cibo,2.50,Gelato
+234,2026-05-01,income,ripetizioni,20.00,Greta
+235,2026-05-01,income,vecchiuzzo,25.00,2.5 ore
+238,2026-05-01,expected,ripetizioni,15.00,Amelia
+237,2026-05-02,income,ripetizioni,20.00,Greta
+241,2026-05-02,invested,bitpanda,50.00,
+242,2026-05-02,invested,moneyfarm,100.00,
+243,2026-05-02,income,paghetta,50.00,genitori
+244,2026-05-02,expected,paghetta,50.00,nonno
+244,2026-05-02,income,paghetta,5.00,nonno
+245,2026-05-03,expected,ripetizioni,15.00,Geremia
+246,2026-05-03,expected,ripetizioni,20.00,Greta
+247,2026-05-09,expected,ripetizioni,15.00,Amelia
+248,2026-05-08,income,vecchiuzzo,20.00,2 ore
+250,2026-05-07,expense,cibo,3.50,colazione
+249,2026-05-24,expected,lavoro,140.00,Comunali

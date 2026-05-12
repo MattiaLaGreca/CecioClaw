@@ -11,7 +11,6 @@ from .common.exceptions import (
     LMStudioError,
 )
 
-from .config.config_manager import ConfigManager
 from .common.logger import LoggerManager
 from .engine.engine_manager import CecioEngine
 from .memory.memory_manager import MemoryManager
@@ -25,7 +24,6 @@ __all__ = [
     "SessionError",
     "ValidationError",
     "LMStudioError",
-    "Config",
     "LoggerManager",
     "CecioEngine",
     "MemoryManager",

@@ -10,7 +10,7 @@ from logging import getLogger
 
 from core.common import LoggerManager
 from core.common import CecioException
-from core.config import ConfigManager
+from core.config import ConfigStoreAdapter
 from core.engine import CecioEngine
 from core.handler import ToolDispatcher
 from core.memory import MemoryManager
@@ -79,9 +79,8 @@ async def main():
         
         # Load configuration
         logger.info(f"Loading config from {CONFIG_PATH}")
-        config = ConfigManager(CONFIG_PATH)
-        config.validate()
-        logger.info("Config loaded and validated")
+        config = ConfigStoreAdapter(CONFIG_PATH)
+        logger.info("Config loaded")
         
         # Initialize components
         logger.info("Initializing engine, dispatcher, and memory manager...")

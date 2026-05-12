@@ -1,3 +1,7 @@
+# Dev roadmap
+
+## Progetti futuri
+
 - spostato user.md da /shared a /agents/shared
 - creato cartella /shared con sottocartelle per argomento condivisa tra agenti
 - sto tentando di implementare il sistema di tool con registrazione automatica e disponibilità per-agente e dispatch comandi user-callable
@@ -12,28 +16,21 @@
 - aggiungere timestamp
 - aggiungere wakeup repetitive actions
 - aggiungere routine repetitive actions
-- 
-# Implementate e da documentare/testare
+
+## In corso d'opera
+
 - config.py genera config.yaml in automatico, lo ripristina, lo verifica da template unica fonte di verità
 
+## Core-Architecture
 
-
-
-# Core-Architecture
 core
-| 
 |-- common
 |    |-- exceptions.py
 |    |-- logger.py
 |
 |-- config
-|    |-- backup.py
-|    |-- config_manager.py
 |    |-- config_template.yaml
-|    |-- normalizer.py
-|    |-- template_generator.py
-|    |-- template_parser.py
-|    |-- validator.py
+|    |-- template_transfer.py
 |
 |-- engine
 |    |-- commands.py
@@ -42,6 +39,7 @@ core
 |
 |-- handler
 |    |-- dispatcher.py
+|    |-- tool_config.py
 |
 |-- memory
 |    |-- memory_manager.py

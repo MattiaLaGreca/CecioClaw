@@ -1546,3 +1546,239 @@ agents.ResearchBot.summarize_sessions_on_startup: campo obbligatorio mancante o 
 2026-05-05 15:25:20 [INFO] cecioclaw - ✅ System ready
 2026-05-05 15:27:31 [ERROR] cecioclaw - Unexpected error: 
 2026-05-05 15:27:32 [INFO] cecioclaw - Interrupted by user
+2026-05-05 17:13:31 [INFO] cecioclaw - ============================================================
+2026-05-05 17:13:31 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 17:13:31 [INFO] cecioclaw - ============================================================
+2026-05-05 17:13:31 [INFO] cecioclaw - All dependencies available
+2026-05-05 17:13:31 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 17:13:31 [INFO] cecioclaw - Config loaded and validated
+2026-05-05 17:13:31 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-05 17:13:31 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-05 17:13:31 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-05 17:13:31 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-05 17:13:31 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-05 17:13:31 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-05 17:13:31 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-05 17:13:31 [INFO] cecioclaw - Tools loaded
+2026-05-05 17:13:31 [INFO] cecioclaw - Config file watching enabled
+2026-05-05 17:13:31 [INFO] cecioclaw - ✅ System ready
+2026-05-05 17:13:48 [ERROR] cecioclaw - Unexpected error: 
+2026-05-05 17:13:48 [INFO] cecioclaw - Interrupted by user
+2026-05-05 17:14:09 [INFO] cecioclaw - ============================================================
+2026-05-05 17:14:09 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 17:14:09 [INFO] cecioclaw - ============================================================
+2026-05-05 17:14:09 [INFO] cecioclaw - All dependencies available
+2026-05-05 17:14:09 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 17:14:09 [INFO] cecioclaw - Config loaded and validated
+2026-05-05 17:14:09 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-05 17:14:09 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-05 17:14:09 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-05 17:14:09 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-05 17:14:09 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-05 17:14:09 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-05 17:14:09 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-05 17:14:09 [INFO] cecioclaw - Tools loaded
+2026-05-05 17:14:09 [INFO] cecioclaw - Config file watching enabled
+2026-05-05 17:14:09 [INFO] cecioclaw - ✅ System ready
+2026-05-05 17:20:49 [INFO] cecioclaw - ============================================================
+2026-05-05 17:20:49 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 17:20:49 [INFO] cecioclaw - ============================================================
+2026-05-05 17:20:49 [INFO] cecioclaw - All dependencies available
+2026-05-05 17:20:49 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 17:20:49 [INFO] cecioclaw - Config loaded and validated
+2026-05-05 17:20:49 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-05 17:20:49 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-05 17:20:49 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-05 17:20:49 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-05 17:20:49 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-05 17:20:49 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-05 17:20:49 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-05 17:20:49 [INFO] cecioclaw - Tools loaded
+2026-05-05 17:20:49 [INFO] cecioclaw - Config file watching enabled
+2026-05-05 17:20:49 [INFO] cecioclaw - ✅ System ready
+2026-05-05 17:20:51 [ERROR] cecioclaw - Unexpected error: 
+2026-05-05 17:20:52 [INFO] cecioclaw - Interrupted by user
+2026-05-05 17:21:32 [INFO] cecioclaw - ============================================================
+2026-05-05 17:21:32 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 17:21:32 [INFO] cecioclaw - ============================================================
+2026-05-05 17:21:32 [INFO] cecioclaw - All dependencies available
+2026-05-05 17:21:32 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 17:21:32 [ERROR] cecioclaw - Fatal error: 'ValidationError' object has no attribute 'message'
+2026-05-05 19:46:35 [INFO] cecioclaw - ============================================================
+2026-05-05 19:46:35 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-05 19:46:35 [INFO] cecioclaw - ============================================================
+2026-05-05 19:46:35 [INFO] cecioclaw - All dependencies available
+2026-05-05 19:46:35 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-05 19:46:35 [ERROR] cecioclaw - Fatal error: 'ValidationError' object has no attribute 'message'
+2026-05-11 23:33:44 [INFO] cecioclaw - ============================================================
+2026-05-11 23:33:44 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-11 23:33:44 [INFO] cecioclaw - ============================================================
+2026-05-11 23:33:44 [INFO] cecioclaw - All dependencies available
+2026-05-11 23:33:44 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-11 23:33:44 [WARNING] cecioclaw.config.adapter - ConfigStore not available (cannot import name 'CONFIG_TEMPLATE_PATH' from 'core.config.read_config' (C:\Users\matti\Desktop\CecioClaw\core\config\read_config.py)), falling back to ConfigManager
+2026-05-11 23:33:44 [INFO] cecioclaw - Config loaded
+2026-05-11 23:33:44 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-11 23:33:44 [WARNING] cecioclaw.engine - Template file not found, skipping validation: C:\Users\matti\Desktop\CecioClaw\config_template.yaml
+2026-05-11 23:33:44 [ERROR] cecioclaw - Fatal error: "Chiave '' non trovata in "
+2026-05-12 00:39:48 [INFO] cecioclaw - ============================================================
+2026-05-12 00:39:48 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 00:39:48 [INFO] cecioclaw - ============================================================
+2026-05-12 00:39:48 [INFO] cecioclaw - All dependencies available
+2026-05-12 00:39:48 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 00:39:48 [WARNING] cecioclaw.config.adapter - ConfigStore not available (cannot import name 'CONFIG_TEMPLATE_PATH' from 'core.config.read_config' (C:\Users\matti\Desktop\CecioClaw\core\config\read_config.py)), falling back to ConfigManager
+2026-05-12 00:39:48 [INFO] cecioclaw - Config loaded
+2026-05-12 00:39:48 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 00:39:48 [ERROR] cecioclaw - Fatal error: "Chiave '' non trovata in "
+2026-05-12 00:56:38 [INFO] cecioclaw - ============================================================
+2026-05-12 00:56:38 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 00:56:38 [INFO] cecioclaw - ============================================================
+2026-05-12 00:56:38 [INFO] cecioclaw - All dependencies available
+2026-05-12 00:56:38 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 00:56:38 [WARNING] cecioclaw.config.adapter - ConfigStore not available (File non trovato: C:\Users\matti\Desktop\CecioClaw\config_template.yaml), falling back to ConfigManager
+2026-05-12 00:56:38 [INFO] cecioclaw - Config loaded
+2026-05-12 00:56:38 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 00:56:38 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-12 00:56:38 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-12 00:56:38 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-12 00:56:38 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-12 00:56:38 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-12 00:56:38 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-12 00:56:38 [INFO] cecioclaw - Tools loaded
+2026-05-12 00:56:38 [INFO] cecioclaw - Config file watching enabled
+2026-05-12 00:56:38 [INFO] cecioclaw - ✅ System ready
+2026-05-12 00:59:44 [ERROR] cecioclaw - Unexpected error: 
+2026-05-12 01:00:32 [INFO] cecioclaw - ============================================================
+2026-05-12 01:00:32 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:00:32 [INFO] cecioclaw - ============================================================
+2026-05-12 01:00:33 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:00:33 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:00:33 [WARNING] cecioclaw.config.adapter - ConfigStore not available (File non trovato: C:\Users\matti\Desktop\CecioClaw\config_template.yaml), falling back to ConfigManager
+2026-05-12 01:00:33 [INFO] cecioclaw - Config loaded
+2026-05-12 01:00:33 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 01:00:33 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-12 01:00:33 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-12 01:00:33 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-12 01:00:33 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-12 01:00:33 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-12 01:00:33 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-12 01:00:33 [INFO] cecioclaw - Tools loaded
+2026-05-12 01:00:33 [INFO] cecioclaw - Config file watching enabled
+2026-05-12 01:00:33 [INFO] cecioclaw - ✅ System ready
+2026-05-12 01:08:29 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 01:08:29 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: Google/Gemini | model_id: gemini-3.1-flash-lite-preview | context_tokens: 8192
+2026-05-12 01:08:29 [INFO] cecioclaw - Engine reloaded successfully
+2026-05-12 01:08:34 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Unexpected error: API returned 404: 
+2026-05-12 01:08:37 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Unexpected error: API returned 404: 
+2026-05-12 01:08:45 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 01:08:45 [ERROR] cecioclaw - Failed to reload engine: Model 'G' (agent 'BradiBot') not found in any provider.
+2026-05-12 01:08:47 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 01:08:47 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-12 01:08:47 [INFO] cecioclaw - Engine reloaded successfully
+2026-05-12 01:09:43 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 01:09:43 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-12 01:09:43 [INFO] cecioclaw - Engine reloaded successfully
+2026-05-12 01:09:59 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 01:09:59 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-12 01:09:59 [INFO] cecioclaw - Engine reloaded successfully
+2026-05-12 01:35:27 [INFO] cecioclaw - ============================================================
+2026-05-12 01:35:27 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:35:27 [INFO] cecioclaw - ============================================================
+2026-05-12 01:35:27 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:35:27 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:35:27 [ERROR] cecioclaw - Fatal error: ConfigStore (ruamel.yaml) is required but not available: File non trovato: C:\Users\matti\Desktop\CecioClaw\config_template.yaml
+2026-05-12 01:36:40 [INFO] cecioclaw - ============================================================
+2026-05-12 01:36:40 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:36:40 [INFO] cecioclaw - ============================================================
+2026-05-12 01:36:40 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:36:40 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:36:40 [ERROR] cecioclaw - Fatal error: ConfigStore (ruamel.yaml) is required but not available: File non trovato: C:\Users\matti\Desktop\CecioClaw\config_template.yaml
+2026-05-12 01:40:45 [INFO] cecioclaw - ============================================================
+2026-05-12 01:40:45 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:40:45 [INFO] cecioclaw - ============================================================
+2026-05-12 01:40:45 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:40:45 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:40:45 [ERROR] cecioclaw - Fatal error: ConfigStore (ruamel.yaml) is required but not available: File non trovato: C:\Users\matti\Desktop\CecioClaw\config.yaml\config_template.yaml
+2026-05-12 01:41:13 [INFO] cecioclaw - ============================================================
+2026-05-12 01:41:13 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:41:13 [INFO] cecioclaw - ============================================================
+2026-05-12 01:41:13 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:41:13 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:41:13 [ERROR] cecioclaw - Fatal error: ConfigStore (ruamel.yaml) is required but not available: File non trovato: C:\Users\matti\Desktop\CecioClaw\config.yaml\config_template.yaml
+2026-05-12 01:44:01 [INFO] cecioclaw - ============================================================
+2026-05-12 01:44:01 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:44:01 [INFO] cecioclaw - ============================================================
+2026-05-12 01:44:01 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:44:01 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:44:01 [INFO] cecioclaw.config.adapter - Using ConfigStore backend for C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:44:01 [INFO] cecioclaw - Config loaded
+2026-05-12 01:44:01 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 01:44:01 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: qwen3.6-35b-a3b | context_tokens: 8192
+2026-05-12 01:44:01 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-12 01:44:01 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-12 01:44:01 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-12 01:44:01 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-12 01:44:01 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-12 01:44:01 [INFO] cecioclaw - Tools loaded
+2026-05-12 01:44:01 [INFO] cecioclaw - Config file watching enabled
+2026-05-12 01:44:01 [INFO] cecioclaw - ✅ System ready
+2026-05-12 01:45:00 [ERROR] cecioclaw - Unexpected error: 
+2026-05-12 01:45:01 [INFO] cecioclaw - Interrupted by user
+2026-05-12 01:45:22 [INFO] cecioclaw - ============================================================
+2026-05-12 01:45:22 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:45:22 [INFO] cecioclaw - ============================================================
+2026-05-12 01:45:22 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:45:22 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:45:22 [INFO] cecioclaw.config.adapter - Using ConfigStore backend for C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:45:22 [INFO] cecioclaw - Config loaded
+2026-05-12 01:45:22 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 01:45:22 [ERROR] cecioclaw - Fatal error: "Percorso non trovato: 'models.LMStudio/Qwen3.6-35b-general'"
+2026-05-12 01:52:07 [INFO] cecioclaw - ============================================================
+2026-05-12 01:52:07 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 01:52:07 [INFO] cecioclaw - ============================================================
+2026-05-12 01:52:07 [INFO] cecioclaw - All dependencies available
+2026-05-12 01:52:07 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:52:07 [INFO] cecioclaw.config.adapter - Using ConfigStore backend for C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 01:52:07 [INFO] cecioclaw - Config loaded
+2026-05-12 01:52:07 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 01:52:07 [WARNING] cecioclaw.engine - Could not load model config from adapter for LMStudio/Qwen3.6-35b-general: "Percorso non trovato: 'models.LMStudio.Qwen3.6-35b-general'"
+2026-05-12 01:52:07 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: ? | context_tokens: 8192
+2026-05-12 01:52:07 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-12 01:52:07 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-12 01:52:07 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-12 01:52:07 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-12 01:52:07 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-12 01:52:07 [INFO] cecioclaw - Tools loaded
+2026-05-12 01:52:07 [INFO] cecioclaw - Config file watching enabled
+2026-05-12 01:52:07 [INFO] cecioclaw - ✅ System ready
+2026-05-12 01:52:10 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Provider 'None' has no base_url configured.
+2026-05-12 11:34:06 [INFO] cecioclaw - ============================================================
+2026-05-12 11:34:06 [INFO] cecioclaw - CecioClaw System Starting
+2026-05-12 11:34:06 [INFO] cecioclaw - ============================================================
+2026-05-12 11:34:06 [INFO] cecioclaw - All dependencies available
+2026-05-12 11:34:06 [INFO] cecioclaw - Loading config from C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 11:34:06 [INFO] cecioclaw.config.adapter - Using ConfigStore backend for C:\Users\matti\Desktop\CecioClaw\config.yaml
+2026-05-12 11:34:06 [INFO] cecioclaw - Config loaded
+2026-05-12 11:34:06 [INFO] cecioclaw - Initializing engine, dispatcher, and memory manager...
+2026-05-12 11:34:06 [WARNING] cecioclaw.engine - Could not load model config from adapter for LMStudio/Qwen3.6-35b-general: "Percorso non trovato: 'models.LMStudio.Qwen3.6-35b-general'"
+2026-05-12 11:34:06 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: ? | context_tokens: 8192
+2026-05-12 11:34:06 [INFO] cecioclaw.tools - Tool dispatcher initialized
+2026-05-12 11:34:06 [INFO] cecioclaw.memory - Memory manager initialized with agents_dir: C:\Users\matti\Desktop\CecioClaw\agents
+2026-05-12 11:34:06 [INFO] cecioclaw.tools - Loaded tool: web_search
+2026-05-12 11:34:06 [WARNING] cecioclaw.tools - Could not load tool _summarize_session: No module named 'tools.summarize_session'
+2026-05-12 11:34:06 [INFO] cecioclaw.tools - Loaded 1 tools
+2026-05-12 11:34:06 [INFO] cecioclaw - Tools loaded
+2026-05-12 11:34:06 [INFO] cecioclaw - Config file watching enabled
+2026-05-12 11:34:06 [INFO] cecioclaw - ✅ System ready
+2026-05-12 11:34:07 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 11:34:07 [WARNING] cecioclaw.engine - Could not load model config from adapter for LMStudio/Qwen3.6-35b-general: "Percorso non trovato: 'models.LMStudio.Qwen3.6-35b-general'"
+2026-05-12 11:34:07 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-general | model_id: ? | context_tokens: 8192
+2026-05-12 11:34:07 [INFO] cecioclaw - Engine reloaded successfully
+2026-05-12 11:36:26 [ERROR] cecioclaw.engine - REACT iteration 1 failed: Provider 'None' has no base_url configured.
+2026-05-12 11:37:34 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 11:37:34 [WARNING] cecioclaw.engine - Could not load model config from adapter for LMStudio/Qwen3.6-35b-reasoning: "Percorso non trovato: 'models.LMStudio.Qwen3.6-35b-reasoning'"
+2026-05-12 11:37:34 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-reasoning | model_id: ? | context_tokens: 8192
+2026-05-12 11:37:34 [INFO] cecioclaw - Engine reloaded successfully
+2026-05-12 11:37:35 [INFO] cecioclaw - Reloading engine due to config changes...
+2026-05-12 11:37:35 [WARNING] cecioclaw.engine - Could not load model config from adapter for LMStudio/Qwen3.6-35b-reasoning: "Percorso non trovato: 'models.LMStudio.Qwen3.6-35b-reasoning'"
+2026-05-12 11:37:35 [INFO] cecioclaw.engine - Engine initialized — agent: BradiBot | model_key: LMStudio/Qwen3.6-35b-reasoning | model_id: ? | context_tokens: 8192
+2026-05-12 11:37:35 [INFO] cecioclaw - Engine reloaded successfully

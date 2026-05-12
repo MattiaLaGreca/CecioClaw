@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from logging import getLogger
 
-from core.config import ConfigManager
+from core.config import ConfigStoreAdapter
 from core.common import EngineError, LMStudioError, SessionError, ValidationError
 from .commands import CommandRouter
 from .session_writer import SessionWriter
@@ -21,25 +21,21 @@ class CecioEngine:
     # 1 token ≈ 4 caratteri (stima conservativa)
     TOKEN_ESTIMATE_RATIO = 0.25
 
-    # Default usati quando un campo non è presente nel config
-    DEFAULT_CONTEXT_TOKENS = 8192
-    DEFAULT_MAX_TOKENS = 4096
-    DEFAULT_TEMPERATURE = 0.7
-    DEFAULT_TOP_P = 1.0
-
-    def __init__(self, config: ConfigManager):
+    def __init__(self, config: ConfigStoreAdapter):
         """Initialize the engine."""
         self.config = config
         self.config.validate()
 
         # ── Agente attivo ────────────────────────────────────────
-        # Priorità: default_agent dal config → primo agente definito
-        self.current_agent = (
-            self.config.data.get("default_agent")
-            or next(iter(self.config.data.get("agents", {})), None)
-        )
+        # L'adapter gestisce i valori di default a monte
+        self.current_agent = self.config.get("global.default_agent")
         if not self.current_agent:
-            raise EngineError("No agent configured in config.yaml (missing 'default_agent' and empty 'agents').")
+            # Fallback di sicurezza se l'adapter non ha fornito un default globale
+            agents = self.config.get_dict("agents")
+            self.current_agent = next(iter(agents), None)
+
+        if not self.current_agent:
+            raise EngineError("No agent configured in config.")
 
         # ── Carico la configurazione completa per l'agente ──────
         self._apply_agent_config(self.current_agent)
@@ -64,119 +60,48 @@ class CecioEngine:
     # Configurazione agente
     # ────────────────────────────────────────────────────────────
     def _apply_agent_config(self, agent_name: str) -> None:
-        """Resolve and apply full configuration for the given agent."""
-        agent_cfg = self.resolve_agent_config(agent_name)
+        """Resolve and apply full configuration for the given agent using the adapter."""
+        agent_data = self.config.get_dict(f"agents.{agent_name}")
+        if not agent_data:
+            raise EngineError(f"Agent '{agent_name}' not found in config.")
 
-        self.agent_config: Dict[str, Any] = agent_cfg["agent_config"]
-        self.model_config: Dict[str, Any] = agent_cfg["model"]
-        self.provider_config: Dict[str, Any] = agent_cfg["provider"]
-        self.tools_config: List[Dict[str, Any]] = agent_cfg["tools"]
-        self.model_key: str = agent_cfg["model_key"]
-        self.fallback_model_key: Optional[str] = agent_cfg["fallback_model_key"]
+        self.agent_config = self._normalize_agent_config(agent_data)
 
-        self.context_max_tokens = int(
-            self.model_config.get("context_tokens", self.DEFAULT_CONTEXT_TOKENS)
-        )
+        self.model_key = agent_data.get("model")
+        self.fallback_model_key = agent_data.get("fallback_model")
 
-    def resolve_agent_config(self, agent_name: str) -> Dict[str, Any]:
-        """
-        Resolve full configuration for an agent by walking config.yaml.
+        # ── MODIFICA QUI ──
+        # Sostituiamo l'eventuale slash con un punto per rispettare la dot-notation dell'adapter
+        model_path = self.model_key.replace("/", ".") if self.model_key else ""
 
-        Returns:
-            {
-                "current_agent":       str,
-                "model_key":           str,                # es. "lm_studio_default"
-                "fallback_model_key":  Optional[str],
-                "model":   { id, temperature, max_tokens, context_tokens, top_p, ... },
-                "provider":{ name, type, base_url, api_key },
-                "agent_config": { working_directory, streaming, telegram_token, ... },
-                "tools":   [ {name, gate_after_use, ...}, ... ],
-            }
-        """
-        data = self.config.data
-        agents = data.get("agents", {})
-        providers = data.get("providers", {})
+        try:
+            # Ora il percorso sarà "models.LMStudio.Qwen3.6-35b-general"
+            self.model_config = self.config.get_dict(f"models.{model_path}")
+        except Exception as e:
+            logger.warning(f"Could not load model config from adapter for {self.model_key}: {e}")
+            self.model_config = {}
 
-        if agent_name not in agents:
-            raise EngineError(f"Agent '{agent_name}' not found in config.yaml")
+        if not self.model_config:
+            self.model_config = {}
 
-        agent_data = agents[agent_name] or {}
-        agent_models = agent_data.get("models", {}) or {}
+        provider_name = self.model_config.get("provider", agent_data.get("provider"))
+        self.provider_config = self.config.get_dict(f"providers.{provider_name}") if provider_name else {}
 
-        # ── Model keys ──
-        model_key = agent_models.get("model") or data.get("model") or agent_data.get("model") or "lm_studio_default"
-        fallback_key = agent_models.get("fallback_model") or agent_data.get("fallback_model")
-
-        # ── Risolvo il modello cercando in tutti i providers ──
-        model_params, provider_name = self._find_model(model_key, providers)
-        if model_params is None:
-            raise EngineError(
-                f"Model '{model_key}' (agent '{agent_name}') not found in any provider."
-            )
-
-        # ── Risolvo il provider ──
-        provider_data = providers.get(provider_name, {}) or {}
-        provider_resolved = {
-            "name":     provider_name,
-            "type":     provider_data.get("type", "openai_compatible"),
-            "base_url": provider_data.get("base_url", ""),
-            "api_key":  provider_data.get("api_key", ""),
-        }
-
-        return {
-            "current_agent":      agent_name,
-            "model_key":          model_key,
-            "fallback_model_key": fallback_key,
-            "model":              dict(model_params),         # copia difensiva
-            "provider":           provider_resolved,
-            "agent_config":       self._normalize_agent_config(agent_data),
-            "tools":              agent_data.get("tools", []) or [],
-        }
-
+        self.context_max_tokens = int(self.model_config.get("context_tokens", 8192))
+        
     @staticmethod
     def _normalize_agent_config(agent_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Normalize agent config keys from config.yaml format to engine expected names."""
+        """Normalize agent config keys from config format to engine expected names."""
         raw = dict(agent_data)
+        # Rimuoviamo i tool dalla configurazione engine poiché gestiti dal tool_dispatcher
         for k in ("models", "tools"):
             raw.pop(k, None)
+            
         if "working_dir" in raw and "working_directory" not in raw:
             raw["working_directory"] = raw.pop("working_dir")
         if "shared_dirs" in raw and "shared_directories" not in raw:
             raw["shared_directories"] = raw.pop("shared_dirs")
         return raw
-
-    @staticmethod
-    def _find_model(
-        model_key: str,
-        providers: Dict[str, Any],
-    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-        """Search every provider's `models` dict for `model_key`. Returns (params, provider_name).
-
-        Handles two formats:
-          - "ModelKey" — searched in all providers' models dicts.
-          - "ProviderName/ModelKey" — searched only in the specified provider.
-        """
-        if "/" in model_key and not model_key.startswith("/") and not model_key.endswith("/"):
-            # Format: "provider_name/model_name"
-            prov_name, model_name = model_key.split("/", 1)
-            prov_data = (providers or {}).get(prov_name)
-            if prov_data is None:
-                return None, None
-            models = (prov_data or {}).get("models", {}) or {}
-            params = models.get(model_name)
-            if params is not None:
-                resolved_provider = params.get("provider", prov_name)
-                return dict(params), resolved_provider
-            return None, None
-
-        # Flat lookup across all providers
-        for prov_name, prov_data in (providers or {}).items():
-            models = (prov_data or {}).get("models", {}) or {}
-            if model_key in models:
-                params = models[model_key] or {}
-                resolved_provider = params.get("provider", prov_name)
-                return dict(params), resolved_provider
-        return None, None
 
     # ────────────────────────────────────────────────────────────
     # Utility
@@ -224,7 +149,7 @@ class CecioEngine:
                 print("❌ Usage: /agent <agent_name>")
                 return
             try:
-                self._apply_agent_config(agent_name)   # rilegge tutto dal config
+                self._apply_agent_config(agent_name)
                 self.current_agent = agent_name
                 self._update_session_writer(self.current_agent, self.session_id)
                 logger.info(f"Agent focus set to: {self.current_agent}")
@@ -251,13 +176,12 @@ class CecioEngine:
 
         if cmd == "help":
             print("Available commands:")
-            print("  /agent <name>     Switch active agent")
-            print("  /new-session      Start a new session (summarizes current)")
-            print("  /status           Show context statistics")
-            print("  /help             Show this help message")
+            print("  /agent <name>    Switch active agent")
+            print("  /new-session     Start a new session (summarizes current)")
+            print("  /status          Show context statistics")
+            print("  /help            Show this help message")
             return
 
-        # Direct tool execution
         try:
             result = await dispatcher.execute_direct(raw_text, self.current_agent)
             no_ctx = dispatcher.parse_no_ctx_flag(raw_text)
@@ -290,10 +214,12 @@ class CecioEngine:
 
                 ai_response, tool_call = await self._call_lmstudio(full_context, dispatcher)
 
-                if not tool_call:
+                # Gestione dell'output testuale (già stampato in streaming tramite _call_lmstudio)
+                if ai_response:
                     self.context_window.append({"role": "assistant", "content": ai_response})
                     await self._append_session({"role": "ai", "content": ai_response})
-                    print(f"\n🤖 {ai_response}")
+
+                if not tool_call:
                     break
 
                 logger.info(f"Iteration {iteration + 1}: executing tool {tool_call.get('name')}")
@@ -330,7 +256,6 @@ class CecioEngine:
     # System prompt
     # ────────────────────────────────────────────────────────────
     async def _build_system_prompt(self, memory_mgr) -> str:
-        # working_directory dal config dell'agente, fallback a "agents/<name>"
         work_dir_name = self.agent_config.get("working_directory") or f"agents/{self.current_agent}"
         agent_dir = Path(work_dir_name)
         load_shared_context = bool(self.agent_config.get("load_shared_context", False))
@@ -341,7 +266,6 @@ class CecioEngine:
         try:
             parts: List[str] = []
 
-            # Shared globale (cartella "shared/")
             if load_shared_context:
                 shared_dir = Path("shared")
                 if shared_dir.exists():
@@ -352,7 +276,6 @@ class CecioEngine:
                             except Exception as e:
                                 logger.warning(f"Failed to read {file_path.name}: {e}")
 
-            # Shared directories specifiche dell'agente
             for sd in shared_directories:
                 sd_path = Path(sd)
                 if sd_path.exists() and sd_path.is_dir():
@@ -363,7 +286,6 @@ class CecioEngine:
                             except Exception as e:
                                 logger.warning(f"Failed to read {file_path}: {e}")
 
-            # File di sistema dell'agente
             for filename in ("identity.md", "agent.md", "instructions.md"):
                 file_path = agent_dir / filename
                 if file_path.exists():
@@ -372,7 +294,6 @@ class CecioEngine:
                     except Exception as e:
                         logger.warning(f"Failed to read {filename}: {e}")
 
-            # Memory dell'agente
             try:
                 memory_content = memory_mgr.read_agent_file(self.current_agent, "memory.md")
                 parts.append(f"\n### memory.md\n{memory_content}")
@@ -402,16 +323,16 @@ class CecioEngine:
         if not url:
             raise LMStudioError(f"Provider '{p.get('name')}' has no base_url configured.")
 
+        # L'adapter garantisce che i valori di default siano già popolati nei dizionari
         payload: Dict[str, Any] = {
             "model":       str(m.get("id", "")),
             "messages":    messages,
-            "temperature": float(m.get("temperature", self.DEFAULT_TEMPERATURE)),
-            "max_tokens":  int(m.get("max_tokens", self.DEFAULT_MAX_TOKENS)),
-            "top_p":       float(m.get("top_p", self.DEFAULT_TOP_P)),
-            "stream":      bool(self.agent_config.get("streaming", True)),
+            "temperature": float(m.get("temperature", 0.7)), # Fallback inline di sicurezza
+            "max_tokens":  int(m.get("max_tokens", 4096)),
+            "top_p":       float(m.get("top_p", 1.0)),
+            "stream":      True,
         }
 
-        # Parametri opzionali pass-through
         for param in ("top_k", "min_p", "presence_penalty", "repetition_penalty"):
             if param in m:
                 payload[param] = m[param]
@@ -419,6 +340,7 @@ class CecioEngine:
         if not bool(m.get("enable_thinking", False)):
             payload["thinking"] = {"budget_tokens": 0}
 
+        # La disponibilità e gli schemi dei tool sono interamente delegati al dispatcher
         payload["tools"] = dispatcher.get_tools_schema()
 
         headers = {"Content-Type": "application/json"}
@@ -428,11 +350,18 @@ class CecioEngine:
         try:
             full_text = ""
             tool_call_data = None
+            
+            # Indicatori di stato per i tag di pensiero
+            in_think_implicit = False
+            in_think_explicit = False
+
+            print("\n🤖 ", end="", flush=True)
 
             async with httpx.AsyncClient(timeout=1800.0) as client:
                 async with client.stream("POST", url, json=payload, headers=headers) as resp:
                     if resp.status_code != 200:
                         body = await resp.aread()
+                        print() # Newline in caso di errore
                         raise LMStudioError(f"API returned {resp.status_code}: {body.decode(errors='ignore')}")
 
                     async for line in resp.aiter_lines():
@@ -441,20 +370,82 @@ class CecioEngine:
                         data_str = line[6:].strip()
                         if data_str == "[DONE]":
                             break
+                        
                         try:
                             data = json.loads(data_str)
                             delta = data.get("choices", [{}])[0].get("delta", {})
+                            
+                            # 1. Reasoning supportato esplicitamente dall'API (Ollama/LMStudio nativo)
+                            if "reasoning_content" in delta and delta["reasoning_content"]:
+                                rc = delta["reasoning_content"]
+                                if not in_think_implicit:
+                                    print("\033[90m\n[Thinking...]\n", end="", flush=True)
+                                    in_think_implicit = True
+                                    full_text += "<think>\n"
+                                print(f"\033[90m{rc}\033[0m", end="", flush=True)
+                                full_text += rc
+                                
+                            # 2. Transizione e Contenuto Standard (può contenere i tag testuali inline)
                             if "content" in delta and delta["content"]:
-                                full_text += delta["content"]
+                                # Chiudiamo il reasoning block implicito se passiamo al content puro
+                                if in_think_implicit:
+                                    print("\033[0m", end="", flush=True)
+                                    in_think_implicit = False
+                                    full_text += "\n</think>\n"
+                                    
+                                chunk = delta["content"]
+                                full_text += chunk
+                                display_chunk = chunk
+                                
+                                # Parsing inline dei tag <think>
+                                if "<think>" in display_chunk:
+                                    display_chunk = display_chunk.replace("<think>", "\033[90m\n[Thinking...]\n")
+                                    in_think_explicit = True
+                                if "</think>" in display_chunk:
+                                    display_chunk = display_chunk.replace("</think>", "\033[0m\n")
+                                    in_think_explicit = False
+                                
+                                # Stampa applicando il colore corretto in tempo reale
+                                if in_think_explicit and "\033[90m" not in display_chunk:
+                                    print(f"\033[90m{display_chunk}\033[0m", end="", flush=True)
+                                else:
+                                    print(display_chunk, end="", flush=True)
+
+                            # 3. Aggregazione dei Tool Call chunk per chunk
                             if "tool_calls" in delta and delta["tool_calls"]:
-                                tool_call_data = delta["tool_calls"][0]
+                                tc_delta = delta["tool_calls"][0]
+                                if not tool_call_data:
+                                    tool_call_data = {
+                                        "id": tc_delta.get("id", ""),
+                                        "type": tc_delta.get("type", "function"),
+                                        "function": {
+                                            "name": tc_delta.get("function", {}).get("name", ""),
+                                            "arguments": tc_delta.get("function", {}).get("arguments", "")
+                                        }
+                                    }
+                                else:
+                                    if "function" in tc_delta:
+                                        func_delta = tc_delta["function"]
+                                        if "name" in func_delta:
+                                            tool_call_data["function"]["name"] += func_delta["name"]
+                                        if "arguments" in func_delta:
+                                            tool_call_data["function"]["arguments"] += func_delta["arguments"]
+
                         except json.JSONDecodeError:
                             logger.debug(f"Invalid JSON chunk: {data_str}")
 
+            # Reset dello styling in caso il ragionamento si interrompesse bruscamente
+            if in_think_implicit or in_think_explicit:
+                print("\033[0m", end="", flush=True)
+                if not full_text.endswith("</think>") and not full_text.endswith("</think>\n"):
+                     full_text += "\n</think>"
+            print() # A capo finale a conclusione della risposta in streaming
+
+            # Ricostruiamo il formato atteso per i tool call a fine streaming
             if tool_call_data:
                 try:
                     func = tool_call_data.get("function", {})
-                    return "", {
+                    return full_text.strip(), {
                         "name":       func.get("name", ""),
                         "arguments":  json.loads(func.get("arguments", "{}") or "{}"),
                         "gate_pause": True,

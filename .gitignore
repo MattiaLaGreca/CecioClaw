@@ -1,28 +1,34 @@
-core/config/__pycache__/validator.cpython-312.pyc
-core/config/__pycache__/schema.cpython-312.pyc
-core/config/__pycache__/normalizer.cpython-312.pyc
-core/config/__pycache__/backup_manager.cpython-312.pyc
-core/config/__pycache__/__init__.cpython-312.pyc
+# ==============================================================================
+# 1. Byte-compiled / Cache Python
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# ==============================================================================
+# 2. File di Configurazione Personali & Segreti
+# ==============================================================================
+config.yaml
+.env
+.env.*
+.backups/
+
+# ==============================================================================
+# 3. Dati Personali e Contabilità
+# ==============================================================================
+main_workspace/Contabilità/
+main_workspace/data/
+
+# ==============================================================================
+# 4. Log e Sessioni di Runtime
+# ==============================================================================
 logs/
 sessions/
-logs/execution.log
-core/config/__pycache__/backup.cpython-312.pyc
-core/engine/__pycache__/__init__.cpython-312.pyc
-core/engine/__pycache__/commands.cpython-312.pyc
-core/engine/__pycache__/engine_manager.cpython-312.pyc
-core/engine/__pycache__/session_writer.cpython-312.pyc
-core/handler/__pycache__/dispatcher.cpython-312.pyc
-core/handler/__pycache__/tool_config.cpython-312.pyc
-core/memory/__pycache__/memory_manager.cpython-312.pyc
-core/handler/__pycache__/__init__.cpython-312.pyc
-main_workspace/data/
-.backups/
-config.yaml
-_pycache__/
-config.yaml
-.gitignore
-config.yaml
-__pycache__/main.cpython-312.pyc
-agents/BradiBot/identity.md
-agents/BradiBot/instructions.md
-agents/BradiBot/memory.md
+*.log
+
+# ==============================================================================
+# 5. Configurazioni Editor / IDE Locali
+# ==============================================================================
+.vscode/
+.idea/

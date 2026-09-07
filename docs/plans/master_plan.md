@@ -36,7 +36,7 @@ Per garantire massima pulizia e zero regressioni:
   - Tagging esplicito dei blocchi di commenti per preservarli con `ruamel.yaml`.
 - [x] **M1.2 — Security & Privacy Guard (Forbidden Paths)**
   - Guardrail invalicabile a livello `Paths` per bloccare accessi a percorsi sensibili (`Contabilità`, `.git`, `.env`).
-- [ ] **M1.3 — Heuristic Token Estimator**
+- [x] **M1.3 — Heuristic Token Estimator**
   - Calcolo preventivo dell'occupazione del contesto prima della chiamata API per evitare errori 400 da LM Studio.
 - [ ] **M1.4 — Fallback Model & Gestione Thinking**
   - Gestione del modello alternativo in caso di disconnessione o errore del primario.

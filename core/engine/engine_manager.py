@@ -15,6 +15,7 @@ from .session_writer import SessionWriter
 from .context_builder import ContextBuilder
 from .llm_client import LLMClient
 from .executor import EngineExecutor
+from .token_estimator import TokenEstimator
 
 logger = getLogger("cecioclaw.engine")
 
@@ -26,7 +27,9 @@ class CecioEngine:
         self.client_id = client_id
         self.config = config or get_store()
 
+        self.token_estimator = TokenEstimator()
         self.exact_context_tokens = 0
+        self.estimated_context_tokens = 0
 
         self.fixed_agent = agent_name
         self.current_agent = agent_name or self.config.get("global.default_agent")
@@ -148,6 +151,7 @@ class CecioEngine:
                 self.session_id = latest_file.stem
                 self.context_window = []
                 self.exact_context_tokens = 0
+                self.estimated_context_tokens = 0
                 try:
                     with open(latest_file, "r", encoding="utf-8") as f:
                         for line in f:
@@ -174,6 +178,7 @@ class CecioEngine:
         self.session_id = self._generate_session_id()
         self.context_window = []
         self.exact_context_tokens = 0
+        self.estimated_context_tokens = 0
         logger.debug("Started new session %s", self.session_id)
 
     async def startup_tasks(self, dispatcher, memory_mgr) -> None:
@@ -254,21 +259,56 @@ class CecioEngine:
     def _generate_session_id(self) -> str:
         return f"{int(time.time())}_{self.client_id}"
 
-    def _get_context_size_info(self) -> Dict[str, int]:
-        total_chars = sum(len(str(m.get("content", ""))) for m in self.context_window)
+    def _get_context_size_info(
+        self,
+        extra_messages: Optional[List[Dict[str, Any]]] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Return context sizing statistics combining exact and estimated tokens."""
+        all_messages = self.context_window + (extra_messages or [])
+        total_chars = sum(len(str(m.get("content", ""))) for m in all_messages)
+        estimated = self.token_estimator.estimate_context(all_messages, tools_schemas=tools)
+        self.estimated_context_tokens = estimated
+        effective_tokens = max(self.exact_context_tokens, estimated)
         return {
             "chars": total_chars,
-            "tokens": self.exact_context_tokens,
-            "messages": len(self.context_window),
+            "tokens": effective_tokens,
+            "estimated_tokens": estimated,
+            "exact_tokens": self.exact_context_tokens,
+            "messages": len(all_messages),
             "limit_tokens": self.context_max_tokens,
         }
 
-    async def _check_context_saturation(self, dispatcher, memory_mgr) -> None:
-        """Check if context is full and roll session if necessary."""
-        stats = self._get_context_size_info()
-        if stats["tokens"] >= self.context_max_tokens:
-            logger.warning("Context is saturated (%d/%d), auto-rolling session", stats["tokens"], self.context_max_tokens)
+    async def _check_context_saturation(
+        self,
+        dispatcher,
+        memory_mgr,
+        estimated_tokens: Optional[int] = None,
+        threshold_ratio: float = 0.95,
+    ) -> bool:
+        """Check if context is nearing saturation and roll session proactively if necessary.
+        
+        Returns:
+            bool: True if session was rolled, False otherwise.
+        """
+        if estimated_tokens is not None:
+            current_tokens = estimated_tokens
+        else:
+            stats = self._get_context_size_info()
+            current_tokens = stats["tokens"]
+
+        threshold = int(self.context_max_tokens * threshold_ratio)
+        if current_tokens >= threshold:
+            logger.warning(
+                "Context saturation reached (%d/%d tokens, %.1f%% >= %.1f%%). Triggering proactive session rollover.",
+                current_tokens,
+                self.context_max_tokens,
+                (current_tokens / max(1, self.context_max_tokens)) * 100,
+                threshold_ratio * 100,
+            )
             await self._auto_roll_session(dispatcher, memory_mgr)
+            return True
+        return False
 
     async def process_input(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         if raw_text.startswith("/"):
@@ -302,6 +342,7 @@ class CecioEngine:
             self.session_id = self._generate_session_id()
             self._update_session_writer(self.current_agent, self.session_id)
             self.exact_context_tokens = 0 
+            self.estimated_context_tokens = 0
             logger.info(f"New session started: {self.session_id}")
             self._print(f"✅ Session rolled. New ID: {self.session_id}")
         except Exception as e:

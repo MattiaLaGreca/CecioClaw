@@ -69,7 +69,37 @@ class EngineExecutor:
                         )
                     })
 
-                if self._engine._get_context_size_info()["tokens"] > self._engine.context_max_tokens:
+                # Pre-flight context token saturation check (95% safety threshold)
+                tools_schema = None
+                if hasattr(dispatcher, "get_tools_schema"):
+                    try:
+                        tools_schema = dispatcher.get_tools_schema(self._engine.current_agent)
+                    except Exception as e:
+                        logger.debug("Failed to retrieve tools schema for pre-flight check: %s", e)
+
+                token_est_obj = getattr(self._engine, "token_estimator", None)
+                preflight_tokens = None
+                if token_est_obj and hasattr(token_est_obj, "estimate_context"):
+                    try:
+                        raw_est = token_est_obj.estimate_context(full_context, tools_schemas=tools_schema)
+                        preflight_tokens = int(raw_est)
+                    except (TypeError, ValueError):
+                        preflight_tokens = None
+
+                if preflight_tokens is None:
+                    ctx_info = self._engine._get_context_size_info()
+                    if isinstance(ctx_info, dict) and isinstance(ctx_info.get("tokens"), (int, float)):
+                        preflight_tokens = int(ctx_info["tokens"])
+                    else:
+                        preflight_tokens = 0
+
+                threshold_tokens = int(self._engine.context_max_tokens * 0.95)
+                if preflight_tokens >= threshold_tokens:
+                    logger.warning(
+                        "Pre-flight saturation guard triggered: estimated %d tokens exceeds 95%% limit (%d). Rolling session.",
+                        preflight_tokens,
+                        threshold_tokens,
+                    )
                     await self._engine._auto_roll_session(dispatcher, memory_mgr)
                     break
 
@@ -179,6 +209,25 @@ class EngineExecutor:
                         logger.error(f"Tool {tool_name} error: {e}", exc_info=True)
                         tool_result_str = f"Error executing {tool_name}: {e}"
                         success = False
+
+                    # Giant tool output protection (50% context window threshold)
+                    tool_token_budget = int(self._engine.context_max_tokens * 0.50)
+                    token_est_obj = getattr(self._engine, "token_estimator", None)
+                    if token_est_obj and hasattr(token_est_obj, "truncate_tool_output"):
+                        try:
+                            trunc_res = token_est_obj.truncate_tool_output(
+                                tool_result_str, max_tokens=tool_token_budget
+                            )
+                            if isinstance(trunc_res, tuple) and len(trunc_res) == 2:
+                                tool_result_str, was_truncated = trunc_res
+                                if was_truncated:
+                                    logger.warning(
+                                        "Tool '%s' output exceeded 50%% context budget (%d tokens). Truncated.",
+                                        tool_name,
+                                        tool_token_budget,
+                                    )
+                        except Exception as e:
+                            logger.debug("Failed to truncate tool output: %s", e)
 
                     if show_output_chars != 0:
                         display_text = tool_result_str

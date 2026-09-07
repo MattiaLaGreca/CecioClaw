@@ -354,3 +354,9 @@ class CecioEngine:
 
     def _update_session_writer(self, agent: str, session_id: str) -> None:
         self._session_writer = SessionWriter(agent, session_id)
+
+    async def close(self) -> None:
+        """Close engine resources including persistent HTTP client."""
+        if hasattr(self, "_llm_client") and self._llm_client is not None:
+            await self._llm_client.close()
+

@@ -103,13 +103,37 @@ class EngineExecutor:
                     await self._engine._auto_roll_session(dispatcher, memory_mgr)
                     break
 
-                ai_response, tool_calls = await self._engine._llm_client.call_lmstudio(full_context, dispatcher, suppress_output=suppress_next_text)
+                raw_pt = self._engine.agent_config.get("preserve_thinking_in_loop")
+                if raw_pt is None:
+                    raw_pt = self._engine.model_config.get("preserve_thinking_in_loop", False)
+                if isinstance(raw_pt, str):
+                    preserve_thinking = raw_pt.lower() in ("true", "1", "yes", "on")
+                else:
+                    preserve_thinking = bool(raw_pt)
+
+                llm_res = await self._engine._llm_client.call_lmstudio(
+                    full_context, dispatcher, suppress_output=suppress_next_text, reply_callback=reply_callback
+                )
+                if isinstance(llm_res, (tuple, list)) and len(llm_res) >= 3:
+                    ai_response, tool_calls, reasoning_content = llm_res[0], llm_res[1], llm_res[2]
+                elif isinstance(llm_res, (tuple, list)) and len(llm_res) == 2:
+                    ai_response, tool_calls = llm_res[0], llm_res[1]
+                    reasoning_content = ""
+                else:
+                    ai_response = str(llm_res)
+                    tool_calls = None
+                    reasoning_content = ""
 
                 if ai_response and "<DONE>" in ai_response:
                     ai_response = ai_response.replace("<DONE>", "").strip()
 
-                if ai_response or tool_calls:
-                    asst_msg = {"role": "assistant", "content": ai_response or ""}
+                if ai_response or tool_calls or reasoning_content:
+                    if tool_calls and preserve_thinking and reasoning_content:
+                        content_for_ctx = f"<think>\n{reasoning_content}\n</think>\n\n{ai_response}" if ai_response else f"<think>\n{reasoning_content}\n</think>"
+                    else:
+                        content_for_ctx = ai_response or ""
+
+                    asst_msg = {"role": "assistant", "content": content_for_ctx}
                     if tool_calls:
                         asst_msg["tool_calls"] = [
                             {
@@ -123,10 +147,19 @@ class EngineExecutor:
                             for i, tc in enumerate(tool_calls)
                         ]
                     self._engine.context_window.append(asst_msg)
-                    await self._engine._append_session({"role": "ai", "content": ai_response or ""})
-                    if not suppress_next_text and ai_response:
+
+                    session_entry = {"role": "ai", "content": ai_response or ""}
+                    if reasoning_content:
+                        session_entry["reasoning"] = reasoning_content
+                    await self._engine._append_session(session_entry)
+
+                    if not suppress_next_text:
                         if reply_callback:
-                            await reply_callback(ai_response)
+                            if show_thinking and reasoning_content:
+                                formatted_reply = f"> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> ") + f"\n\n{ai_response}" if ai_response else f"> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> ")
+                                await reply_callback(formatted_reply)
+                            elif ai_response:
+                                await reply_callback(ai_response)
                     elif suppress_next_text:
                         logger.debug("Suppressed agent response display due to no_agent_response flag")
                 
@@ -232,8 +265,11 @@ class EngineExecutor:
                     if show_output_chars != 0:
                         display_text = tool_result_str
                         if show_output_chars > 0 and len(display_text) > show_output_chars:
-                            half = (show_output_chars - 5) // 2
-                            display_text = display_text[:half] + " ... " + display_text[-half:]
+                            if show_output_chars <= 5:
+                                display_text = display_text[:show_output_chars]
+                            else:
+                                half = (show_output_chars - 5) // 2
+                                display_text = display_text[:half] + " ... " + display_text[-half:]
                         
                         self._engine._print_markdown(f"{display_text}")
                         if reply_callback:
@@ -308,3 +344,10 @@ class EngineExecutor:
                     half = (max_eph_len - 30) // 2
                     msg["content"] = content[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content[-half:]
                 del msg["_cecio_ephemeral"]
+
+        # Anti-leak pruning: strip all <think>...</think> blocks across context_window at turn end
+        from core.engine.llm_client import extract_thinking
+        for msg in self._engine.context_window:
+            if msg.get("role") == "assistant" and msg.get("content"):
+                clean_c, _ = extract_thinking(msg["content"])
+                msg["content"] = clean_c

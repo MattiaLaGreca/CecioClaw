@@ -1,0 +1,388 @@
+"""Unit tests for M1.4: Fallback model failover, thinking stream extraction, anti-leak pruning, and technical fixes."""
+
+import pytest
+import asyncio
+from unittest.mock import MagicMock, AsyncMock, patch
+import httpx
+
+from core.engine.llm_client import LLMClient, normalize_endpoint, extract_thinking
+from core.engine.executor import EngineExecutor
+from core.engine.commands import CommandRouter
+from core.common import LMStudioError
+
+
+# ── 1. URL Normalization ──────────────────────────────────────────────────
+
+def test_normalize_endpoint():
+    """Verify endpoint URL normalization adds /chat/completions when missing."""
+    assert normalize_endpoint("https://api.groq.com/openai/v1") == "https://api.groq.com/openai/v1/chat/completions"
+    assert normalize_endpoint("https://api.groq.com/openai/v1/") == "https://api.groq.com/openai/v1/chat/completions"
+    assert normalize_endpoint("http://localhost:1234") == "http://localhost:1234/chat/completions"
+    assert normalize_endpoint("http://127.0.0.1:1234/v1/chat/completions") == "http://127.0.0.1:1234/v1/chat/completions"
+    assert normalize_endpoint("http://127.0.0.1:1234/v1/chat/completions/") == "http://127.0.0.1:1234/v1/chat/completions"
+
+
+# ── 2. Extraction and Separation of Thinking ──────────────────────────────
+
+def test_extract_thinking_with_tags():
+    """Verify clean content and reasoning are separated from <think> tags."""
+    raw = "<think>\nAnalizzo la richiesta dell'utente.\nDevo calcolare il totale.\n</think>\n\nIl totale è 42."
+    clean, reasoning = extract_thinking(raw)
+    assert clean == "Il totale è 42."
+    assert "Analizzo la richiesta dell'utente." in reasoning
+    assert "Devo calcolare il totale." in reasoning
+    assert "<think>" not in clean
+    assert "</think>" not in clean
+
+
+def test_extract_thinking_unclosed_tag():
+    """Verify unclosed <think> tag extracts thinking and leaves clean prefix."""
+    raw = "Prima parte.<think>Ragionamento in corso non terminato"
+    clean, reasoning = extract_thinking(raw)
+    assert clean == "Prima parte."
+    assert reasoning == "Ragionamento in corso non terminato"
+
+
+def test_extract_thinking_with_reasoning_delta():
+    """Verify SSE reasoning_content delta is combined with thinking."""
+    delta_rc = "Ragionamento dal delta SSE"
+    content = "Risposta finale pulita"
+    clean, reasoning = extract_thinking(content, reasoning_delta=delta_rc)
+    assert clean == "Risposta finale pulita"
+    assert reasoning == "Ragionamento dal delta SSE"
+
+
+def test_extract_thinking_none():
+    """Verify plain content without thinking tags returns empty reasoning."""
+    clean, reasoning = extract_thinking("Risposta normale senza CoT")
+    assert clean == "Risposta normale senza CoT"
+    assert reasoning == ""
+
+
+# ── 3. Fallback Model Failover ───────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_fallback_automatic_on_connection_error():
+    """Verify failover to fallback_model when primary model fails with connection error."""
+    mock_engine = MagicMock()
+    mock_engine.session_id = "test-session"
+    mock_engine.current_agent = "BradiBot"
+    mock_engine.model_key = "LMStudio/Primary"
+    mock_engine.model_name = "Primary"
+    mock_engine.fallback_model_key = "Google/Gemini"
+    mock_engine.exact_context_tokens = 0
+    mock_engine._print = MagicMock()
+
+    mock_engine.provider_config = {
+        "name": "LMStudio",
+        "base_url": "http://127.0.0.1:1234/v1",
+    }
+    mock_engine.model_config = {
+        "id": "primary-model-id",
+        "enable_thinking": True,
+    }
+
+    # Config store lookup for fallback model
+    def get_dict_side_effect(key):
+        if key == "providers.Google":
+            return {
+                "name": "Google",
+                "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                "api_key": "secret-key",
+                "models": {
+                    "Gemini": {"id": "gemini-flash-id", "enable_thinking": False}
+                }
+            }
+        return {}
+
+    mock_engine.config.get_dict.side_effect = get_dict_side_effect
+    mock_engine.config.get_default.return_value = False
+
+    client = LLMClient(mock_engine)
+
+    # Mock _execute_stream: first call (primary) raises RequestError, second call (fallback) succeeds
+    mock_stream = AsyncMock()
+    mock_stream.side_effect = [
+        httpx.ConnectError("Connection refused to 127.0.0.1:1234"),
+        ("Risposta generata da Gemini fallback!", [], "")
+    ]
+    client._execute_stream = mock_stream
+
+    reply_notifications = []
+    async def mock_reply_cb(msg):
+        reply_notifications.append(msg)
+
+    messages = [{"role": "user", "content": "Ciao"}]
+    clean, tool_calls, reasoning = await client.call_api(
+        messages, None, reply_callback=mock_reply_cb
+    )
+
+    # Verify primary failed and fallback succeeded
+    assert clean == "Risposta generata da Gemini fallback!"
+    assert mock_stream.call_count == 2
+
+    # Verify user notification was dispatched
+    assert any("Attivazione automatica fallback" in msg for msg in reply_notifications)
+    assert any("Google/Gemini" in msg for msg in reply_notifications)
+    assert mock_engine._print.called
+
+
+@pytest.mark.asyncio
+async def test_fallback_automatic_on_server_500_error():
+    """Verify failover to fallback_model when primary returns HTTP 500."""
+    mock_engine = MagicMock()
+    mock_engine.session_id = "test-session"
+    mock_engine.current_agent = "BradiBot"
+    mock_engine.model_key = "LMStudio/Primary"
+    mock_engine.fallback_model_key = "Google/Gemini"
+    mock_engine.exact_context_tokens = 0
+    mock_engine._print = MagicMock()
+
+    mock_engine.provider_config = {"name": "LMStudio", "base_url": "http://127.0.0.1:1234/v1"}
+    mock_engine.model_config = {"id": "primary-model-id"}
+
+    mock_engine.config.get_dict.side_effect = lambda k: {
+        "name": "Google",
+        "base_url": "https://api.google.com",
+        "models": {"Gemini": {"id": "gemini-id"}}
+    } if k == "providers.Google" else {}
+    mock_engine.config.get_default.return_value = False
+
+    client = LLMClient(mock_engine)
+
+    mock_stream = AsyncMock()
+    mock_stream.side_effect = [
+        LMStudioError("API returned 500: Internal Server Error"),
+        ("Risposta recuperata dal fallback!", [], "")
+    ]
+    client._execute_stream = mock_stream
+
+    clean, _, _ = await client.call_api([{"role": "user", "content": "Test"}], None)
+    assert clean == "Risposta recuperata dal fallback!"
+    assert mock_stream.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_fallback_raises_when_no_fallback_configured():
+    """Verify primary failure raises directly when no fallback_model is configured."""
+    mock_engine = MagicMock()
+    mock_engine.session_id = "test-session"
+    mock_engine.model_key = "LMStudio/Primary"
+    mock_engine.fallback_model_key = ""  # No fallback
+    mock_engine.provider_config = {"name": "LMStudio", "base_url": "http://127.0.0.1:1234/v1"}
+    mock_engine.model_config = {"id": "primary-id"}
+    mock_engine.config.get_default.return_value = False
+
+    client = LLMClient(mock_engine)
+    client._execute_stream = AsyncMock(side_effect=httpx.ConnectError("Server down"))
+
+    with pytest.raises(LMStudioError) as exc_info:
+        await client.call_api([{"role": "user", "content": "Test"}], None)
+    assert "Connection failed" in str(exc_info.value)
+
+
+# ── 4. Anti-Leak Pruning Between Turns ────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_anti_leak_thinking_pruning_at_turn_end():
+    """Verify that after a turn completes, all <think> tags are pruned from context_window."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine.agent_config = {"preserve_thinking_in_loop": False}
+    mock_engine.model_config = {"enable_thinking": True}
+    mock_engine.config.get_default.return_value = 25
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine._append_session = AsyncMock()
+    mock_engine._print = MagicMock()
+    mock_engine._print_markdown = MagicMock()
+    mock_engine._get_context_size_info.return_value = {"tokens": 50}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    # LLM returns clean content and reasoning (e.g. from thinking tags)
+    mock_llm = MagicMock()
+    mock_llm.call_lmstudio = AsyncMock(return_value=(
+        "Risposta pulita per l'utente",
+        [],
+        "Questo è il reasoning CoT che non deve andare al turno successivo"
+    ))
+    mock_engine._llm_client = mock_llm
+
+    executor = EngineExecutor(mock_engine)
+    await executor.process_input("Domanda utente", MagicMock(), MagicMock())
+
+    # Verify context_window messages
+    ctx = mock_engine.context_window
+    assert len(ctx) >= 2
+    user_msg = ctx[0]
+    asst_msg = ctx[1]
+
+    assert user_msg["role"] == "user"
+    assert asst_msg["role"] == "assistant"
+    assert asst_msg["content"] == "Risposta pulita per l'utente"
+    assert "<think>" not in asst_msg["content"]
+    assert "</think>" not in asst_msg["content"]
+
+
+# ── 5. Optional preserve_thinking_in_loop ─────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_preserve_thinking_in_loop_enabled():
+    """Verify that with preserve_thinking_in_loop=True, reasoning is kept between tools and pruned at turn end."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine.agent_config = {"preserve_thinking_in_loop": True}
+    mock_engine.model_config = {"enable_thinking": True}
+    mock_engine.current_agent = "TestAgent"
+    mock_engine.config.get_dict.return_value = {"test_tool": {"keep_to_context": True}}
+    mock_engine.config.get_default.return_value = 25
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine._append_session = AsyncMock()
+    mock_engine._print = MagicMock()
+    mock_engine._print_markdown = MagicMock()
+    mock_engine._get_context_size_info.return_value = {"tokens": 50}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    tool_call = {"id": "call_1", "name": "test_tool", "arguments": {}}
+    mock_llm = MagicMock()
+    
+    # Step 1: returns tool call with reasoning
+    # Step 2: returns final response with reasoning
+    mock_llm.call_lmstudio = AsyncMock(side_effect=[
+        ("Eseguo il tool...", [tool_call], "Reasoning passo intermedio"),
+        ("Operazione completata!", [], "Reasoning finale")
+    ])
+    mock_engine._llm_client = mock_llm
+
+    # Mock tool registry
+    mock_tool_cfg = MagicMock()
+    mock_tool_cfg.default_settings = {}
+    mock_tool_cfg.func = AsyncMock(return_value="Risultato tool OK")
+    mock_dispatcher = MagicMock()
+    mock_dispatcher.get_tool_config.return_value = mock_tool_cfg
+
+    executor = EngineExecutor(mock_engine)
+    await executor.process_input("Esegui test", mock_dispatcher, MagicMock())
+
+    # At the end of the entire turn, anti-leak pruning must have stripped ALL <think> blocks
+    for msg in mock_engine.context_window:
+        if msg.get("role") == "assistant":
+            assert "<think>" not in msg.get("content", "")
+            assert "</think>" not in msg.get("content", "")
+
+
+# ── 6. Micro-fix: show_output_chars <= 5 ─────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_show_output_chars_microfix():
+    """Verify that show_output_chars <= 5 slices cleanly without index or half calculation errors."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine.agent_config = {}
+    mock_engine.model_config = {}
+    mock_engine.current_agent = "TestAgent"
+    mock_engine.config.get_default.return_value = 25
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine._append_session = AsyncMock()
+    mock_engine._print = MagicMock()
+    mock_engine._print_markdown = MagicMock()
+    mock_engine._get_context_size_info.return_value = {"tokens": 50}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    tool_call = {"id": "call_1", "name": "test_tool", "arguments": {}}
+    mock_llm = MagicMock()
+    mock_llm.call_lmstudio = AsyncMock(side_effect=[
+        ("Eseguo...", [tool_call], ""),
+        ("Fatto.", [], "")
+    ])
+    mock_engine._llm_client = mock_llm
+
+    # Configure tool with show_output_chars = 3
+    mock_engine.config.get_dict.return_value = {
+        "test_tool": {"show_output_chars": 3, "keep_to_context": True}
+    }
+    mock_tool_cfg = MagicMock()
+    mock_tool_cfg.default_settings = {}
+    mock_tool_cfg.func = AsyncMock(return_value="ABCDEFGHILM")
+    mock_dispatcher = MagicMock()
+    mock_dispatcher.get_tool_config.return_value = mock_tool_cfg
+
+    executor = EngineExecutor(mock_engine)
+    await executor.process_input("Test slicing", mock_dispatcher, MagicMock())
+
+    # Verify printed text was truncated to 3 characters without crash
+    printed_calls = [c[0][0] for c in mock_engine._print_markdown.call_args_list]
+    assert "ABC" in printed_calls
+
+
+# ── 7. Status Command Source Label ───────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_status_command_token_source_label():
+    """Verify /status displays 'esatto da API' when exact tokens exist and 'stima preventiva' otherwise."""
+    mock_engine = MagicMock()
+    mock_engine.current_agent = "BradiBot"
+    mock_engine.session_id = "sess-123"
+    mock_engine.model_key = "LMStudio/Qwen"
+    mock_engine.model_config = {"id": "qwen-3.5"}
+    mock_engine.provider_config = {"name": "LMStudio", "base_url": "http://localhost:1234"}
+    mock_engine.context_max_tokens = 10000
+
+    # Case A: exact_tokens = 0 (before API usage) -> stima preventiva
+    mock_engine._get_context_size_info.return_value = {
+        "tokens": 450,
+        "exact_tokens": 0,
+        "estimated_tokens": 450,
+        "messages": 2
+    }
+    router = CommandRouter(mock_engine)
+    outputs_a = []
+    await router._cmd_status("", None, None, reply_callback=lambda t: outputs_a.append(t))
+    assert "(stima preventiva)" in outputs_a[0]
+    assert "(esatto da API)" not in outputs_a[0]
+
+    # Case B: exact_tokens > 0 -> esatto da API
+    mock_engine._get_context_size_info.return_value = {
+        "tokens": 1200,
+        "exact_tokens": 1200,
+        "estimated_tokens": 1150,
+        "messages": 4
+    }
+    outputs_b = []
+    await router._cmd_status("", None, None, reply_callback=lambda t: outputs_b.append(t))
+    assert "(esatto da API)" in outputs_b[0]
+    assert "(stima preventiva)" not in outputs_b[0]
+
+
+# ── 8. Persistent HTTP Client Lifecycle ──────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_persistent_http_client_lifecycle():
+    """Verify LLMClient creates persistent client and closes it cleanly."""
+    mock_engine = MagicMock()
+    client = LLMClient(mock_engine)
+    
+    assert client._client is None
+    c1 = client._get_client()
+    assert isinstance(c1, httpx.AsyncClient)
+    assert not c1.is_closed
+
+    # Second call returns same persistent client instance
+    c2 = client._get_client()
+    assert c1 is c2
+
+    # Close client
+    await client.close()
+    assert client._client is None
+    assert c1.is_closed

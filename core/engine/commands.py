@@ -88,7 +88,12 @@ class CommandRouter:
 
     async def _send_output(self, text: str, reply_callback=None, markdown=False):
         if reply_callback:
-            await reply_callback(text)
+            if asyncio.iscoroutinefunction(reply_callback):
+                await reply_callback(text)
+            else:
+                res = reply_callback(text)
+                if asyncio.iscoroutine(res):
+                    await res
         elif markdown:
             self._engine._print_markdown(text)
         else:
@@ -160,6 +165,7 @@ class CommandRouter:
     async def _cmd_status(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /status."""
         stats = self._engine._get_context_size_info()
+        token_source = "esatto da API" if stats.get("exact_tokens", 0) > 0 else "stima preventiva"
         token_status = (
             f"{stats['tokens']}/{self._engine.context_max_tokens} tokens"
             if stats["tokens"] > 0
@@ -171,7 +177,7 @@ class CommandRouter:
             f"   Provider: {self._engine.provider_config.get('name')} "
             f"({self._engine.provider_config.get('base_url')})\n"
             f"   Context: {token_status} "
-            f"(from API usage), {stats['messages']} messages"
+            f"({token_source}), {stats['messages']} messages"
         )
         await self._send_output(msg, reply_callback=reply_callback)
 

@@ -88,6 +88,7 @@ providers:
 #   telegram_allowed_users         — (opzionale, default: []) Username o ID utente Telegram autorizzati.
 #   telegram_allowed_chats         — (opzionale, default: []) ID chat o gruppi Telegram abilitati.
 #   streaming                      — (opzionale, default: true) Se true, output in streaming dei messaggi.
+#   preserve_thinking_in_loop      — (opzionale, default: false) Se true, preserva il reasoning nei passaggi intermedi dei tool.
 #   new_session_on_startup         — (opzionale, default: false) Crea una nuova sessione a ogni boot.
 #   summarize_sessions_on_startup  — (opzionale, default: false) Sintetizza vecchie sessioni nella memoria a lungo termine.
 #
@@ -113,6 +114,7 @@ agents:
     telegram_allowed_chats:
       - 
     streaming: true
+    preserve_thinking_in_loop: false
     new_session_on_startup: false
     summarize_sessions_on_startup: false
     tools:

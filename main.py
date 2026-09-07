@@ -288,6 +288,8 @@ async def main():
                                         html_text = re.sub(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)', r'<i>\1</i>', html_text)
                                         # Links
                                         html_text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', html_text)
+                                        # Blockquote for Telegram (including thinking blocks)
+                                        html_text = re.sub(r'(?:^&gt;\s*.*(?:\n|$))+', lambda m: f"<blockquote>{re.sub(r'^&gt;\s*', '', m.group(0), flags=re.MULTILINE).strip()}</blockquote>\n", html_text, flags=re.MULTILINE)
                                         
                                         await message.reply_text(html_text, parse_mode=ParseMode.HTML)
                                     except Exception as e:
@@ -502,7 +504,17 @@ async def main():
         print(f"❌ Unexpected fatal error: {e}")
         return 1
     finally:
-        # Cleanup: stop config file watching
+        # Cleanup: close engine instances and stop config watching
+        if engine:
+            try:
+                await engine.close()
+            except Exception as e:
+                logger.error(f"Closing CLI engine: {e}")
+        for tg_e in telegram_engines_registry:
+            try:
+                await tg_e.close()
+            except Exception as e:
+                logger.error(f"Closing Telegram engine: {e}")
         if configManager:
             try:
                 configManager.stop_watching()

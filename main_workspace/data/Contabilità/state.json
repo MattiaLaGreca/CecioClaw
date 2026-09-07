@@ -6,7 +6,7 @@
   "resoconti": {
     "saldo_bitpanda_attuale": [
       {
-        "value": 3050,
+        "value": 3000,
         "note": "Aggiornato in data 22/04/2026"
       }
     ],
@@ -20,8 +20,8 @@
         "note": "Aggiornato manualmente il 28/04/2026"
       },
       {
-        "value": 5950,
-        "note": "Aggiornato manualmente il 10/05/2026"
+        "value": 6100,
+        "note": "Aggiornato manualmente il 14/05/2026"
       }
     ]
   }

@@ -1,0 +1,261 @@
+"""Execution loop and tool orchestration."""
+
+import time
+import json
+import asyncio
+import logging
+from typing import Optional
+
+logger = logging.getLogger("cecioclaw.engine.executor")
+
+class EngineExecutor:
+    """Manages the main REACT loop and tool orchestration flow."""
+    
+    def __init__(self, engine):
+        self._engine = engine
+
+    async def process_input(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        if not raw_text or not raw_text.strip():
+            logger.debug("Ignoring empty input")
+            return
+            
+        try:
+            if raw_text.startswith("/"):
+                self._engine._print(f"❌ Unrecognized command or tool: {raw_text.split()[0]}")
+                return
+            await self._react_loop(raw_text, dispatcher, memory_mgr, reply_callback)
+        except Exception as e:
+            logger.error(f"Input processing failed: {e}")
+            from core.common import EngineError
+            raise EngineError(str(e))
+
+    async def _react_loop(self, user_input: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        await self._engine._check_context_saturation(dispatcher, memory_mgr)
+
+        timestamp = time.strftime('%H:%M')
+        user_message = f"[{timestamp}] {user_input}"
+        self._engine.context_window.append({"role": "user", "content": user_message})
+        await self._engine._append_session({"role": "user", "content": user_message})
+
+        gated_tool_name = None
+        suppress_next_text = False
+
+        max_iterations = int(self._engine.agent_config.get("max_iterations") or self._engine.config.get_default("global.max_iterations", 25))
+        for iteration in range(max_iterations):
+            try:
+                system_prompt = await self._engine._context_builder.build_system_prompt(memory_mgr)
+
+                raw_et = self._engine.model_config.get("enable_thinking", False)
+                if isinstance(raw_et, str):
+                    show_thinking = raw_et.lower() == "true"
+                else:
+                    show_thinking = bool(raw_et)
+                
+                if not show_thinking:
+                    system_prompt += "\n\n[[DISABLE_THINKING]]"
+
+                if gated_tool_name:
+                    system_prompt += f"\n\n[SYSTEM WARNING: A security gate is active. You can ONLY use the '{gated_tool_name}' tool. All other tools are blocked until the user replies. You can also reply directly to the user without using tools.]"
+
+                full_context = [{"role": "system", "content": system_prompt}] + self._engine.context_window
+
+                if suppress_next_text:
+                    full_context.append({
+                        "role": "user",
+                        "content": (
+                            "[SYSTEM DIRECTIVE] L'output del tool precedente è già stato mostrato all'utente. "
+                            "Se rimangono altre operazioni per completare la richiesta, chiama subito il prossimo tool senza aggiungere testo. "
+                            "Rispondi con <DONE> solo quando tutte le operazioni sono concluse."
+                        )
+                    })
+
+                if self._engine._get_context_size_info()["tokens"] > self._engine.context_max_tokens:
+                    await self._engine._auto_roll_session(dispatcher, memory_mgr)
+                    break
+
+                ai_response, tool_calls = await self._engine._llm_client.call_lmstudio(full_context, dispatcher, suppress_output=suppress_next_text)
+
+                if ai_response and "<DONE>" in ai_response:
+                    ai_response = ai_response.replace("<DONE>", "").strip()
+
+                if ai_response or tool_calls:
+                    asst_msg = {"role": "assistant", "content": ai_response or ""}
+                    if tool_calls:
+                        asst_msg["tool_calls"] = [
+                            {
+                                "id": tc.get("id") or f"call_{i}_{int(time.time()*1000)}",
+                                "type": "function",
+                                "function": {
+                                    "name": tc["name"],
+                                    "arguments": json.dumps(tc.get("arguments", {}))
+                                }
+                            }
+                            for i, tc in enumerate(tool_calls)
+                        ]
+                    self._engine.context_window.append(asst_msg)
+                    await self._engine._append_session({"role": "ai", "content": ai_response or ""})
+                    if not suppress_next_text and ai_response:
+                        if reply_callback:
+                            await reply_callback(ai_response)
+                    elif suppress_next_text:
+                        logger.debug("Suppressed agent response display due to no_agent_response flag")
+                
+                suppress_next_text = False
+
+                if not tool_calls:
+                    break
+
+                for tc_idx, tool_call in enumerate(tool_calls):
+                    tool_name = tool_call.get('name')
+                    tool_args = tool_call.get('arguments', {})
+                    tool_id = tool_call.get('id') or f"call_{tc_idx}_{int(time.time()*1000)}"
+
+                    if gated_tool_name and tool_name != gated_tool_name:
+                        logger.info(f"Gate pause: blocked tool {tool_name}, waiting for next user input")
+                        self._engine._print(f"\n⏸️  Tool '{tool_name}' blocked by gate. Awaiting next instruction...")
+                        msg = "Error: Tool execution blocked by gate. Await user input."
+                        self._engine.context_window.append({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg})
+                        break
+
+                    # --- TOOL EXECUTION LOGIC MIGRATED FROM DISPATCHER ---
+                    agent_tools_config = self._engine.config.get_dict(f"agents.{self._engine.current_agent}.tools") or {}
+                    
+                    # Fetch raw function and config from dispatcher (acting as registry)
+                    tool_registry_obj = dispatcher.get_tool_config(tool_name)
+                    
+                    if not tool_registry_obj:
+                        error_msg = f"Error: Tool '{tool_name}' is not registered."
+                        logger.error(error_msg)
+                        self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg})
+                        continue
+                        
+                    if tool_name not in agent_tools_config:
+                        error_msg = f"Error: Tool '{tool_name}' is not allowed for agent '{self._engine.current_agent}'."
+                        logger.error(error_msg)
+                        self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg})
+                        continue
+                        
+                    # Merge dynamic settings
+                    yaml_settings = agent_tools_config.get(tool_name, {}) if isinstance(agent_tools_config.get(tool_name), dict) else {}
+                    tool_settings = {**tool_registry_obj.default_settings, **yaml_settings}
+                    
+                    gate_before_use = tool_settings.get("gate_before_use", False)
+                    gate_after_use = tool_settings.get("gate_after_use", False)
+                    keep_to_context = tool_settings.get("keep_to_context", True)
+                    no_agent_response = tool_settings.get("no_agent_response", False)
+                    show_output_chars = int(tool_settings.get("show_output_chars", 0))
+
+                    if gate_before_use:
+                        self._engine._print(f"\n⏸️  L'agente vuole usare il tool '{tool_name}'.")
+                        loop = asyncio.get_running_loop()
+                        user_resp = await loop.run_in_executor(None, input, "  Procedere? [Y/n]: ")
+                        if user_resp.strip().lower() not in ("", "y", "yes"):
+                            msg = f"User denied execution of tool '{tool_name}'."
+                            logger.info(msg)
+                            self._engine.context_window.append({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
+                            await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg})
+                            continue
+
+                    logger.info(f"Iteration {iteration + 1} [{tc_idx + 1}/{len(tool_calls)}]: executing tool {tool_name}")
+                    
+                    # Execute the tool safely
+                    success = False
+                    try:
+                        import inspect
+                        if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
+                            tool_result = await tool_registry_obj.func(tool_args, self._engine.current_agent)
+                        else:
+                            tool_result = await tool_registry_obj.func(tool_args)
+                        
+                        tool_result_str = str(tool_result)
+                        if "errore:" in tool_result_str.lower() or "error:" in tool_result_str.lower():
+                            success = False
+                        else:
+                            success = True
+                    except Exception as e:
+                        logger.error(f"Tool {tool_name} error: {e}", exc_info=True)
+                        tool_result_str = f"Error executing {tool_name}: {e}"
+                        success = False
+
+                    if show_output_chars != 0:
+                        display_text = tool_result_str
+                        if show_output_chars > 0 and len(display_text) > show_output_chars:
+                            half = (show_output_chars - 5) // 2
+                            display_text = display_text[:half] + " ... " + display_text[-half:]
+                        
+                        self._engine._print_markdown(f"{display_text}")
+                        if reply_callback:
+                            await reply_callback(f"{display_text}")
+
+                    should_keep = True
+                    is_ephemeral = False
+                    
+                    if str(keep_to_context).lower() == "on_failure":
+                        should_keep = not success
+                    elif str(keep_to_context).lower() == "ephemeral":
+                        should_keep = True
+                        is_ephemeral = True
+                    elif keep_to_context in [False, "false", "False", 0]:
+                        should_keep = False
+                    
+                    if should_keep:
+                        msg_for_context = {
+                            "role": "tool",
+                            "name": tool_name,
+                            "content": tool_result_str,
+                            "tool_call_id": tool_id
+                        }
+                        if is_ephemeral:
+                            msg_for_context["_cecio_ephemeral"] = True
+                        self._engine.context_window.append(msg_for_context)
+                        
+                        if is_ephemeral:
+                            content_for_disk = tool_result_str
+                            max_eph_len = 300
+                            if len(content_for_disk) > max_eph_len:
+                                half = (max_eph_len - 30) // 2
+                                content_for_disk = content_for_disk[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content_for_disk[-half:]
+                            await self._engine._append_session({
+                                "role": "tool",
+                                "name": tool_name,
+                                "content": content_for_disk
+                            })
+                        else:
+                            await self._engine._append_session({"role": "tool", "name": tool_name, "content": tool_result_str})
+                    else:
+                        status_msg = "Action completed successfully" if success else "Action failed"
+                        hidden_msg = f"[SYSTEM: {status_msg}. Output omitted to save context.]"
+                        self._engine.context_window.append({
+                            "role": "tool",
+                            "name": tool_name,
+                            "content": hidden_msg,
+                            "tool_call_id": tool_id
+                        })
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": hidden_msg})
+                    
+                    if gate_after_use:
+                        gated_tool_name = tool_name
+                        
+                    if no_agent_response:
+                        if success:
+                            suppress_next_text = True
+                        else:
+                            logger.debug("Tool returned an error, allowing agent to respond despite no_agent_response flag.")
+
+            except Exception as e:
+                logger.error(f"REACT iteration {iteration + 1} failed: {e}")
+                self._engine._print(f"❌ Error: {e}")
+                break
+
+        # Clean up ephemeral messages
+        for msg in self._engine.context_window:
+            if msg.get("_cecio_ephemeral"):
+                content = msg.get("content", "")
+                max_eph_len = 300
+                if len(content) > max_eph_len:
+                    half = (max_eph_len - 30) // 2
+                    msg["content"] = content[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content[-half:]
+                del msg["_cecio_ephemeral"]

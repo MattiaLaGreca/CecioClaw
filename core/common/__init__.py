@@ -1,7 +1,8 @@
 from .logger import LoggerManager
 from .exceptions import (
     CecioException,
-    ConfigError,
+    ConfigKeyError,
+    ConfigTypeMismatch,
     EngineError,
     ToolExecutionError,
     MemoryError,
@@ -9,15 +10,18 @@ from .exceptions import (
     ValidationError,
     LMStudioError,
 )
+from .path_resolver import Paths
 
 __all__ = [
     "LoggerManager",
     "CecioException",
-    "ConfigError",
+    "ConfigKeyError",
+    "ConfigTypeMismatch",
     "EngineError",
     "ToolExecutionError",
     "MemoryError",
     "SessionError",
     "ValidationError",
     "LMStudioError",
+    "Paths",
 ]

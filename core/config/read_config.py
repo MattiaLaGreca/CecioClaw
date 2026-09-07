@@ -14,21 +14,17 @@ Nessun broadcast, nessun push. Solo risposte a richiesta.
 from __future__ import annotations
 
 import json
+import logging
+import threading
+import time
 import yaml
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from core.common.path_resolver import Paths
+from core.common.exceptions import ConfigKeyError, ConfigTypeMismatch
 
-# ─── Eccezioni ───────────────────────────────────────────────────────
-
-class ConfigKeyError(KeyError):
-    """Percorso non trovato nel config né nel template."""
-    pass
-
-
-class ConfigTypeMismatch(TypeError):
-    """Il percorso esiste ma non è del tipo richiesto."""
-    pass
+logger = logging.getLogger("cecioclaw.config")
 
 
 # ─── ConfigStore ─────────────────────────────────────────────────────
@@ -54,6 +50,9 @@ class ConfigStore:
         # Cache del percorso navigato più recente
         self._cache_path: Optional[str] = None
         self._cache_value: Any = None
+        self._reload_callback: Optional[Callable[[Optional[Dict[str, Any]]], None]] = None
+        self._watching = False
+        self._watch_thread: Optional[threading.Thread] = None
 
     # ── Accesso pubblico ────────────────────────────────────────────
 
@@ -168,6 +167,78 @@ class ConfigStore:
         self._cache_path = None
         self._cache_value = None
 
+    def validate(self) -> bool:
+        """Valida il config contro il template e gestisce backup/restore."""
+        from core.config.config_backup import (
+            generate_backup_from_template,
+            restore_latest_backup,
+            save_backup,
+        )
+        from core.config.validate_config import validate_config
+
+        errors = validate_config(str(self._config_path), str(self._template_path))
+        if errors:
+            logger.warning("Validazione config fallita. Tentativo di ripristino backup...")
+            if restore_latest_backup(self._config_path):
+                self.reload()
+                logger.warning("Backup config ripristinato e ricaricato.")
+                return True
+
+            logger.warning("Nessun backup disponibile. Generazione config dal template...")
+            if generate_backup_from_template(self._template_path, self._config_path):
+                self.reload()
+                logger.warning("Config rigenerato dal template e ricaricato.")
+                return True
+
+            raise ValueError(
+                "Config validation failed and recovery impossible:\n"
+                + "\n".join(f"  - {e}" for e in errors)
+            )
+
+        backup_file = save_backup(self._config_path)
+        if backup_file:
+            logger.info("Backup config creato: %s", backup_file)
+        return True
+
+    def on_config_reload(self, callback: Callable[[Optional[Dict[str, Any]]], None]) -> None:
+        """Registra una callback chiamata dopo il reload del singleton."""
+        self._reload_callback = callback
+
+    def start_watching(self, poll_interval: float = 2.0) -> None:
+        """Monitora config.yaml e ricarica il singleton quando cambia."""
+        if self._watching:
+            return
+        self._watching = True
+        self._watch_thread = threading.Thread(
+            target=self._watch_loop,
+            args=(poll_interval,),
+            daemon=True,
+        )
+        self._watch_thread.start()
+
+    def stop_watching(self) -> None:
+        """Ferma il watcher del config."""
+        self._watching = False
+        if self._watch_thread and self._watch_thread.is_alive():
+            self._watch_thread.join(timeout=5)
+
+    def _watch_loop(self, poll_interval: float) -> None:
+        last_mtime = self._config_path.stat().st_mtime if self._config_path.exists() else 0
+        while self._watching:
+            try:
+                current_mtime = self._config_path.stat().st_mtime if self._config_path.exists() else 0
+                if current_mtime != last_mtime:
+                    last_mtime = current_mtime
+                    self.reload()
+                    if self._reload_callback:
+                        try:
+                            self._reload_callback(self.get_dict(""))
+                        except Exception:
+                            self._reload_callback(None)
+            except Exception as e:
+                logger.debug("Config watcher error: %s", e)
+            time.sleep(poll_interval)
+
     # ── Interni ─────────────────────────────────────────────────────
 
     @staticmethod
@@ -178,13 +249,23 @@ class ConfigStore:
             return yaml.safe_load(f) or {}
 
     def _resolve(self, path: str) -> Any:
-        """Naviga con dot-notation, fallback al template."""
+        """Naviga con dot-notation, fallback al template.
+
+        Se il valore esiste in config.yaml ed è un dict, viene fatto un deep merge
+        con il valore corrispondente nel template (template come base, config come override).
+        """
         if not path:
             return self._raw
 
         # 1. Prova nel config principale
         try:
-            return self._navigate(self._raw, path)
+            config_value = self._navigate(self._raw, path)
+            # Se è un dict, merge con il template (template = base, config = override)
+            if isinstance(config_value, dict):
+                template_value = self._get_template_value(path)
+                if template_value is not None and isinstance(template_value, dict):
+                    return self._deep_merge(template_value, config_value)
+            return config_value
         except ConfigKeyError:
             pass
 
@@ -197,19 +278,83 @@ class ConfigStore:
         # 3. Non trovato da nessuna parte
         raise ConfigKeyError(f"Percorso non trovato: '{path}'")
 
+    def _get_template_value(self, path: str) -> Optional[Any]:
+        """Cerca il valore nel template, attraversando eventuali chiavi placeholder (es. <provider_name>)."""
+        current = self._template
+        keys = path.split('.')
+        i = 0
+        while i < len(keys):
+            if not isinstance(current, dict):
+                return None
+            key = keys[i]
+            
+            if key in current:
+                current = current[key]
+                i += 1
+            else:
+                # Prova combinazione per chiavi con punto
+                found_combined = False
+                temp_key = key
+                for j in range(i + 1, len(keys)):
+                    temp_key = f"{temp_key}.{keys[j]}"
+                    if temp_key in current:
+                        current = current[temp_key]
+                        i = j + 1
+                        found_combined = True
+                        break
+                
+                if found_combined:
+                    continue
+                
+                # Se non trovato, cerca un placeholder
+                placeholder_key = next((k for k in current.keys() if isinstance(k, str) and k.startswith('<') and k.endswith('>')), None)
+                if placeholder_key:
+                    current = current[placeholder_key]
+                    i += 1
+                else:
+                    return None
+                    
+        return current
+
+    @staticmethod
+    def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+        """Deep merge: override sovrascrive base. Ricorsivo per dict annidati."""
+        result = dict(base)
+        for key, value in override.items():
+            if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+                result[key] = ConfigStore._deep_merge(result[key], value)
+            else:
+                result[key] = value
+        return result
+
     @staticmethod
     def _navigate(data: Dict[str, Any], path: str) -> Any:
         current: Any = data
         parts: List[str] = []
+        keys = path.split('.')
+        i = 0
 
-        for key in path.split("."):
+        while i < len(keys):
+            key = keys[i]
             parts.append(key)
             if isinstance(current, dict) and key in current:
                 current = current[key]
+                i += 1
             else:
-                raise ConfigKeyError(
-                    f"Chiave '{key}' non trovata in {'.'.join(parts[:-1])}"
-                )
+                # Chiave non trovata: prova a combinare con le successive
+                # Questo gestisce chiavi che contengono punti (es. Qwen3.6-35b-general)
+                found = False
+                while i + 1 < len(keys):
+                    i += 1
+                    key = f"{key}.{keys[i]}"
+                    if isinstance(current, dict) and key in current:
+                        current = current[key]
+                        found = True
+                        break
+                if not found:
+                    raise ConfigKeyError(
+                        f"Chiave '{parts[-1]}' non trovata in {'.'.join(parts[:-1])}"
+                    )
 
         return current
 
@@ -235,8 +380,8 @@ _store: Optional[ConfigStore] = None
 
 
 def get_store(
-    config_path: str = "config.yaml",
-    template_path: str = "config_template.yaml",
+    config_path: str | Path | None = None,
+    config_template_path: str | Path | None = None,
 ) -> ConfigStore:
     """Ritorna il ConfigStore singleton.
 
@@ -245,7 +390,9 @@ def get_store(
     """
     global _store
     if _store is None:
-        _store = ConfigStore(config_path, template_path)
+        c_path = config_path if config_path is not None else Paths.config
+        t_path = config_template_path if config_template_path is not None else Paths.config_template
+        _store = ConfigStore(c_path, t_path)
     return _store
 
 
@@ -253,14 +400,3 @@ def reset_store():
     """Resetta il singleton (utile per test o reload)."""
     global _store
     _store = None
-
-
-# ── Compatibilità con il vecchio modulo ─────────────────────────────
-
-# Per backward-compat: questi nomi puntano al singleton.
-# Preferire import diretto di get_store() in nuovo codice.
-get = get_store
-get_value = lambda path: get_store().get(path)
-extract_keys = lambda path: get_store().keys(path)
-get_yaml_data = lambda path: get_store().get(path)
-get_yaml_structure = lambda path, max_depth=3: get_store().structure(path, max_depth)

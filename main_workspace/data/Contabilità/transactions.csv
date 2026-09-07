@@ -1,4 +1,4 @@
-id,data,tipo,categoria,importo,descrizione
+id , data      , tipo    , categoria  , importo, descrizione
 1,2023-08-15,income,lavoro,215.00,18 ore
 2,2023-08-15,income,veronese,20.00,2 ore
 3,2023-08-15,income,paghetta,380.00,maturità + nonno e prozii + IRPEF + monitor + libri
@@ -221,7 +221,7 @@ id,data,tipo,categoria,importo,descrizione
 221,2026-04-10,income,vecchiuzzo,30.00,3 ore
 225,2026-04-10,expense,uscite,8.00,bar
 223,2026-04-17,income,vecchiuzzo,15.00,1.5 ore
-224,2026-04-18,expected,ripetizioni,15.00,Amelia
+224,2026-04-18,income,ripetizioni,15.00,Amelia
 222,2026-04-21,income,ripetizioni,15.00,Geremia
 232,2026-04-23,expense,cibo,5.00,pizza
 226,2026-04-24,income,vecchiuzzo,25.00,2.5 ore
@@ -231,16 +231,91 @@ id,data,tipo,categoria,importo,descrizione
 240,2026-04-30,expense,cibo,2.50,Gelato
 234,2026-05-01,income,ripetizioni,20.00,Greta
 235,2026-05-01,income,vecchiuzzo,25.00,2.5 ore
-238,2026-05-01,expected,ripetizioni,15.00,Amelia
+238,2026-05-01,income,ripetizioni,15.00,Amelia
 237,2026-05-02,income,ripetizioni,20.00,Greta
 241,2026-05-02,invested,bitpanda,50.00,
 242,2026-05-02,invested,moneyfarm,100.00,
 243,2026-05-02,income,paghetta,50.00,genitori
-244,2026-05-02,expected,paghetta,50.00,nonno
+244,2026-05-02,income,paghetta,50.00,nonno
 244,2026-05-02,income,paghetta,5.00,nonno
-245,2026-05-03,expected,ripetizioni,15.00,Geremia
-246,2026-05-03,expected,ripetizioni,20.00,Greta
-247,2026-05-09,expected,ripetizioni,15.00,Amelia
+246,2026-05-05,income,ripetizioni,20.00,Greta
+250,2026-05-07,expense,cibo,3.30,colazione
+245,2026-05-08,income,ripetizioni,15.00,Geremia
 248,2026-05-08,income,vecchiuzzo,20.00,2 ore
-250,2026-05-07,expense,cibo,3.50,colazione
-249,2026-05-24,expected,lavoro,140.00,Comunali
+247,2026-05-09,income,ripetizioni,15.00,Amelia
+252,2026-05-11,income,ripetizioni,20.00,Greta
+256,2026-05-12,expense,cibo,5.00,serata amici
+253,2026-05-13,income,ripetizioni,15.00,Geremia
+255,2026-05-13,expense,varie,1.40,caffè marianna
+251,2026-05-15,income,vecchiuzzo,15.00,1.5 ore
+254,2026-05-15,income,ripetizioni,15.00,Amelia
+258,2026-05-15,expense,giochi,30.00,giochi da tavolo
+291,2026-05-16,expense,uscite,5.00,mari
+257,2026-05-19,income,ripetizioni,20.00,Greta
+260,2026-05-20,expense,uscite,4.00,mercolegin
+259,2026-05-22,income,ripetizioni,20.00,Amelia
+249,2026-05-24,income,lavoro,163.00,Comunali
+262,2026-05-26,expense,cibo,22.08,cena Padova
+263,2026-05-28,expense,acquisti,12.00,regalo tommy
+261,2026-05-29,income,vecchiuzzo,10.00,1 ora
+264,2026-06-01,invested,bitpanda,50.00,
+265,2026-06-01,invested,moneyfarm,100.00,
+268,2026-06-05,income,vecchiuzzo,30.00,3 ore
+266,2026-06-09,income,paghetta,50.00,genitori
+267,2026-06-09,income,paghetta,50.00,nonno
+269,2026-06-12,income,vecchiuzzo,25.00,2.5 ore
+270,2026-06-15,income,paghetta,5.00,nonno
+272,2026-06-18,income,paghetta,50.00,nonno (compleanno)
+271,2026-06-19,income,vecchiuzzo,35.00,3.5 ore
+289,2026-06-19,expense,regali,10.00,regali papà
+274,2026-06-20,income,paghetta,50.00,nonno (compleanno)
+275,2026-06-20,income,paghetta,100.00,genitori (compleanno)
+280,2026-06-20,expense,regali,7.00,boccolo
+273,2026-06-22,income,vecchiuzzo,15.00,1.5 ore
+277,2026-07-01,invested,moneyfarm,100.00,
+278,2026-07-01,invested,bitpanda,50.00,
+276,2026-07-02,income,vecchiuzzo,30.00,3 ore
+281,2026-07-08,expense,regali,40.00,laurea tommy
+283,2026-07-15,income,paghetta,50.00,nonno
+284,2026-07-15,income,paghetta,50.00,genitori
+285,2026-07-15,income,paghetta,5.00,nonno
+287,2026-07-17,expense,uscite,7.00,sagra
+279,2026-07-18,income,vecchiuzzo,10.00,1 ora
+282,2026-07-19,income,ripetizioni,20.00,Greta
+286,2026-07-20,expense,regali,20.00,regalo laurea tommaso chahou
+304,2026-07-20,income,vecchiuzzo,10.00,1 ora vecchiuzzo
+290,2026-07-21,expense,uscite,10.00,vino sagra
+303,2026-07-21,income,ripetizioni,20.00,greta 1 ora
+288,2026-07-22,expense,uscite,26.00,grigliata
+292,2026-07-22,expense,cibo,2.50,pizzetta marianna
+293,2026-07-23,expense,acquisti,25.04,cinesi aumai
+294,2026-07-23,expense,macchina,7.30,autostrada
+295,2026-07-26,expense,acquisti,19.99,giochino ceci
+296,2026-07-27,expense,cibo,2.50,acqua col visentin
+302,2026-07-29,expense,cene_fuori,24.70,pizza quantin
+300,2026-07-31,expense,macchina,14.97,metano
+301,2026-08-01,invested,bitpanda,50.00,
+306,2026-08-01,income,extra,40.00,rimborso parte marianna
+307,2026-08-01,invested,moneyfarm,100.00,Investimento moneyfarm
+314,2026-08-01,income,paghetta,50.00,Paghette: 50 genitori 01/08
+310,2026-08-04,income,ripetizioni,15.00,1 ora geremia 04/08
+309,2026-08-06,income,ripetizioni,15.00,1 ora geremia 06/08
+308,2026-08-07,expense,regali,2.00,Regalo sticker oggi
+312,2026-08-11,expense,acquisti,16.47,Webcam + lubrificante + cover
+311,2026-08-14,income,ripetizioni,20.00,1 ora greta 14/08
+313,2026-08-15,income,paghetta,50.00,Paghette: 50 nonno oggi
+315,2026-08-16,expense,viaggi,52.22,Volo budapest oggi
+316,2026-08-16,expense,viaggi,150.00,Appartamento budapest oggi
+317,2026-08-18,income,ripetizioni,20.00,1 ora greta 18/08
+319,2026-08-18,income,ripetizioni,15.00,1 ora geremia 18/08
+320,2026-08-21,income,ripetizioni,20.00,1 ora greta 21/08
+322,2026-08-21,income,vecchiuzzo,25.00,"Vecchiuzzo oggi 2,5 ore"
+323,2026-08-22,income,ripetizioni,15.00,1 ora geremia 22/08
+330,2026-08-22,expense,regali,10.00,Regalo alice
+321,2026-08-23,expense,uscite,25.00,Festa alice 23/08
+324,2026-08-24,income,ripetizioni,20.00,1 ora greta 24/08
+326,2026-08-25,income,ripetizioni,20.00,1 ora greta oggi
+325,2026-08-28,income,vecchiuzzo,35.00,Vecchiuzzo 3.5 ore
+327,2026-08-29,expense,macchina,8.60,Autostrada 29/08
+328,2026-08-29,invested,moneyfarm,100.00,Investimento moneyfarm inizio settembre
+329,2026-08-29,invested,bitpanda,50.00,Investimento bitpanda inizio settembre

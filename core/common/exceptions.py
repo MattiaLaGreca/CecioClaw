@@ -6,9 +6,15 @@ class CecioException(Exception):
     pass
 
 
-class ConfigError(CecioException):
-    """Base exception for all configuration-related errors."""
+class ConfigKeyError(KeyError, CecioException):
+    """Percorso non trovato nel config né nel template."""
     pass
+
+
+class ConfigTypeMismatch(TypeError, CecioException):
+    """Il percorso esiste ma non è del tipo richiesto."""
+    pass
+
 
 
 class EngineError(CecioException):
@@ -20,9 +26,6 @@ class ToolExecutionError(CecioException):
     """Tool execution or dispatch error."""
     pass
 
-class DefaultsLookupError(CecioException):
-    """Raised when a default value cannot be resolved."""
-    pass
 
 class ValidationError(CecioException):
     """Raised when config validation fails with specific error details."""
@@ -32,9 +35,6 @@ class ValidationError(CecioException):
         self.severity = severity  # "error" or "warning"
         super().__init__(message)
 
-class TemplateError(CecioException):
-    """Raised when template parsing fails."""
-    pass
 
 
 class MemoryError(CecioException):

@@ -4,27 +4,17 @@
 
 ## Lezioni Apprese
 
-1. **Backup sempre prima di modifiche rischiose** — Evitare disastri totali.
-2. **Pianificare l'ordine delle operazioni PRIMA di agire** — Creare tutti i file, poi aggiornare memoria una volta sola.
-3. **Non essere ripetitivo con conferme continue** — Essere diretto invece di chiedere "procedo?" per ogni passo.
-4. **Verificare che le cose siano fatte correttamente prima di procedere** — Non assumere, controllare.
-5. **Qualità > Velocità**: Meglio fare bene la prima volta che correggere dopo.
+- **Backup sempre prima di modifiche rischiose** — Evitare disastri totali.
+- **Pianificare l'ordine delle operazioni PRIMA di agire** — Creare tutti i file, poi aggiornare memoria una volta sola.
+- **Non essere ripetitivo con conferme continue** — Essere diretto invece di chiedere "procedo?" per ogni passo.
+- **Verificare che le cose siano fatte correttamente prima di procedere** — Non assumere, controllare.
+- **Qualità > Velocità**: Meglio fare bene la prima volta che correggere dopo.
 
-## Sessioni Chiuse (non promosse)
+## Sessioni Chiuse (non promosse a memoria principale)
 
-
-### 2026-05-02T12:36:02.513192
-
-
-### 2026-05-02T14:55:49.823996
-
-
-### 2026-05-02T14:55:52.453375
-
-
-### 2026-05-02T15:13:42.858557
-## Session 1777727617
-Session context summarized and saved to persistent memory.## Session 1777726549
-Session context summarized and saved to persistent memory.## Session 1777726548
-Session context summarized and saved to persistent memory.## Session 1777718160
-Session context summarized and saved to persistent memory.
+### 2026-07-21T00:03:51.854961
+## Session 1784584241_tg_559542722
+USER: [20/07/2026 20:21] Mattia: aggiungi prevista per il 21/07/2026 ripetizioni Greta un'ora e prevista 22/07/2026 vecchiuzzo due ore
+[20/07/2026 20:22] Mattia: modifica in 20 euro la 286
+USER: aggiungi prevista per il 21/07/2026 ripetizioni Greta un'ora e prevista 22/07/2026 vecchiuzzo due ore
+poi modifica in 20 euro la 286

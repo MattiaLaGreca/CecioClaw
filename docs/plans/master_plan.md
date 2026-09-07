@@ -30,7 +30,7 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 1: Fondamenta & Resilienza del Core (Kernel Hardening)
 *Obiettivo: Rendere il core affidabile, sicuro e protetto da crash o corruzioni.*
 
-- [ ] **M1.1 — Ristrutturazione Config & Template**
+- [x] **M1.1 — Ristrutturazione Config & Template**
   - Validazione hardcoded per campi obbligatori di sistema.
   - Fallback trasparente su `config_template.yaml` per valori opzionali.
   - Tagging esplicito dei blocchi di commenti per preservarli con `ruamel.yaml`.

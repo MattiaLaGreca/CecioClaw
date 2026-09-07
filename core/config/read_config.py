@@ -26,6 +26,8 @@ from core.common.exceptions import ConfigKeyError, ConfigTypeMismatch
 
 logger = logging.getLogger("cecioclaw.config")
 
+_MISSING = object()
+
 
 # ─── ConfigStore ─────────────────────────────────────────────────────
 
@@ -131,12 +133,8 @@ class ConfigStore:
             return False
 
     def has_in_template(self, path: str) -> bool:
-        """Verifica se un percorso esiste nel template."""
-        try:
-            self._navigate(self._template, path)
-            return True
-        except ConfigKeyError:
-            return False
+        """Verifica se un percorso esiste nel template (inclusi placeholder)."""
+        return self._get_template_value(path) is not _MISSING
 
     def keys(self, path: str) -> List[str]:
         """Ritorna le chiavi di primo livello al percorso (solo se dict)."""
@@ -173,21 +171,41 @@ class ConfigStore:
             generate_backup_from_template,
             restore_latest_backup,
             save_backup,
+            save_invalid_snapshot,
         )
-        from core.config.validate_config import validate_config
+        from core.config.validate_config import validate_config, inject_semantic_docs
 
         errors = validate_config(str(self._config_path), str(self._template_path))
         if errors:
-            logger.warning("Validazione config fallita. Tentativo di ripristino backup...")
+            invalid_yaml, invalid_log = save_invalid_snapshot(self._config_path, errors)
+            logger.warning(
+                "Validazione config fallita (%d errori). Snapshot: %s | Log: %s",
+                len(errors),
+                invalid_yaml,
+                invalid_log,
+            )
+            print("\n" + "⚠️  ERRORE DI VALIDAZIONE CONFIGURAZIONE")
+            print("─" * 60)
+            print(f"Motivo principale: {errors[0]}")
+            if len(errors) > 1:
+                print(f"(Altri {len(errors) - 1} errori rilevati)")
+            print(f"Report dettagliato salvato in: {invalid_log.resolve()}")
+            print(f"Copia del file errato in:      {invalid_yaml.resolve()}")
+            print("─" * 60)
+            print("Tentativo di ripristino dell'ultimo backup valido...")
+
             if restore_latest_backup(self._config_path):
                 self.reload()
                 logger.warning("Backup config ripristinato e ricaricato.")
+                print("✅ Ultimo backup valido ripristinato con successo. Riavvia l'applicazione.\n")
                 return True
 
             logger.warning("Nessun backup disponibile. Generazione config dal template...")
+            print("Nessun backup disponibile. Generazione config dal template...")
             if generate_backup_from_template(self._template_path, self._config_path):
                 self.reload()
                 logger.warning("Config rigenerato dal template e ricaricato.")
+                print("✅ Config generato dal template. Riavvia l'applicazione.\n")
                 return True
 
             raise ValueError(
@@ -195,6 +213,8 @@ class ConfigStore:
                 + "\n".join(f"  - {e}" for e in errors)
             )
 
+        # Iniezione commenti semantici e backup su config valido
+        inject_semantic_docs(self._config_path, self._template_path)
         backup_file = save_backup(self._config_path)
         if backup_file:
             logger.info("Backup config creato: %s", backup_file)
@@ -263,58 +283,68 @@ class ConfigStore:
             # Se è un dict, merge con il template (template = base, config = override)
             if isinstance(config_value, dict):
                 template_value = self._get_template_value(path)
-                if template_value is not None and isinstance(template_value, dict):
+                if template_value is not _MISSING and isinstance(template_value, dict):
                     return self._deep_merge(template_value, config_value)
             return config_value
         except ConfigKeyError:
             pass
 
-        # 2. Fallback al template
-        try:
-            return self._navigate(self._template, path)
-        except ConfigKeyError:
-            pass
+        # 2. Fallback al template con placeholder
+        template_value = self._get_template_value(path)
+        if template_value is not _MISSING:
+            return template_value
 
         # 3. Non trovato da nessuna parte
         raise ConfigKeyError(f"Percorso non trovato: '{path}'")
 
-    def _get_template_value(self, path: str) -> Optional[Any]:
-        """Cerca il valore nel template, attraversando eventuali chiavi placeholder (es. <provider_name>)."""
-        current = self._template
-        keys = path.split('.')
-        i = 0
-        while i < len(keys):
-            if not isinstance(current, dict):
-                return None
-            key = keys[i]
-            
-            if key in current:
-                current = current[key]
-                i += 1
-            else:
-                # Prova combinazione per chiavi con punto
-                found_combined = False
-                temp_key = key
-                for j in range(i + 1, len(keys)):
-                    temp_key = f"{temp_key}.{keys[j]}"
-                    if temp_key in current:
-                        current = current[temp_key]
-                        i = j + 1
-                        found_combined = True
-                        break
-                
-                if found_combined:
-                    continue
-                
-                # Se non trovato, cerca un placeholder
-                placeholder_key = next((k for k in current.keys() if isinstance(k, str) and k.startswith('<') and k.endswith('>')), None)
-                if placeholder_key:
-                    current = current[placeholder_key]
-                    i += 1
-                else:
-                    return None
-                    
-        return current
+    def _get_template_value(self, path: str) -> Any:
+        """Cerca il valore nel template, attraversando eventuali chiavi placeholder (es. <provider_name>).
+
+        Ritorna _MISSING se il percorso non esiste nel template.
+        """
+        if not path:
+            return self._template
+
+        keys = path.split(".")
+        return self._find_in_template(self._template, keys, 0)
+
+    def _find_in_template(self, node: Any, keys: List[str], idx: int) -> Any:
+        """Naviga ricorsivamente nel template gestendo chiavi con punti e placeholder."""
+        if idx == len(keys):
+            return node
+
+        if not isinstance(node, dict):
+            return _MISSING
+
+        # 1. Chiave letterale esatta
+        k = keys[idx]
+        if k in node:
+            res = self._find_in_template(node[k], keys, idx + 1)
+            if res is not _MISSING:
+                return res
+
+        # 2. Chiave con punto combinata
+        for j in range(idx + 2, len(keys) + 1):
+            comb = ".".join(keys[idx:j])
+            if comb in node:
+                res = self._find_in_template(node[comb], keys, j)
+                if res is not _MISSING:
+                    return res
+
+        # 3. Placeholder match (<provider_name>, <model_name>, <agent_name>, <tool_name>, etc.)
+        placeholder_keys = [
+            pk for pk in node.keys()
+            if isinstance(pk, str) and pk.startswith("<") and pk.endswith(">")
+        ]
+        for ph in placeholder_keys:
+            child = node[ph]
+            # Il placeholder può consumare 1 o più token (es. nomi con punto)
+            for j in range(idx + 1, len(keys) + 1):
+                res = self._find_in_template(child, keys, j)
+                if res is not _MISSING:
+                    return res
+
+        return _MISSING
 
     @staticmethod
     def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
@@ -331,7 +361,7 @@ class ConfigStore:
     def _navigate(data: Dict[str, Any], path: str) -> Any:
         current: Any = data
         parts: List[str] = []
-        keys = path.split('.')
+        keys = path.split(".")
         i = 0
 
         while i < len(keys):

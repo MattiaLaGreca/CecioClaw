@@ -3,12 +3,12 @@
 ## Generale
 
 - **Tariffe Ripetizioni:** Geremia (€15/h), Amelia (€15/h), Alessia (€15/h), Greta (€20/h).
-- **Vecchiuzzo:** Aiuto anziano a €10/h. (Non è ripetizione, categoria a sè stante).
 - **Alert Intelligenti:** Segnala in modo proattivo spese >€100, entrate >€300 insolite, o saldo settimanale negativo rispetto alle spese correnti.
 - **Categorie attuali (`categories.json`):**
   - **Tipo entrate (income):** extra, lavoro, paghetta, ripetizioni, vecchiuzzo, veronese.
   - **Tipo uscite (expense):** acquisti, cene_fuori, cibo, giochi, hardware, imprevisti, intrattenimento, macchina, regali, uscite, varie, viaggi.
   - **Tipo investimenti (invested):** bitpanda, moneyfarm.
+- **Nota:** Vecchiuzzo è un signore che aiutavo ma è venuto a mancare il 4/09/2026. Smetti di registrare transazioni con questa categoria.
 
 ## Lezioni Apprese
 

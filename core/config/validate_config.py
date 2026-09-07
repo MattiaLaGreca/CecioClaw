@@ -1,178 +1,308 @@
-"""
-Validazione di config.yaml dopo il transfer dal template.
-Controlla se ci sono placeholder (<...>) o valori null non consentiti.
+"""Validazione deterministica e hardcoded di config.yaml.
 
-Un valore null nel config e' valido solo se il corrispondente nel template
-ha un default non-placeholder (anche se e' empty string, 0, false, etc.).
-Se il template ha un placeholder o null, allora null nel config e' un errore.
+Controlla esplicitamente i campi obbligatori di sistema e la loro coerenza
+relazionale (default_agent, default_model, providers, agents), fornendo
+messaggi diagnostici precisi in italiano.
+
+Include inoltre la gestione dell'iniezione e aggiornamento dei blocchi
+di documentazione semantica delimitati dai tag # <DOC:...> # </DOC:...>.
 """
 
-import sys
+from __future__ import annotations
+
 import os
-from ruamel.yaml import YAML
+import re
+import sys
+import yaml
+from pathlib import Path
+from typing import List, Optional
 
 try:
-    from .template_transfer import is_placeholder
-    from .config_backup import save_backup, restore_latest_backup, generate_backup_from_template
+    from .config_backup import (
+        save_backup,
+        save_invalid_snapshot,
+        restore_latest_backup,
+        generate_backup_from_template,
+    )
 except ImportError:
-    # Fallback for direct execution
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
-    from core.config.template_transfer import is_placeholder
-    from core.config.config_backup import save_backup, restore_latest_backup, generate_backup_from_template
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+    from core.config.config_backup import (
+        save_backup,
+        save_invalid_snapshot,
+        restore_latest_backup,
+        generate_backup_from_template,
+    )
 
 
-def validate_config(config_path, template_path):
+# ── Validazione deterministica ───────────────────────────────────────────────
+
+def validate_config(config_path: str | Path, template_path: Optional[str | Path] = None) -> List[str]:
+    """Valida config.yaml in modo deterministico e hardcoded.
+
+    Controlla:
+      1. Presenza e correttezza dei campi obbligatori di sistema.
+      2. Coerenza relazionale tra agenti, modelli e provider.
+
+    Restituisce una lista di stringhe con i messaggi di errore riscontrati.
+    Una lista vuota indica che la configurazione è valida.
     """
-    Valida il config.yaml dopo il transfer.
-    Controlla se ci sono placeholder (<...>) o valori null non consentiti.
-    Restituisce una lista di errori trovati.
-    """
-    yaml = YAML()
-    errors = []
-
-    with open(template_path, 'r', encoding='utf-8') as f:
-        template_data = yaml.load(f)
+    config_file = Path(config_path)
+    if not config_file.exists():
+        return [f"File di configurazione non trovato: {config_file}"]
 
     try:
-        with open(config_path, 'r', encoding='utf-8') as f:
-            config_data = yaml.load(f)
-    except FileNotFoundError:
-        return [f'Errore: file non trovato: {config_path}']
+        with open(config_file, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except yaml.YAMLError as exc:
+        return [f"Errore di sintassi YAML in '{config_file}': {exc}"]
+    except Exception as exc:
+        return [f"Impossibile leggere '{config_file}': {exc}"]
 
-    def find_template_child(config_key, template_dict):
-        """
-        Cerca il template_node per una chiave del config.
-        Prima cerca la chiave esatta, poi cerca un placeholder corrispondente.
-        """
-        # 1. Cerca chiave esatta
-        if config_key in template_dict:
-            return template_dict[config_key]
-        
-        # 2. Cerca placeholder nel template
-        for tpl_key, tpl_val in template_dict.items():
-            if is_placeholder(tpl_key):
-                # Un placeholder corrisponde a qualsiasi chiave non-placeholder
-                return tpl_val
-        
-        return None
+    if not isinstance(data, dict):
+        return [f"Il file '{config_file}' non contiene una struttura YAML valida (dizionario atteso alla radice)."]
 
-    def check_node(config_node, template_node, path=''):
-        """
-        Ricorsivamente controlla placeholder e null non consentiti.
-        
-        Logica generica:
-        - Se config_node e' None:
-          - template_node e' non-None E non-placeholder -> OK (default applicabile)
-          - template_node e' None o placeholder -> ERRORE (manca un valore obbligatorio)
-        - Se config_node e' placeholder -> ERRORE
-        - Se config_node e' dict: controlla chiavi e ricorsione per valore
-        - Se config_node e' list: ricorsione per indice
-        """
-        if config_node is None:
-            if template_node is not None and not is_placeholder(template_node):
-                # Se il nodo e' mancante (None) ma il template ha una struttura,
-                # navighiamo all'interno per assicurarci che non contenga placeholder obbligatori.
-                if isinstance(template_node, dict):
-                    for k, v in template_node.items():
-                        new_path = f'{path}.{k}' if path else str(k)
-                        check_node(None, v, new_path)
-                elif isinstance(template_node, list) and len(template_node) > 0:
-                    check_node(None, template_node[0], f'{path}[0]')
-                return
-            errors.append(f'Valore null non consentito a: {path or "root"}')
-            return
+    errors: List[str] = []
 
-        if is_placeholder(config_node):
-            errors.append(f'Placeholder trovato a: {path or "root"} -> {config_node}')
+    # 1. Sezione 'global'
+    global_cfg = data.get("global")
+    if not isinstance(global_cfg, dict):
+        errors.append("Sezione obbligatoria 'global' mancante o non valida.")
+        default_agent = None
+        default_model = None
+    else:
+        # global.default_agent
+        default_agent = global_cfg.get("default_agent")
+        if not default_agent or not isinstance(default_agent, str) or not default_agent.strip():
+            errors.append("Il campo 'global.default_agent' è obbligatorio e non può essere vuoto.")
+            default_agent = None
+        else:
+            default_agent = default_agent.strip()
 
-        if isinstance(config_node, dict):
-            # Controlla che le chiavi non siano None o placeholder
-            for key in config_node:
-                if key is None:
-                    errors.append(f'Chiave null non consentita a: {path or "root"}')
-                    continue
-                if is_placeholder(key):
-                    errors.append(f'Placeholder nella chiave a: {path or "root"} -> {key}')
-            
-            # Se il template e' un dict, ricorsione per chiave usando find_template_child
-            if isinstance(template_node, dict):
-                # Costruisce l'insieme delle chiavi valide nel template
-                valid_keys = set()
-                for k in template_node:
-                    valid_keys.add(k)
-                    if is_placeholder(k):
-                        # I placeholder non sono chiavi valide, ma non generano errore qui
-                        valid_keys.discard(k)
-                
-                # Controlla chiavi extra non presenti nel template
-                for key in config_node:
-                    if key not in valid_keys and not is_placeholder(key):
-                        # Verifica anche se corrisponde a un placeholder nel template
-                        found_placeholder = False
-                        for tpl_key in template_node:
-                            if is_placeholder(tpl_key):
-                                found_placeholder = True
-                                break
-                        if not found_placeholder:
-                            errors.append(f'Chiave non riconosciuta a: {path or "root"}.{key}')
-                
-                for key in config_node:
-                    template_child = find_template_child(key, template_node)
-                    new_path = f'{path}.{key}' if path else str(key)
-                    check_node(config_node[key], template_child, new_path)
+        # global.default_model
+        default_model = global_cfg.get("default_model")
+        if not default_model or not isinstance(default_model, str) or not default_model.strip():
+            errors.append("Il campo 'global.default_model' è obbligatorio e non può essere vuoto.")
+            default_model = None
+        else:
+            default_model = default_model.strip()
+            dm_parts = default_model.split("/")
+            if len(dm_parts) != 2 or not dm_parts[0].strip() or not dm_parts[1].strip():
+                errors.append(
+                    f"Il campo 'global.default_model' deve essere nel formato 'provider/modello' (trovato: '{default_model}')."
+                )
+
+    # 2. Sezione 'providers'
+    providers_cfg = data.get("providers")
+    if not isinstance(providers_cfg, dict) or len(providers_cfg) == 0:
+        errors.append("Sezione obbligatoria 'providers' mancante o vuota (almeno 1 provider richiesto).")
+        providers_dict = {}
+    else:
+        providers_dict = providers_cfg
+        for p_name, p_data in providers_dict.items():
+            if not isinstance(p_data, dict):
+                errors.append(f"La configurazione del provider '{p_name}' deve essere un dizionario.")
+                continue
+
+            # base_url obbligatorio
+            base_url = p_data.get("base_url")
+            if not base_url or not isinstance(base_url, str) or not base_url.strip():
+                errors.append(f"Il provider '{p_name}' richiede il campo obbligatorio 'base_url' (stringa non vuota).")
+
+            # models obbligatorio con almeno 1 modello
+            models = p_data.get("models")
+            if not isinstance(models, dict) or len(models) == 0:
+                errors.append(f"Il provider '{p_name}' non definisce alcun modello in 'models' (almeno 1 modello richiesto).")
             else:
-                # Il config ha un dict ma il template non e' un dict
-                errors.append(f'Struttura non corrispondente a: {path or "root"} (dict in config ma non in template)')
-        
-        elif isinstance(config_node, list):
-            if isinstance(template_node, list):
-                # Se il template ha una lista con un solo elemento (specialmente None/placeholder),
-                # il config puo' avere una lista di lunghezza arbitraria usando quell'elemento come template
-                if len(template_node) == 1:
-                    template_item = template_node[0]
-                    for i, item in enumerate(config_node):
-                        check_node(item, template_item, f'{path}[{i}]')
+                for m_name, m_data in models.items():
+                    if not isinstance(m_data, dict):
+                        errors.append(f"La configurazione del modello '{m_name}' nel provider '{p_name}' deve essere un dizionario.")
+                        continue
+                    m_id = m_data.get("id")
+                    if not m_id or not isinstance(m_id, str) or not str(m_id).strip():
+                        errors.append(
+                            f"Il modello '{m_name}' del provider '{p_name}' richiede il campo obbligatorio 'id' (stringa non vuota)."
+                        )
+
+    # 3. Sezione 'agents'
+    agents_cfg = data.get("agents")
+    if not isinstance(agents_cfg, dict) or len(agents_cfg) == 0:
+        errors.append("Sezione obbligatoria 'agents' mancante o vuota (almeno 1 agente richiesto).")
+        agents_dict = {}
+    else:
+        agents_dict = agents_cfg
+
+    # 4. Coerenza relazionale
+    # A. default_agent deve esistere in agents
+    if default_agent and agents_dict:
+        if default_agent not in agents_dict:
+            errors.append(
+                f"L'agente predefinito '{default_agent}' specificato in 'global.default_agent' non esiste nella sezione 'agents'."
+            )
+
+    # B. default_model deve esistere in providers
+    if default_model and providers_dict:
+        dm_parts = default_model.split("/")
+        if len(dm_parts) == 2 and dm_parts[0].strip() and dm_parts[1].strip():
+            def_prov, def_mod = dm_parts[0].strip(), dm_parts[1].strip()
+            if def_prov not in providers_dict:
+                errors.append(
+                    f"Il modello predefinito '{default_model}' fa riferimento al provider '{def_prov}' che non esiste in 'providers'."
+                )
+            else:
+                prov_models = providers_dict[def_prov].get("models") if isinstance(providers_dict[def_prov], dict) else None
+                if isinstance(prov_models, dict) and def_mod not in prov_models:
+                    errors.append(
+                        f"Il modello predefinito '{default_model}' fa riferimento al modello '{def_mod}' che non esiste nei modelli del provider '{def_prov}'."
+                    )
+
+    # C. Ciascun agente: verifica model e fallback_model
+    if agents_dict and providers_dict:
+        for agent_name, agent_data in agents_dict.items():
+            if not isinstance(agent_data, dict):
+                continue
+
+            # model dell'agente (se specificato)
+            ag_model = agent_data.get("model")
+            if ag_model and isinstance(ag_model, str) and ag_model.strip():
+                ag_parts = ag_model.strip().split("/")
+                if len(ag_parts) != 2 or not ag_parts[0].strip() or not ag_parts[1].strip():
+                    errors.append(
+                        f"L'agente '{agent_name}' specifica un modello non valido '{ag_model}' (formato atteso: 'provider/modello')."
+                    )
                 else:
-                    for i, item in enumerate(config_node):
-                        template_child = template_node[i] if i < len(template_node) else None
-                        check_node(item, template_child, f'{path}[{i}]')
-            else:
-                errors.append(f'Struttura non corrispondente a: {path or "root"} (list in config ma non in template)')
+                    p_name, m_name = ag_parts[0].strip(), ag_parts[1].strip()
+                    if p_name not in providers_dict:
+                        errors.append(
+                            f"L'agente '{agent_name}' utilizza il modello '{ag_model}', ma il provider '{p_name}' non esiste in 'providers'."
+                        )
+                    else:
+                        prov_models = providers_dict[p_name].get("models") if isinstance(providers_dict[p_name], dict) else None
+                        if isinstance(prov_models, dict) and m_name not in prov_models:
+                            errors.append(
+                                f"L'agente '{agent_name}' utilizza il modello '{ag_model}', ma il modello '{m_name}' non esiste nel provider '{p_name}'."
+                            )
 
-    check_node(config_data, template_data)
+            # fallback_model dell'agente (se specificato)
+            ag_fb = agent_data.get("fallback_model")
+            if ag_fb and isinstance(ag_fb, str) and ag_fb.strip():
+                fb_parts = ag_fb.strip().split("/")
+                if len(fb_parts) != 2 or not fb_parts[0].strip() or not fb_parts[1].strip():
+                    errors.append(
+                        f"L'agente '{agent_name}' specifica un fallback_model non valido '{ag_fb}' (formato atteso: 'provider/modello')."
+                    )
+                else:
+                    p_name, m_name = fb_parts[0].strip(), fb_parts[1].strip()
+                    if p_name not in providers_dict:
+                        errors.append(
+                            f"L'agente '{agent_name}' definisce fallback_model='{ag_fb}', ma il provider '{p_name}' non esiste in 'providers'."
+                        )
+                    else:
+                        prov_models = providers_dict[p_name].get("models") if isinstance(providers_dict[p_name], dict) else None
+                        if isinstance(prov_models, dict) and m_name not in prov_models:
+                            errors.append(
+                                f"L'agente '{agent_name}' definisce fallback_model='{ag_fb}', ma il modello '{m_name}' non esiste nel provider '{p_name}'."
+                            )
+
     return errors
 
 
-def run_validation(config_path, config_template_path):
-    """Esegue la validazione e stampa i risultati.
-    
-    Su validazione riuscita: salva backup con timestamp.
-    Su validazione fallita: tenta di ripristinare l'ultimo backup.
+# ── Iniezione commenti semantici taggati ─────────────────────────────────────
+
+def inject_semantic_docs(config_path: str | Path, template_path: str | Path) -> bool:
+    """Estrae i blocchi # <DOC:sezione> dal template e li inietta/aggiorna in config.yaml.
+
+    Preserva integralmente tutti i valori, le strutture e la formattazione
+    impostata dall'utente in config.yaml.
+    """
+    config_file = Path(config_path)
+    template_file = Path(template_path)
+
+    if not config_file.exists() or not template_file.exists():
+        return False
+
+    template_text = template_file.read_text(encoding="utf-8")
+    config_text = config_file.read_text(encoding="utf-8")
+
+    # Estrae tutti i blocchi taggati: # <DOC:tag> ... # </DOC:tag>
+    doc_pattern = re.compile(r"(# <DOC:(\w+)>.*?# </DOC:\2>)", re.DOTALL)
+    blocks = doc_pattern.findall(template_text)
+
+    if not blocks:
+        return False
+
+    updated_config = config_text
+
+    for full_block, tag in blocks:
+        existing_block_pattern = re.compile(rf"# <DOC:{tag}>.*?# </DOC:{tag}>\n?", re.DOTALL)
+
+        if existing_block_pattern.search(updated_config):
+            # Se il blocco esiste già, aggiornalo con quello del template
+            updated_config = existing_block_pattern.sub(full_block + "\n", updated_config, count=1)
+        else:
+            # Se non esiste ancora nel config utente:
+            if tag == "header":
+                # In cima al file
+                updated_config = full_block + "\n\n" + updated_config.lstrip()
+            else:
+                # Inserisci sopra la chiave di sezione (es. 'global:', 'providers:', 'agents:')
+                section_pattern = re.compile(rf"^({tag}:)", re.MULTILINE)
+                if section_pattern.search(updated_config):
+                    updated_config = section_pattern.sub(full_block + "\n\\1", updated_config, count=1)
+
+    # Normalizza eventuali sequenze di più di due newlines consecutive
+    updated_config = re.sub(r"\n{3,}", "\n\n", updated_config)
+
+    if updated_config != config_text:
+        config_file.write_text(updated_config, encoding="utf-8")
+
+    return True
+
+
+# ── Esecuzione validazione con diagnostica e backup ─────────────────────────
+
+def run_validation(config_path: str | Path, config_template_path: str | Path) -> bool:
+    """Esegue la validazione e applica le politiche di backup/recovery.
+
+    Su successo:
+      - Sincronizza i blocchi di documentazione semantica.
+      - Salva un backup valido con timestamp in .backups/config/.
+    Su errore:
+      - Salva uno snapshot invalido e il relativo file di log in .backups/config/invalid/.
+      - Stampa a video una diagnostica chiara e sintetica.
+      - Ripristina l'ultimo backup valido disponibile.
     """
     errors = validate_config(config_path, config_template_path)
+
     if errors:
-        print('\n' + '\u26a0\ufe0f' + ' Validazione config fallita:')
-        for err in errors:
-            print(f'  - {err}')
-        
-        # Tenta il ripristino dell'ultimo backup
-        print('\nTentativo di ripristino dell\'ultimo backup...')
+        # Salva snapshot invalido e report dettagliato
+        invalid_yaml, invalid_log = save_invalid_snapshot(config_path, errors)
+
+        print("\n" + "⚠️  ERRORE DI VALIDAZIONE CONFIGURAZIONE")
+        print("─" * 60)
+        print(f"Motivo principale: {errors[0]}")
+        if len(errors) > 1:
+            print(f"(Altri {len(errors) - 1} errori rilevati)")
+        print(f"Report dettagliato salvato in: {invalid_log.resolve()}")
+        print(f"Copia del file errato in:      {invalid_yaml.resolve()}")
+        print("─" * 60)
+
+        # Ripristino dell'ultimo backup valido
+        print("Tentativo di ripristino dell'ultimo backup valido...")
         restored = restore_latest_backup(config_path)
         if restored:
-            print('✅ Backup ripristinato con successo. Riavvia l\'applicazione.')
+            print("✅ Ultimo backup valido ripristinato con successo. Riavvia l'applicazione.\n")
         else:
-            # Se non c'è backup, genera dal template
-            print('Nessun backup disponibile. Generazione dal template...')
+            print("Nessun backup disponibile. Generazione di una configurazione dal template...")
             gen_ok = generate_backup_from_template(config_template_path, config_path)
             if gen_ok:
-                print('✅ Config generato dal template. Riavvia l\'applicazione.')
+                print("✅ Configurazione rigenerata dal template. Riavvia l'applicazione.\n")
             else:
-                print('❌ Impossibile ripristinare il config. Controlla il file manualmente.')
+                print("❌ Impossibile ripristinare il file di configurazione. Verificare manualmente.\n")
         return False
-    else:
-        print('\n' + '\u2705' + ' Validazione config passata.')
-        # Salva backup con timestamp
-        backup_file = save_backup(config_path)
-        if backup_file:
-            print(f'✅ Backup creato: {backup_file}')
-        return True
+
+    # Validazione superata
+    inject_semantic_docs(config_path, config_template_path)
+    backup_file = save_backup(config_path)
+    if backup_file:
+        print(f"✅ Configurazione valida. Backup registrato: {backup_file.name}")
+    return True

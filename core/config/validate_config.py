@@ -11,8 +11,14 @@ import sys
 import os
 from ruamel.yaml import YAML
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
-from core.config.template_transfer import is_placeholder
+try:
+    from .template_transfer import is_placeholder
+    from .config_backup import save_backup, restore_latest_backup, generate_backup_from_template
+except ImportError:
+    # Fallback for direct execution
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
+    from core.config.template_transfer import is_placeholder
+    from core.config.config_backup import save_backup, restore_latest_backup, generate_backup_from_template
 
 
 def validate_config(config_path, template_path):
@@ -137,17 +143,36 @@ def validate_config(config_path, template_path):
     return errors
 
 
-def run_validation(config_path='config.yaml', template_path='core/config/config_template.yaml'):
-    """Esegue la validazione e stampa i risultati."""
-    errors = validate_config(config_path, template_path)
+def run_validation(config_path, config_template_path):
+    """Esegue la validazione e stampa i risultati.
+    
+    Su validazione riuscita: salva backup con timestamp.
+    Su validazione fallita: tenta di ripristinare l'ultimo backup.
+    """
+    errors = validate_config(config_path, config_template_path)
     if errors:
         print('\n' + '\u26a0\ufe0f' + ' Validazione config fallita:')
         for err in errors:
             print(f'  - {err}')
+        
+        # Tenta il ripristino dell'ultimo backup
+        print('\nTentativo di ripristino dell\'ultimo backup...')
+        restored = restore_latest_backup(config_path)
+        if restored:
+            print('✅ Backup ripristinato con successo. Riavvia l\'applicazione.')
+        else:
+            # Se non c'è backup, genera dal template
+            print('Nessun backup disponibile. Generazione dal template...')
+            gen_ok = generate_backup_from_template(config_template_path, config_path)
+            if gen_ok:
+                print('✅ Config generato dal template. Riavvia l\'applicazione.')
+            else:
+                print('❌ Impossibile ripristinare il config. Controlla il file manualmente.')
         return False
-    print('\n' + '\u2705' + ' Validazione config passata.')
-    return True
-
-
-if __name__ == '__main__':
-    run_validation()
+    else:
+        print('\n' + '\u2705' + ' Validazione config passata.')
+        # Salva backup con timestamp
+        backup_file = save_backup(config_path)
+        if backup_file:
+            print(f'✅ Backup creato: {backup_file}')
+        return True

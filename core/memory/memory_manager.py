@@ -8,6 +8,8 @@ from typing import Tuple, Optional
 from logging import getLogger
 
 from core.common import MemoryError, ValidationError
+from core.common import Paths
+from core.config import ConfigStore, get_store
 
 logger = getLogger("cecioclaw.memory")
 
@@ -16,31 +18,38 @@ MEMORY_TEMPLATE = """# Memoria Agenti
 
 ## Generale
 
-## Sessioni Chiuse (non promosse)
+## Lezioni Apprese
+
+## Sessioni Chiuse (non promosse a memoria principale)
 """
 
-MEMORY_SECTIONS = {"Generale", "Sessioni Chiuse (non promosse)"}
+MEMORY_SECTIONS = {"Generale", "Lezioni Apprese", "Sessioni Chiuse (non promosse a memoria principale)"}
 
 
 class MemoryManager:
-    """Manage agent memory and user profiles with atomic operations."""
+    """Manage agent memory and system files with atomic operations."""
     
     ALLOWED_SYSTEM_FILES = {"agent.md", "identity.md", "instructions.md"}
     
-    def __init__(self, agents_dir: Path):
+    def __init__(self, config: Optional[ConfigStore] = None):
         """
         Initialize memory manager.
         
         Args:
-            agents_dir: Path to agents directory
+            config: ConfigStore instance
             
         Raises:
-            MemoryError: If agents directory doesn't exist
+            MemoryError: If agent directory doesn't exist
         """
-        self.agents_dir = Path(agents_dir)
-        if not self.agents_dir.exists():
-            raise MemoryError(f"Agents directory not found: {self.agents_dir}")
-        logger.info(f"Memory manager initialized with agents_dir: {self.agents_dir}")
+        self.config = config or get_store()
+        logger.info("Memory manager initialized")
+
+    def _agent_path(self, agent_name: str) -> Path:
+        agent_config = self.config.get_dict(f"agents.{agent_name}")
+        agent_path = Paths.resolve(agent_config.get("working_directory", f"agents/{agent_name}"))
+        if not agent_path.exists():
+            raise MemoryError(f"Agent directory not found: {agent_path}")
+        return agent_path
     
     def append_to_memory(self, agent_name: str, content: str, section: str = "Generale") -> None:
         """
@@ -61,7 +70,7 @@ class MemoryManager:
         if section not in MEMORY_SECTIONS:
             raise ValidationError(f"Invalid section '{section}'. Valid: {MEMORY_SECTIONS}")
         
-        agent_path = self.agents_dir / agent_name
+        agent_path = self._agent_path(agent_name)
         mem_path = agent_path / "memory.md"
         
         # Ensure agent directory exists
@@ -129,7 +138,8 @@ class MemoryManager:
         if filename not in self.ALLOWED_SYSTEM_FILES:
             return False, f"File '{filename}' not editable. Allowed: {self.ALLOWED_SYSTEM_FILES}"
         
-        path = self.agents_dir / agent_name / filename
+        agent_path = self._agent_path(agent_name)
+        path = agent_path / filename
         
         # Validate existence
         if not path.exists():
@@ -144,7 +154,7 @@ class MemoryManager:
             
             # Write new content
             path.write_text(new_content, encoding="utf-8")
-            logger.info(f"Updated file: {path.relative_to(self.agents_dir)}")
+            logger.info(f"Updated file: {path.relative_to(agent_path)}")
             
             return True, f"File modified. Backup: {bak_path.name}"
             
@@ -173,7 +183,7 @@ class MemoryManager:
         Raises:
             MemoryError: If file not found or read fails
         """
-        path = self.agents_dir / agent_name / filename
+        path = self._agent_path(agent_name) / filename
         
         if not path.exists():
             raise MemoryError(f"Agent file not found: {path}")
@@ -182,28 +192,3 @@ class MemoryManager:
             return path.read_text(encoding="utf-8")
         except Exception as e:
             raise MemoryError(f"Failed to read {path}: {e}")
-    
-    def read_user_profile(self, user_id: str) -> str:
-        """
-        Read user profile (shared/user.md equivalent).
-        
-        Args:
-            user_id: User identifier
-            
-        Returns:
-            User profile content
-        """
-        profile_dir = Path("shared") / "user_profiles"
-        profile_dir.mkdir(parents=True, exist_ok=True)
-        
-        profile_file = profile_dir / f"{user_id}.md"
-        
-        if not profile_file.exists():
-            logger.debug(f"Profile not found for user '{user_id}', returning default")
-            return f"# Profilo Utente {user_id}\n\n## Preferenze\n- Nessuna ancora registrata.\n\n## Note Agenti\n- Accessibile in read-only da tutti gli agenti."
-        
-        try:
-            return profile_file.read_text(encoding="utf-8")
-        except Exception as e:
-            logger.error(f"Failed to read profile for '{user_id}': {e}")
-            return f"# Profilo Utente {user_id}\n\n(Errore lettura profilo)"

@@ -5,6 +5,10 @@ from pathlib import Path
 from typing import Dict, Any
 
 
+import logging
+
+logger = logging.getLogger("cecioclaw.engine.session")
+
 class SessionWriter:
     """Handles writing sessions to JSONL and Markdown files."""
 
@@ -33,12 +37,10 @@ class SessionWriter:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
             role_label = self.ROLE_MAP.get(entry.get("role"), "[LOG]")
-            content = str(entry.get("content", ""))[:150]
+            content = str(entry.get("content", ""))
 
             with open(md_path, "a", encoding="utf-8") as f:
                 f.write(f"\n{role_label} {content}...\n")
 
         except Exception as e:
-            import logging
-            logger = logging.getLogger("cecioclaw.engine.session")
             logger.error(f"Failed to append to session: {e}")

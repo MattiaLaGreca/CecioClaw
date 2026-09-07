@@ -23,11 +23,13 @@
 #   default_model     — (required) Default model used by agents that do not specify one. The <model_name> has to be declared within <provider_name>'s models.
 #   log_level         — Default: "INFO" — Global logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).
 #   api_debug         — Default: false — If true, outputs/logs the complete step-by-step system prompt and API payloads.
+#   max_iterations    — Default: 25 — Maximum REACT loop iterations per user prompt.
 global:
   default_agent: "BradiBot"
   default_model: "LMStudio/Qwen3.6-35b-general"
   log_level: "INFO"
   api_debug: true
+  max_iterations: 25
 
 # ── Providers ────────────────────────────────────────────────────────────────
 # Each provider defines an API endpoint, authentication credentials and the models it exposes.
@@ -81,8 +83,8 @@ providers:
         top_p: 0.95
         top_k: 20
         enable_thinking: true
-      Qwen3.5-9b-thinking:
-        id: "qwythos-9b-v2"
+      Qwen3.5-9b:
+        id: "qwythos-9b"
         temperature: 0.6
         top_p: 0.95
         top_k: 20
@@ -90,19 +92,8 @@ providers:
         max_tokens: 16384
         max_context_tokens: 200000
         enable_thinking: true
-      Qwen3.5-9b:
-        id: "qwythos-9b-v2"
-        temperature: 0.6
-        top_p: 0.95
-        top_k: 20
-        repeat_penalty: 1.05
-        max_tokens: 16384
-        max_context_tokens: 200000
-        enable_thinking: false
-      Mythos-nano:
-        id: "mythos-nano"
-        max_context_tokens: 131072
-        enable_thinking: false
+      Qwen3.6-35b-test:
+        id: "fable-coder-35b-a3b-i1"
   Google:
     type: "openai_compatible"
     base_url: "https://generativelanguage.googleapis.com/v1beta"
@@ -136,7 +127,7 @@ providers:
 #   no_agent_response  — Default: false — When true, the agent does not generate a response after using this tool.
 agents:
   BradiBot:
-    model: "LMStudio/Mythos-nano"
+    model: "LMStudio/Qwen3.5-9b"
     fallback_model: "Google/Gemini"
     working_dir: "agents/BradiBot"
     shared_dirs:
@@ -161,7 +152,7 @@ agents:
       insert_at:
       remove_at:
   RiccBot:
-    model: "LMStudio/Mythos-nano"
+    model: "LMStudio/Qwen3.5-9b"
     working_dir: "agents/RiccBot"
     shared_dirs:
       - "main_workspace/data/Contabilità"

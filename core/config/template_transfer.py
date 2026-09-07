@@ -1,5 +1,4 @@
 import copy
-from ruamel.yaml import YAML
 
 def is_placeholder(val):
     """Riconosce se un valore o una chiave è un segnaposto tipo <...>"""
@@ -113,26 +112,3 @@ def smart_merge(template, user):
         return None
 
     return target
-
-
-def sync_config(input_file, template_file, output_file):
-    yaml = YAML()
-    yaml.preserve_quotes = True
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    yaml.width = 4096
-
-    with open(template_file, 'r', encoding='utf-8') as f:
-        template_data = yaml.load(f)
-    
-    try:
-        with open(input_file, 'r', encoding='utf-8') as f:
-            user_data = yaml.load(f)
-    except FileNotFoundError:
-        user_data = {}
-
-    final_data = smart_merge(template_data, user_data)
-
-    with open(output_file, 'w', encoding='utf-8') as f:
-        yaml.dump(final_data, f)
-
-sync_config('config.yaml', 'core/config/config_template.yaml', 'config.yaml')

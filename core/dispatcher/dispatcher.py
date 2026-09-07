@@ -1,0 +1,87 @@
+"""Tool loader and command dispatching logic."""
+
+import logging
+import shlex
+import inspect
+from typing import Dict, Any, List, Optional
+from core.config import get_store
+
+from .tool_config import ToolConfig
+from .tool_loader import load_all_tools
+
+logger = logging.getLogger("cecioclaw.dispatcher")
+
+class ToolDispatcher:
+    """Discovers, registers, and serves tool configurations (schemas/callables).
+    
+    The execution flow is handled by the Engine. This class only acts as a registry.
+    """
+
+    def __init__(self):
+        self.tools_registry: Dict[str, ToolConfig] = {}
+        self._config = get_store()
+
+    async def load_tools(self) -> None:
+        """Dynamically load and register all tools."""
+        await load_all_tools(self)
+        logger.info(f"Registered {len(self.tools_registry)} tools.")
+
+    async def register_tool(
+        self,
+        name: str,
+        func: callable,
+        description: str = "",
+        parameters: Optional[Dict[str, Any]] = None,
+        is_native: bool = False,
+        **default_settings
+    ) -> None:
+        """
+        Register a tool.
+        """
+        if name in self.tools_registry:
+            logger.warning(f"Overwriting tool '{name}'")
+            
+        config = ToolConfig(
+            name=name,
+            func=func,
+            description=description,
+            parameters=parameters,
+            is_native=is_native,
+            default_settings=default_settings
+        )
+        
+        self.tools_registry[name] = config
+
+    def get_tool_config(self, name: str) -> Optional[ToolConfig]:
+        """Fetch the registered ToolConfig for the given name."""
+        return self.tools_registry.get(name)
+
+    def get_tools_schema(self, agent_name: str) -> List[Dict[str, Any]]:
+        """Return the list of tool schemas allowed for the given agent."""
+        agent_tools = self._config.get_dict(f"agents.{agent_name}.tools")
+        if not agent_tools:
+            return []
+            
+        schemas = []
+        for t_name in agent_tools.keys():
+            t_config = self.tools_registry.get(t_name)
+            if not t_config:
+                continue
+                
+            schema = {
+                "type": "function",
+                "function": {
+                    "name": t_config.name,
+                    "description": t_config.description
+                }
+            }
+            if t_config.parameters:
+                schema["function"]["parameters"] = t_config.parameters
+                
+            schemas.append(schema)
+            
+        return schemas
+
+    @staticmethod
+    def parse_no_ctx_flag(raw_input: str) -> bool:
+        return "--no-ctx" in raw_input

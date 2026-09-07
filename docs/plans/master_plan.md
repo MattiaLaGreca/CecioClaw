@@ -43,7 +43,7 @@ Per garantire massima pulizia e zero regressioni:
   - Estrazione e visualizzazione del flusso `<think>` in streaming (CLI/Telegram).
   - Potatura automatica del thinking dai turni passati per evitare context leak.
   - Opzione facoltativa `preserve_thinking_in_loop`: mantiene il reasoning tra i passaggi intermedi di un tool call all'interno dello stesso turno per poi potarlo alla risposta finale.
-- [ ] **M1.5 — JSON Repair & Concurrency Lock**
+- [x] **M1.5 — JSON Repair & Concurrency Lock**
   - Sanitizzazione automatica dei payload dei tool call malformati generati da modelli locali.
   - `asyncio.Lock` sul processamento dell'input per evitare race conditions durante l'hot-reload.
 

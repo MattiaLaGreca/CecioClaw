@@ -1,29 +1,28 @@
-# ───────────────────────
-# CecioClaw Configuration
-# ───────────────────────
-# This file is automatically documented.
-# To add/modify valid fields, edit ONLY template file — no code change needed!
-# THE SOURCE OF TRUTH for validation is the template file.
-# Template location: core/config/config_template.yaml.
-
-# General rules:
-#   • Fields marked with (required) must be present in the final config.
-#   • All lists must contain at least one item if declared; no duplicates allowed in them.
-#   • Paths are always relative to the root directory and will be created if they don't exist.
+# <DOC:header>
+# ─────────────────────────────────────────────────────────────────────────────
+# CecioClaw — File di Configurazione
+# ─────────────────────────────────────────────────────────────────────────────
+# Questo file contiene la configurazione dell'applicazione CecioClaw.
+# I commenti racchiusi nei blocchi semantici (<DOC:...>) vengono sincronizzati
+# automaticamente a partire dal template (config_template.yaml).
 #
-# Validation behaviour:
-#   • A valid config is backuped after any validated edit.
-#   • An invalid config restores the last backup.
-#   • If no backup exists, a file is generated from the template.
-#   • Invalid files are saved with an error log in the root directory.
+# Regole di validazione e fallback:
+#   • I campi contrassegnati come (obbligatorio) devono essere definiti esplicitamente.
+#   • I campi contrassegnati come (opzionale, default: ...) se omessi ereditano
+#     automaticamente il valore di default dal template a runtime.
+#   • In caso di configurazione invalida, una copia con log dettagliato viene
+#     salvata in .backups/config/invalid/ e viene ripristinato l'ultimo backup valido.
+# </DOC:header>
 
-# ── Global ──────────────────────────────────────────────────────────
-# Fields:
-#   default_agent     — (required) Default agent when starting CecioClaw.
-#   default_model     — (required) Default model used by agents that do not specify one. The <model_name> has to be declared within <provider_name>'s models.
-#   log_level         — Default: "INFO" — Global logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).
-#   api_debug         — Default: false — If true, outputs/logs the complete step-by-step system prompt and API payloads.
-#   max_iterations    — Default: 25 — Maximum REACT loop iterations per user prompt.
+# <DOC:global>
+# ── Global ───────────────────────────────────────────────────────────────────
+# Parametri globali di sistema:
+#   default_agent     — (obbligatorio) Nome dell'agente attivo all'avvio. Deve esistere in 'agents'.
+#   default_model     — (obbligatorio) Modello di default nel formato 'provider/modello'.
+#   log_level         — (opzionale, default: "INFO") Livello di logging (DEBUG, INFO, WARNING, ERROR).
+#   api_debug         — (opzionale, default: false) Se true, effettua il log dettagliato di prompt e payload API.
+#   max_iterations    — (opzionale, default: 25) Numero massimo di iterazioni nel loop REACT per prompt.
+# </DOC:global>
 global:
   default_agent: "<agent_name>"
   default_model: "<provider_name>/<model_name>"
@@ -31,33 +30,29 @@ global:
   api_debug: false
   max_iterations: 25
 
+# <DOC:providers>
 # ── Providers ────────────────────────────────────────────────────────────────
-# Each provider defines an API endpoint, authentication credentials and the models it exposes.
-# The key under 'providers:' is an arbitrary label (used by agents to reference this provider).
+# Ogni provider definisce un endpoint API, eventuali credenziali e i modelli esposti.
+# La chiave sotto 'providers:' è l'etichetta usata dagli agenti per fare riferimento al provider.
 #
-# Provider fields:
-#   type               — (required) Provider kind — e.g. "openai_compatible", "custom_api". Determines request format.
-#   base_url           — (required) Base URL of the provider's API endpoint.
-#   api_key            — Default: empty string — API key for authentication; required for cloud providers.
-#   models             — Map of available model names → their full configuration below.
-# ── Models ──────────────────────────────────────────────────────
-# Every model declares its identity and may override any global default shown here:
-#   id                     — (required) Canonical model identifier sent to the API. Must be unique in the provider.
-#   temperature            — Default: 0.7 — Generation randomness (0 = deterministic, 1 = highly random).
-#   max_tokens             — Default: 4096 — Maximum tokens in a single response.
-#   max_context_tokens     — Default: 100000 — Context window size in tokens; used for memory management.
-#   top_p                  — Default: 1.0 — Nucleus sampling threshold (0 to 1).
-#   top_k                  — Default: 0 — Top-k sampling (0 = disabled).
-#   presence_penalty       — Default: 0.0 — Penalises new tokens based on whether they appear in the text so far (-2 to +2).
-#   frequency_penalty      — Default: 0.0 — Penalises new tokens based on frequency (-2 to +2).
-#   repeat_penalty         — Default: 1.0 — Penalises repeated tokens (>1 = less repetition).
-#   seed                   — Default: null — Integer for deterministic sampling.
-#   stop                   — Default: null — Up to 4 sequences where the API will stop generating tokens.
-#   n                      — Default: 1 — Number of chat completion choices to generate.
-#   logit_bias             — Default: null — Modifies the likelihood of specified tokens appearing.
-#   response_format        — Default: null — Format of the response (e.g. {"type": "json_object"}).
-#   tool_choice            — Default: "auto" — Controls which tool is called by the model.
-#   enable_thinking        — Default: false — Enable thinking.
+# Campi del provider:
+#   type               — (opzionale, default: "openai_compatible") Tipo di provider API.
+#   base_url           — (obbligatorio) URL di base dell'endpoint API (es. http://127.0.0.1:1234/v1/chat/completions).
+#   api_key            — (opzionale, default: "") Chiave API per provider cloud.
+#   models             — (obbligatorio) Mappa dei modelli esposti dal provider.
+#
+# Campi di ciascun modello:
+#   id                 — (obbligatorio) Identificatore canonico del modello inviato via API.
+#   temperature        — (opzionale, default: 0.7) Casualità della generazione (0.0 = deterministico).
+#   max_tokens         — (opzionale, default: 4096) Token massimi generati per risposta.
+#   max_context_tokens — (opzionale, default: 100000) Dimensione della finestra di contesto.
+#   top_p              — (opzionale, default: 1.0) Nucleus sampling threshold.
+#   top_k              — (opzionale, default: 0) Top-k sampling (0 = disabilitato).
+#   presence_penalty   — (opzionale, default: 0.0) Penalità per presenza nuovi token (-2.0 a +2.0).
+#   frequency_penalty  — (opzionale, default: 0.0) Penalità per frequenza token ripetuti (-2.0 a +2.0).
+#   repeat_penalty     — (opzionale, default: 1.0) Penalità ripetizione (>1.0 = minore ripetizione).
+#   enable_thinking    — (opzionale, default: false) Abilita tag di ragionamento interno se supportati dal modello.
+# </DOC:providers>
 providers:
   <provider_name>:
     type: "<provider_type>"
@@ -76,30 +71,31 @@ providers:
         repeat_penalty: 1.0
         enable_thinking: false
 
+# <DOC:agents>
 # ── Agents ───────────────────────────────────────────────────────────────────
-# Each agent is an independent persona with its own model, directories and tools.
-# The key under 'agents:' is the agent identifier (used globally).
-# Agent fields:
-#   model                          — Default: default_model — Reference to a model defined in the providers section. The model_name has to be declared within provider_name's models.
-#   fallback_model                 — Default: empty string — Alternative model used when the primary model fails. The model_name has to be declared within provider_name's models.
-#   working_dir                    — Default: agents/agent_name — Path to this agent's working directory, the base for all operations.
-#   shared_dirs                    — Default: empty list — List of directories shared between agents for file collaboration.
-#   load_optional_context          — Default: empty list — List of file names to load as optional context at startup from main_workspace/_context/optional/. (Minimal is always loaded)
-#   telegram_token                 — Default: empty string — Telegram bot token; leave empty if not using Telegram.
-#   telegram_allowed_users         — Default: empty list — List of Telegram usernames or user IDs allowed to chat with the bot.
-#   telegram_allowed_chats         — Default: empty list — List of Telegram group/chat IDs where the bot is allowed to operate.
-#   streaming                      — Default: true — Use streaming output when writing messages.
-#   new_session_on_startup         — Default: false — Automatically restore previous sessions at boot.
-#   summarize_sessions_on_startup  — Default: false — Write non-summarized sessions key points into memory on load.
-# ── Tools ──────────────────────────────────────────────────────────────
-# Only tools listed here are available to the agent.
-# Each tool entry supports these flags:
-#   tool_name          — (required) Tool identifier — must match a registered tool in the system.
-#   gate_before_use    — Default: false — When true, requires user approval before the agent can use this tool.
-#   gate_after_use     — Default: false — When true, requires user approval before the agent proceeds after using this tool.
-#   keep_to_context    — Default: true — Can be true, false, "on_failure" (keep only errors), or "ephemeral" (keep for current turn only).
-#   show_output_chars  — Default: 0 — Maximum chars of tool output to send to UI and logs. 0 means none, -1 means show all.
-#   no_agent_response  — Default: false — When true, the agent does not generate a response after using this tool.
+# Ciascun agente definisce una persona autonoma con modello, workspace e tool abilitati.
+# La chiave sotto 'agents:' è l'identificativo univoco dell'agente.
+#
+# Campi dell'agente:
+#   model                          — (opzionale, default: default_model) Riferimento nel formato 'provider/modello'.
+#   fallback_model                 — (opzionale, default: "") Modello alternativo se il principale fallisce.
+#   working_dir                    — (opzionale, default: "agents/<agent_name>") Cartella di lavoro dell'agente.
+#   shared_dirs                    — (opzionale, default: []) Lista di cartelle condivise con altri agenti.
+#   load_optional_context          — (opzionale, default: []) File di contesto facoltativi da caricare all'avvio.
+#   telegram_token                 — (opzionale, default: "") Token del bot Telegram associato all'agente.
+#   telegram_allowed_users         — (opzionale, default: []) Username o ID utente Telegram autorizzati.
+#   telegram_allowed_chats         — (opzionale, default: []) ID chat o gruppi Telegram abilitati.
+#   streaming                      — (opzionale, default: true) Se true, output in streaming dei messaggi.
+#   new_session_on_startup         — (opzionale, default: false) Crea una nuova sessione a ogni boot.
+#   summarize_sessions_on_startup  — (opzionale, default: false) Sintetizza vecchie sessioni nella memoria a lungo termine.
+#
+# Flag dei Tool ('tools:'):
+#   gate_before_use    — (opzionale, default: false) Richiede approvazione utente prima di eseguire il tool.
+#   gate_after_use     — (opzionale, default: false) Richiede approvazione utente dopo l'esecuzione del tool.
+#   keep_to_context    — (opzionale, default: true) Mantiene l'output del tool nel contesto (true, false, "on_failure", "ephemeral").
+#   show_output_chars  — (opzionale, default: 0) Caratteri massimi di output mostrati nei log/UI (0 = nessuno, -1 = tutti).
+#   no_agent_response  — (opzionale, default: false) Se true, l'agente non genera un messaggio testuale dopo il tool.
+# </DOC:agents>
 agents:
   <agent_name>:
     model: ""

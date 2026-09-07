@@ -38,7 +38,7 @@ Per garantire massima pulizia e zero regressioni:
   - Guardrail invalicabile a livello `Paths` per bloccare accessi a percorsi sensibili (`Contabilità`, `.git`, `.env`).
 - [x] **M1.3 — Heuristic Token Estimator**
   - Calcolo preventivo dell'occupazione del contesto prima della chiamata API per evitare errori 400 da LM Studio.
-- [ ] **M1.4 — Fallback Model & Gestione Thinking**
+- [x] **M1.4 — Fallback Model & Gestione Thinking**
   - Gestione del modello alternativo in caso di disconnessione o errore del primario.
   - Estrazione e visualizzazione del flusso `<think>` in streaming (CLI/Telegram).
   - Potatura automatica del thinking dai turni passati per evitare context leak.

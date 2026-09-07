@@ -133,15 +133,16 @@ async def main():
                 LoggerManager.set_level(log_level)
                 
                 old_agent = engine.current_agent
-                agent_changed = engine.refresh_config()
+                agent_changed = await engine.async_refresh_config()
                 if agent_changed:
                     logger.warning(f"Agent changed: {old_agent} -> {engine.current_agent}")
 
                 for tg_eng in telegram_engines_registry:
                     try:
-                        tg_eng.refresh_config()
+                        await tg_eng.async_refresh_config()
                     except Exception as e:
                         logger.error(f"Failed to refresh telegram engine {tg_eng.client_id}: {e}")
+
 
                 logger.info("CecioClaw config refreshed successfully")
             except Exception as e:

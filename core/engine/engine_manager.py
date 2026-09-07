@@ -30,6 +30,7 @@ class CecioEngine:
         self.token_estimator = TokenEstimator()
         self.exact_context_tokens = 0
         self.estimated_context_tokens = 0
+        self._turn_lock = asyncio.Lock()
 
         self.fixed_agent = agent_name
         self.current_agent = agent_name or self.config.get("global.default_agent")
@@ -133,6 +134,11 @@ class CecioEngine:
 
         self._apply_agent_config(self.current_agent)
         return False
+
+    async def async_refresh_config(self) -> bool:
+        """Refresh cached config-derived state safely under the turn lock."""
+        async with self._turn_lock:
+            return self.refresh_config()
         
     def _init_session_state(self) -> None:
         """Initialize session state, potentially resuming the last session."""
@@ -311,12 +317,13 @@ class CecioEngine:
         return False
 
     async def process_input(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> None:
-        if raw_text.startswith("/"):
-            handled = await self._router.route(raw_text, dispatcher, memory_mgr, reply_callback)
-            if handled:
-                return
-                
-        await self._executor.process_input(raw_text, dispatcher, memory_mgr, reply_callback)
+        async with self._turn_lock:
+            if raw_text.startswith("/"):
+                handled = await self._router.route(raw_text, dispatcher, memory_mgr, reply_callback)
+                if handled:
+                    return
+                    
+            await self._executor.process_input(raw_text, dispatcher, memory_mgr, reply_callback)
 
     async def _auto_roll_session(self, dispatcher, memory_mgr) -> None:
         try:

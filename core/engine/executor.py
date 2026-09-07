@@ -5,8 +5,10 @@ import json
 import asyncio
 import logging
 from typing import Optional
+from core.common import normalize_tool_arguments
 
 logger = logging.getLogger("cecioclaw.engine.executor")
+
 
 class EngineExecutor:
     """Manages the main REACT loop and tool orchestration flow."""
@@ -141,7 +143,7 @@ class EngineExecutor:
                                 "type": "function",
                                 "function": {
                                     "name": tc["name"],
-                                    "arguments": json.dumps(tc.get("arguments", {}))
+                                    "arguments": json.dumps(normalize_tool_arguments(tc.get("arguments", {}), tool_name=tc.get("name")))
                                 }
                             }
                             for i, tc in enumerate(tool_calls)
@@ -170,8 +172,17 @@ class EngineExecutor:
 
                 for tc_idx, tool_call in enumerate(tool_calls):
                     tool_name = tool_call.get('name')
-                    tool_args = tool_call.get('arguments', {})
+                    raw_tool_args = tool_call.get('arguments', {})
                     tool_id = tool_call.get('id') or f"call_{tc_idx}_{int(time.time()*1000)}"
+
+                    try:
+                        tool_args = normalize_tool_arguments(raw_tool_args, tool_name=tool_name)
+                    except Exception as e:
+                        logger.error(f"Failed to normalize arguments for tool '{tool_name}': {e} | Raw: {repr(raw_tool_args)}")
+                        err_content = f"Error: Malformed arguments for tool '{tool_name}': {e}"
+                        self._engine.context_window.append({"role": "tool", "name": tool_name, "content": err_content, "tool_call_id": tool_id})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": err_content})
+                        continue
 
                     if gated_tool_name and tool_name != gated_tool_name:
                         logger.info(f"Gate pause: blocked tool {tool_name}, waiting for next user input")

@@ -6,9 +6,10 @@ import time
 import httpx
 import logging
 from typing import List, Dict, Any, Tuple, Optional
-from core.common import LMStudioError, Paths, LoggerManager
+from core.common import LMStudioError, Paths, LoggerManager, normalize_tool_arguments, repair_json
 
 logger = logging.getLogger("cecioclaw.engine.llm")
+
 
 
 def normalize_endpoint(url: str) -> str:
@@ -512,18 +513,12 @@ class LLMClient:
                 if not tool_name:
                     continue
                 args_str = func.get("arguments", "{}") or "{}"
-                args_str = args_str.strip()
-                if args_str.startswith("```json"): args_str = args_str.split("```json", 1)[1]
-                if args_str.startswith("```"): args_str = args_str.split("```", 1)[1]
-                if args_str.endswith("```"): args_str = args_str.rsplit("```", 1)[0]
-                args_str = args_str.strip()
-                while args_str.startswith("{}") and len(args_str) > 2: args_str = args_str[2:].strip()
-
                 try:
-                    args_obj = json.loads(args_str) if args_str else {}
+                    args_obj = normalize_tool_arguments(args_str, tool_name=tool_name)
                 except Exception as e:
-                    logger.warning(f"Failed to parse tool call index {idx} ({tool_name}): {e} | Raw args: {repr(args_str)}")
+                    logger.warning(f"Failed to normalize tool call index {idx} ({tool_name}): {e} | Raw args: {repr(args_str)}")
                     args_obj = {}
+
 
                 parsed_tool_calls.append({
                     "id": tc_item.get("id") or f"call_{idx}_{int(time.time()*1000)}",

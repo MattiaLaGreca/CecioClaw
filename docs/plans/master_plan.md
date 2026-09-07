@@ -38,9 +38,11 @@ Per garantire massima pulizia e zero regressioni:
   - Guardrail invalicabile a livello `Paths` per bloccare accessi a percorsi sensibili (`Contabilità`, `.git`, `.env`).
 - [ ] **M1.3 — Heuristic Token Estimator**
   - Calcolo preventivo dell'occupazione del contesto prima della chiamata API per evitare errori 400 da LM Studio.
-- [ ] **M1.4 — Fallback Model & Thinking Visibile**
+- [ ] **M1.4 — Fallback Model & Gestione Thinking**
   - Gestione del modello alternativo in caso di disconnessione o errore del primario.
-  - Estrazione e visualizzazione del flusso `<think>` in streaming e tra le iterazioni del REACT loop.
+  - Estrazione e visualizzazione del flusso `<think>` in streaming (CLI/Telegram).
+  - Potatura automatica del thinking dai turni passati per evitare context leak.
+  - Opzione facoltativa `preserve_thinking_in_loop`: mantiene il reasoning tra i passaggi intermedi di un tool call all'interno dello stesso turno per poi potarlo alla risposta finale.
 - [ ] **M1.5 — JSON Repair & Concurrency Lock**
   - Sanitizzazione automatica dei payload dei tool call malformati generati da modelli locali.
   - `asyncio.Lock` sul processamento dell'input per evitare race conditions durante l'hot-reload.

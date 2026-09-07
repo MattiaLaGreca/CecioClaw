@@ -34,7 +34,7 @@ Per garantire massima pulizia e zero regressioni:
   - Validazione hardcoded per campi obbligatori di sistema.
   - Fallback trasparente su `config_template.yaml` per valori opzionali.
   - Tagging esplicito dei blocchi di commenti per preservarli con `ruamel.yaml`.
-- [ ] **M1.2 — Security & Privacy Guard (Forbidden Paths)**
+- [x] **M1.2 — Security & Privacy Guard (Forbidden Paths)**
   - Guardrail invalicabile a livello `Paths` per bloccare accessi a percorsi sensibili (`Contabilità`, `.git`, `.env`).
 - [ ] **M1.3 — Heuristic Token Estimator**
   - Calcolo preventivo dell'occupazione del contesto prima della chiamata API per evitare errori 400 da LM Studio.

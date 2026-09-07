@@ -22,6 +22,7 @@
 #   log_level         — (opzionale, default: "INFO") Livello di logging (DEBUG, INFO, WARNING, ERROR).
 #   api_debug         — (opzionale, default: false) Se true, effettua il log dettagliato di prompt e payload API.
 #   max_iterations    — (opzionale, default: 25) Numero massimo di iterazioni nel loop REACT per prompt.
+#   forbidden_paths   — (opzionale, default: lista interna) Percorsi aggiuntivi bloccati a livello di sicurezza.
 # </DOC:global>
 global:
   default_agent: "<agent_name>"
@@ -29,6 +30,7 @@ global:
   log_level: "INFO"
   api_debug: false
   max_iterations: 25
+  forbidden_paths: []
 
 # <DOC:providers>
 # ── Providers ────────────────────────────────────────────────────────────────

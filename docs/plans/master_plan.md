@@ -1,0 +1,92 @@
+# CecioClaw — Master Plan di Sviluppo
+
+Documento di riferimento per l'evoluzione architetturale e funzionale di CecioClaw.
+Ogni feature viene sviluppata secondo il protocollo **Design First**: specifica formale e contratti di interfaccia definiti prima di modificare il codice.
+
+---
+
+## 🧭 Metodologia di Sviluppo ("Feature-by-Feature")
+
+Per garantire massima pulizia e zero regressioni:
+
+1. **Scheda Tecnica della Feature (RFC)**:
+   - Obiettivo e perimetro (cosa fa e cosa NON fa).
+   - Impatto sui file esistenti.
+   - Firme di funzioni, contratti I/O, schemi dati.
+   - Gestione errori ed edge cases.
+2. **Review & Approvazione**:
+   - Conferma del design prima di toccare qualsiasi riga di codice.
+3. **Implementazione Chirurgica**:
+   - Modifica isolata dei soli file interessati.
+4. **Verifica & Smoke Test**:
+   - Esecuzione dei test mirati e validazione del comportamento.
+5. **Chiusura & Tag**:
+   - Consolidamento della feature e passaggio alla successiva.
+
+---
+
+## 🗺️ Roadmap a 4 Milestone
+
+### Milestone 1: Fondamenta & Resilienza del Core (Kernel Hardening)
+*Obiettivo: Rendere il core affidabile, sicuro e protetto da crash o corruzioni.*
+
+- [ ] **M1.1 — Ristrutturazione Config & Template**
+  - Validazione hardcoded per campi obbligatori di sistema.
+  - Fallback trasparente su `config_template.yaml` per valori opzionali.
+  - Tagging esplicito dei blocchi di commenti per preservarli con `ruamel.yaml`.
+- [ ] **M1.2 — Security & Privacy Guard (Forbidden Paths)**
+  - Guardrail invalicabile a livello `Paths` per bloccare accessi a percorsi sensibili (`Contabilità`, `.git`, `.env`).
+- [ ] **M1.3 — Heuristic Token Estimator**
+  - Calcolo preventivo dell'occupazione del contesto prima della chiamata API per evitare errori 400 da LM Studio.
+- [ ] **M1.4 — Fallback Model & Thinking Visibile**
+  - Gestione del modello alternativo in caso di disconnessione o errore del primario.
+  - Estrazione e visualizzazione del flusso `<think>` in streaming e tra le iterazioni del REACT loop.
+- [ ] **M1.5 — JSON Repair & Concurrency Lock**
+  - Sanitizzazione automatica dei payload dei tool call malformati generati da modelli locali.
+  - `asyncio.Lock` sul processamento dell'input per evitare race conditions durante l'hot-reload.
+
+---
+
+### Milestone 2: Standardizzazione I/O & Tooling Base
+*Obiettivo: Formalizzare l'interfaccia dei tool e implementare gli strumenti operativi mancanti.*
+
+- [ ] **M2.1 — Classe Astratta `BaseTool`**
+  - Definizione formale del contratto di ogni tool (interfaccia tipizzata con input schema e metadata).
+- [ ] **M2.2 — Rinomina Definitiva `finance_tracker`**
+  - Sostituzione globale dei riferimenti verso un nome più immediato (`spese` o `bilancio`).
+- [ ] **M2.3 — Tool `summarize_session` Ufficiale**
+  - Implementazione concreta del tool di riassunto della sessione per chiudere il ciclo della memoria a lungo termine.
+- [ ] **M2.4 — Tool Sandboxed per Operazioni su File**
+  - Tool per leggere, scrivere e modificare file in `main_workspace` nel rispetto delle regole di sandbox.
+- [ ] **M2.5 — Potenziamento `web_search`**
+  - Aggiunta della lettura/estrazione del contenuto testuale delle pagine trovate per dare contesto reale all'agente.
+
+---
+
+### Milestone 3: Canali Disaccoppiati & Controllo Utente
+*Obiettivo: Disaccoppiare la CLI e Telegram dal motore e migliorare la reattività.*
+
+- [ ] **M3.1 — Sfoltimento di `main.py` (Channel Architecture)**
+  - Estrazione degli handler Telegram in `core/channels/telegram_channel.py`.
+  - Estrazione del loop CLI in `core/channels/cli_channel.py`.
+  - Riduzione di `main.py` a puro entrypoint orchestratore (< 100 righe).
+- [ ] **M3.2 — Comando `/stop` (Abort Asincrono)**
+  - Segnale di cancellazione pulita dell'inferenza in volo senza crash o riavvii di sistema.
+- [ ] **M3.3 — Telemetria Locale & Speed Metrics**
+  - Stampa discreta delle metriche prestazionali (tok/s, TTFT, token prompt/completamento).
+- [ ] **M3.4 — Bottoni Interattivi Telegram**
+  - Gating interattivo dei tool con pulsanti inline di approvazione e opzioni di follow-up.
+
+---
+
+### Milestone 4: Multi-Agente & Automazione
+*Obiettivo: Coordinare agenti specializzati e azioni pianificate.*
+
+- [ ] **M4.1 — Profilo Agente "Talpa" 🦔**
+  - Definizione dell'identità, prompt di sistema, workspace e tool dedicati alla ricerca profonda.
+- [ ] **M4.2 — Subagent Delegation Engine**
+  - Tool nativo `delegate_task` per consentire a BradiBot di invocare Talpa o altri agenti in contesti isolati.
+- [ ] **M4.3 — Background Scheduler (Cron / Loop)**
+  - Scheduler asincrono per azioni periodiche, reminder e riepiloghi automatici.
+- [ ] **M4.4 — Flotta Agenti Specialistici**
+  - Configurazione progressiva degli agenti: Architetto, Archivista, Coding, Tracker.

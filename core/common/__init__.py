@@ -9,8 +9,9 @@ from .exceptions import (
     SessionError,
     ValidationError,
     LMStudioError,
+    SecurityAccessDeniedError,
 )
-from .path_resolver import Paths
+from .path_resolver import Paths, SecurityGuard
 
 __all__ = [
     "LoggerManager",
@@ -23,5 +24,7 @@ __all__ = [
     "SessionError",
     "ValidationError",
     "LMStudioError",
+    "SecurityAccessDeniedError",
     "Paths",
+    "SecurityGuard",
 ]

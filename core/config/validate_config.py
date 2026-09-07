@@ -91,6 +91,16 @@ def validate_config(config_path: str | Path, template_path: Optional[str | Path]
                     f"Il campo 'global.default_model' deve essere nel formato 'provider/modello' (trovato: '{default_model}')."
                 )
 
+        # global.forbidden_paths (opzionale)
+        if "forbidden_paths" in global_cfg:
+            forbidden_paths = global_cfg.get("forbidden_paths")
+            if not isinstance(forbidden_paths, list):
+                errors.append("Il campo 'global.forbidden_paths' deve essere una lista di percorsi.")
+            else:
+                for item in forbidden_paths:
+                    if not isinstance(item, str):
+                        errors.append(f"Ogni elemento in 'global.forbidden_paths' deve essere una stringa (trovato: {type(item).__name__}).")
+
     # 2. Sezione 'providers'
     providers_cfg = data.get("providers")
     if not isinstance(providers_cfg, dict) or len(providers_cfg) == 0:

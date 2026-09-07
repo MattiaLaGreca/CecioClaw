@@ -49,3 +49,8 @@ class SessionError(CecioException):
 class LMStudioError(CecioException):
     """LM Studio API communication error."""
     pass
+
+
+class SecurityAccessDeniedError(CecioException):
+    """Violazione dei confini di sicurezza o accesso a percorsi riservati/vietati."""
+    pass

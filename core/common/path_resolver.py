@@ -1,9 +1,14 @@
 """project_paths.py
-Namespace unificato per i percorsi del progetto.
-Importa `paths` e accedi a tutti i percorsi come attributi.
+Namespace unificato per i percorsi del progetto e guardrail di sicurezza.
+Importa `Paths` o `SecurityGuard` e accedi a percorsi e controlli di sicurezza.
 """
+from __future__ import annotations
+
+import fnmatch
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
+
+from core.common.exceptions import SecurityAccessDeniedError
 
 # ------------------------------------------------------------------
 # 1. Rilevamento automatico della root del progetto
@@ -11,10 +16,196 @@ from typing import Optional
 ROOT = Path(__file__).parent.parent.parent
 
 # ------------------------------------------------------------------
-# 2. Struttura unificata con accesso via dot-notation
+# 2. Pattern vietati predefiniti (DEFAULT_FORBIDDEN_PATTERNS)
+# ------------------------------------------------------------------
+DEFAULT_FORBIDDEN_PATTERNS: list[str] = [
+    "main_workspace/Contabilità",
+    "main_workspace/data/Contabilità",
+    ".git",
+    ".env*",
+    ".backups",
+    "config.yaml",
+]
+
+
+def _is_subpath(child: Path, parent: Path) -> bool:
+    """Verifica se `child` si trova all'interno di `parent` (o coincide con esso).
+    
+    Gestisce il confronto case-insensitive per sistemi Windows.
+    """
+    try:
+        child_res = child.resolve()
+        parent_res = parent.resolve()
+        try:
+            child_res.relative_to(parent_res)
+            return True
+        except ValueError:
+            pass
+        
+        # Fallback con normalizzazione casefold per compatibilità Windows
+        c_parts = [p.casefold() for p in child_res.parts]
+        p_parts = [p.casefold() for p in parent_res.parts]
+        return len(c_parts) >= len(p_parts) and c_parts[:len(p_parts)] == p_parts
+    except Exception:
+        return False
+
+
+def _get_configured_forbidden_paths() -> list[str]:
+    """Recupera percorsi vietati opzionali definiti in config.yaml (global.forbidden_paths).
+    
+    Usa import pigro per evitare import circolari con core.config.
+    """
+    try:
+        from core.config import get_store
+        store = get_store()
+        custom = store.get_default("global.forbidden_paths", default=[])
+        if isinstance(custom, list):
+            return [str(p) for p in custom if p]
+    except Exception:
+        pass
+    return []
+
+
+def _get_agent_allowed_dirs(agent_name: str) -> list[Path]:
+    """Recupera la lista di directory consentite per un determinato agente (working_dir + shared_dirs)."""
+    allowed: list[Path] = []
+    try:
+        from core.config import get_store
+        store = get_store()
+        agent_cfg = store.get_default(f"agents.{agent_name}", default=None)
+        if isinstance(agent_cfg, dict):
+            w_dir = agent_cfg.get("working_dir")
+            if w_dir and isinstance(w_dir, str):
+                allowed.append((ROOT / w_dir).resolve())
+            s_dirs = agent_cfg.get("shared_dirs", [])
+            if isinstance(s_dirs, list):
+                for sd in s_dirs:
+                    if sd and isinstance(sd, str):
+                        allowed.append((ROOT / sd).resolve())
+    except Exception:
+        pass
+
+    # Fallback default working directory se non definita o non caricata
+    if not allowed:
+        allowed.append((ROOT / "agents" / agent_name).resolve())
+
+    return allowed
+
+
+# ------------------------------------------------------------------
+# 3. SecurityGuard — Guardrail di sicurezza e privacy
+# ------------------------------------------------------------------
+class SecurityGuard:
+    """Guardrail per la protezione da accessi fuori perimetro e path traversal."""
+
+    DEFAULT_FORBIDDEN_PATTERNS = DEFAULT_FORBIDDEN_PATTERNS
+
+    @classmethod
+    def check_safety(
+        cls,
+        path: str | Path,
+        *,
+        base: Optional[Path] = None,
+        agent_name: Optional[str] = None,
+    ) -> tuple[bool, Optional[Path], Optional[str]]:
+        """Esegue i controlli di sicurezza su un percorso.
+        
+        Ritorna una tupla: (is_safe, resolved_path, error_message).
+        """
+        if path is None:
+            return False, None, "Percorso non specificato (None)."
+
+        base_dir = (base or ROOT).resolve()
+        raw_path = Path(path)
+
+        if raw_path.is_absolute():
+            resolved = raw_path.resolve()
+        else:
+            resolved = (base_dir / raw_path).resolve()
+
+        root_resolved = ROOT.resolve()
+
+        # 1. Controllo contenimento nella root del progetto
+        if not _is_subpath(resolved, root_resolved):
+            return (
+                False,
+                resolved,
+                f"Accesso negato: il percorso '{path}' è esterno alla root del progetto.",
+            )
+
+        # 2. Controllo sandbox per agente (se specificato)
+        if agent_name:
+            allowed_dirs = _get_agent_allowed_dirs(agent_name)
+            in_sandbox = any(_is_subpath(resolved, d) for d in allowed_dirs)
+            if not in_sandbox:
+                return (
+                    False,
+                    resolved,
+                    f"Accesso negato: il percorso '{path}' è esterno alla sandbox consentita per l'agente '{agent_name}'.",
+                )
+
+        # 3. Controllo pattern e percorsi vietati
+        all_patterns = list(cls.DEFAULT_FORBIDDEN_PATTERNS) + _get_configured_forbidden_paths()
+
+        for pattern in all_patterns:
+            pat = pattern.strip()
+            if not pat:
+                continue
+
+            # Se contiene separatori di percorso, verifica come percorso relativo alla root
+            if "/" in pat or "\\" in pat:
+                pat_resolved = (root_resolved / pat).resolve()
+                if _is_subpath(resolved, pat_resolved):
+                    return (
+                        False,
+                        resolved,
+                        f"Accesso negato: il percorso '{path}' è riservato e protetto da policy di sicurezza ({pattern}).",
+                    )
+            else:
+                # Pattern su singolo nome file o directory (anche con wildcard come .env*)
+                pat_lower = pat.casefold()
+                for part in resolved.parts:
+                    if fnmatch.fnmatchcase(part.casefold(), pat_lower):
+                        return (
+                            False,
+                            resolved,
+                            f"Accesso negato: il percorso '{path}' è riservato e protetto da policy di sicurezza ({pattern}).",
+                        )
+
+        return True, resolved, None
+
+    @classmethod
+    def is_safe(
+        cls,
+        path: str | Path,
+        *,
+        base: Optional[Path] = None,
+        agent_name: Optional[str] = None,
+    ) -> bool:
+        """Verifica se il percorso è lecito, all'interno dei confini e non riservato."""
+        safe, _, _ = cls.check_safety(path, base=base, agent_name=agent_name)
+        return safe
+
+    @classmethod
+    def assert_safe(
+        cls,
+        path: str | Path,
+        *,
+        base: Optional[Path] = None,
+        agent_name: Optional[str] = None,
+    ) -> Path:
+        """Risolve il percorso canonico se sicuro, altrimenti solleva SecurityAccessDeniedError."""
+        safe, resolved, err_msg = cls.check_safety(path, base=base, agent_name=agent_name)
+        if not safe:
+            raise SecurityAccessDeniedError(err_msg or f"Accesso negato per il percorso '{path}'.")
+        return resolved
+
+
+# ------------------------------------------------------------------
+# 4. Struttura unificata Paths con accesso via dot-notation
 # ------------------------------------------------------------------
 class Paths:
-    """Namespace centralizzato per i percorsi del progetto."""
+    """Namespace centralizzato per i percorsi del progetto e guardrail di sicurezza."""
     root = ROOT
     scripts = ROOT / "core"
     docs = ROOT / "docs"
@@ -37,3 +228,13 @@ class Paths:
         """Risolve un percorso relativo alla base specificata (default: root)."""
         base = base or Paths.root
         return (base / relative).resolve()
+
+    @staticmethod
+    def is_safe(path: str | Path, *, base: Optional[Path] = None, agent_name: Optional[str] = None) -> bool:
+        """Verifica se il percorso è sicuro tramite SecurityGuard."""
+        return SecurityGuard.is_safe(path, base=base, agent_name=agent_name)
+
+    @staticmethod
+    def assert_safe(path: str | Path, *, base: Optional[Path] = None, agent_name: Optional[str] = None) -> Path:
+        """Risolve il percorso canonico sicuro o solleva SecurityAccessDeniedError tramite SecurityGuard."""
+        return SecurityGuard.assert_safe(path, base=base, agent_name=agent_name)

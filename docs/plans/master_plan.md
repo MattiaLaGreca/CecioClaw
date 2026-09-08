@@ -56,11 +56,13 @@ Per garantire massima pulizia e zero regressioni:
   - Definizione formale del contratto di ogni tool (interfaccia tipizzata con input schema e metadata).
 - [x] **M2.2 — Rinomina Definitiva `finance_tracker` in `finanza`**
   - Sostituzione globale dei riferimenti verso il nome ufficiale `finanza`, prompt aggiornati, firme interne modernizzate e alias retrocompatibile nel Dispatcher.
-- [ ] **M2.3 — Tool `summarize_session` Ufficiale**
-  - Implementazione concreta del tool di riassunto della sessione per chiudere il ciclo della memoria a lungo termine.
-- [ ] **M2.4 — Tool Sandboxed per Operazioni su File**
+- [ ] **M2.3 — Ciclo di Memoria: `summarize_session` & Promozione (`consolidate_memory`)**
+  - Tool di sintesi sessione (cache-aware con modalità auto/structural/model), archiviazione su disco, rolling buffer delle sessioni chiuse e comando/meccanismo di promozione e distillazione dei fatti stabili in `memory.md`.
+- [ ] **M2.4 — Tool `cerca_memoria` (Historical Recall / Memory Search)**
+  - Ricerca rapida (keyword/BM25 o semantica leggera) attraverso tutte le sessioni storiche dell'agente (`.jsonl`, file non promossi e archivi) per consentire al bot e all'utente di richiamare informazioni ed estratti da interazioni passate.
+- [ ] **M2.5 — Tool Sandboxed per Operazioni su File**
   - Tool per leggere, scrivere e modificare file in `main_workspace` nel rispetto delle regole di sandbox.
-- [ ] **M2.5 — Potenziamento `web_search`**
+- [ ] **M2.6 — Potenziamento `web_search`**
   - Aggiunta della lettura/estrazione del contenuto testuale delle pagine trovate per dare contesto reale all'agente.
 
 ---

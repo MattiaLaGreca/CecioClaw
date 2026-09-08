@@ -220,10 +220,11 @@ class CecioEngine:
                     else:
                         summary_result = await tool_registry_obj.func({"session_id": file.stem})
 
-                    memory_mgr.append_to_memory(
+                    memory_mgr.append_session_summary(
                         self.current_agent,
-                        f"## Session {file.stem}\n{summary_result}",
-                        section="Sessioni Chiuse (non promosse a memoria principale)",
+                        file.stem,
+                        summary_result,
+                        max_rolling=3
                     )
                     file.replace(file.with_suffix(".jsonl.summarized"))
                     logger.info(f"Summarized session {file.stem}")
@@ -332,15 +333,17 @@ class CecioEngine:
             tool_registry_obj = dispatcher.get_tool_config("summarize_session")
             if tool_registry_obj:
                 import inspect
+                roll_args = {"session_id": self.session_id, "context_messages": self.context_window}
                 if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                    summary_result = await tool_registry_obj.func({"session_id": self.session_id}, self.current_agent)
+                    summary_result = await tool_registry_obj.func(roll_args, self.current_agent)
                 else:
-                    summary_result = await tool_registry_obj.func({"session_id": self.session_id})
+                    summary_result = await tool_registry_obj.func(roll_args)
                     
-                memory_mgr.append_to_memory(
+                memory_mgr.append_session_summary(
                     self.current_agent,
-                    f"## Session {self.session_id}\n{summary_result}",
-                    section="Sessioni Chiuse (non promosse)",
+                    self.session_id,
+                    summary_result,
+                    max_rolling=3
                 )
             else:
                 logger.debug("summarize_session tool not available, rolling without summary.")

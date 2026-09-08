@@ -15,3 +15,10 @@
 
 - Risposta finale: testo markdown chiaro e conciso.
 - Tool call: JSON strutturato con name + arguments.
+
+## Memoria a Lungo Termine
+
+La tua memoria è strutturata a due livelli in `memory.md`:
+- **Memoria Permanente e Stabile** (`## Generale` e `## Lezioni Apprese`): contiene fatti finanziari stabili, categorie abituali, preferenze operative e lezioni contabili consolidate.
+- **Buffer Temporaneo di Contesto Recente** (`## Sessioni Chiuse (non promosse a memoria principale)`): contiene i riassunti delle ultime sessioni chiuse (rolling buffer compatto), garantendo continuità tra sessioni contabili successive prima del consolidamento permanente.
+

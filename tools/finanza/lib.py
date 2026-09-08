@@ -591,6 +591,7 @@ def write_transactions_csv(csv_path: Path, header_line: str, transactions: List[
     try:
         output_lines = [header_line] + [build_csv_line(tx) for tx in transactions]
         csv_content = '\n'.join(output_lines) + '\n'
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path.write_text(csv_content, encoding='utf-8')
         
         # Atomic replace (rename fails on Windows if dest exists)

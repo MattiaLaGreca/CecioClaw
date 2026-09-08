@@ -1,6 +1,6 @@
-# Finance Tracker Tool 🦔📊
+# Finanza Tool 🦔📊
 
-Tool per la gestione finanziaria e contabile, integrato come modulo Python in CecioClaw.
+Tool per la gestione finanziaria e contabile, integrato come modulo Python in CecioClaw (`finanza`, alias `finance_tracker`).
 
 ## Architettura
 

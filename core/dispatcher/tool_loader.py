@@ -98,10 +98,11 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 continue
         
         # Register command aliases
-        dispatcher.command_aliases = {
+        dispatcher.command_aliases.update({
             "search": "web_search",
             "summarize": "summarize_session",
-        }
+            "finance_tracker": "finanza",
+        })
         
         for t_name in list(dispatcher.tools_registry.keys()):
             s_name_under = re.sub(r'[^a-z0-9_]', '_', t_name.lower())[:32]

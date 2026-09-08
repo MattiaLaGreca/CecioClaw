@@ -205,7 +205,8 @@ class EngineExecutor:
                         await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg})
                         continue
                         
-                    if tool_name not in agent_tools_config:
+                    canonical_name = tool_registry_obj.name
+                    if tool_name not in agent_tools_config and canonical_name not in agent_tools_config:
                         error_msg = f"Error: Tool '{tool_name}' is not allowed for agent '{self._engine.current_agent}'."
                         logger.error(error_msg)
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
@@ -213,7 +214,9 @@ class EngineExecutor:
                         continue
                         
                     # Merge dynamic settings
-                    yaml_settings = agent_tools_config.get(tool_name, {}) if isinstance(agent_tools_config.get(tool_name), dict) else {}
+                    yaml_settings = agent_tools_config.get(canonical_name) or agent_tools_config.get(tool_name) or {}
+                    if not isinstance(yaml_settings, dict):
+                        yaml_settings = {}
                     tool_settings = {**tool_registry_obj.default_settings, **yaml_settings}
                     
                     gate_before_use = tool_settings.get("gate_before_use", False)

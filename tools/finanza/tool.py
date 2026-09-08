@@ -1,6 +1,6 @@
 """
-Finance Tracker tool for CecioClaw dispatcher.
-Wraps FinanceTracker as a tool that can be called by agents.
+Finanza tool for CecioClaw dispatcher.
+Wraps FinanceTracker as a tool that can be called by agents or directly via CLI.
 """
 
 from typing import List, Dict, Any, Union, Optional
@@ -10,20 +10,20 @@ import sys
 from pathlib import Path
 import inspect
 
-# Add the finance_tracker directory to path for internal imports
-_tracker_dir = Path(__file__).parent
-if str(_tracker_dir) not in sys.path:
-    sys.path.insert(0, str(_tracker_dir))
+# Add the finanza directory to path for internal imports
+_finanza_dir = Path(__file__).parent
+if str(_finanza_dir) not in sys.path:
+    sys.path.insert(0, str(_finanza_dir))
 
 from finance_tracker import FinanceTracker
 from core.dispatcher.base_tool import BaseTool
 
-logger = getLogger("cecioclaw.tools.finance_tracker")
+logger = getLogger("cecioclaw.tools.finanza")
 
 
-class FinanceTrackerTool(BaseTool):
+class FinanzaTool(BaseTool):
     """
-    Strumento per la gestione di finanze e investimenti.
+    Strumento per la gestione di finanze e investimenti personali.
 
     AZIONI SUPPORTATE E PARAMETRI JSON:
     
@@ -61,7 +61,7 @@ class FinanceTrackerTool(BaseTool):
     - categories.json: Dizionario con chiavi 'income', 'expense', 'invested', contenenti array di stringhe di categorie valide.
     """
     
-    name = "finance_tracker"
+    name = "finanza"
     description = "Strumento per la gestione di finanze e investimenti personali."
     parameters = {
         "type": "object",
@@ -85,10 +85,10 @@ class FinanceTrackerTool(BaseTool):
     }
     
     def __init__(self):
-        """Initialize Finance Tracker tool."""
+        """Initialize Finanza tool."""
         super().__init__()
         self.tracker = FinanceTracker()
-        logger.debug("FinanceTrackerTool initialized")
+        logger.debug("FinanzaTool initialized")
     
     def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
         """Convert positional CLI commands into structured JSON dictionary matching parameters."""
@@ -213,104 +213,46 @@ class FinanceTrackerTool(BaseTool):
         return {"action": tokens[0], "args": tokens[1:]}
 
     async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
-        """Execute a finance tracker command received as structured JSON dictionary."""
+        """Execute a finanza command received as structured JSON dictionary."""
         if not isinstance(args, dict):
             args = self.parse_cli_args(args)
             
         if not args:
             if hasattr(self.tracker, "cmd_help"):
-                res = self.tracker.cmd_help([])
+                res = self.tracker.cmd_help()
                 return await res if inspect.isawaitable(res) else res
             return "Nessuna azione specificata."
 
         action = str(args.get("action", "")).lower().replace('-', '_')
         if not action or action == "help":
             if hasattr(self.tracker, "cmd_help"):
-                res = self.tracker.cmd_help([])
+                res = self.tracker.cmd_help()
                 return await res if inspect.isawaitable(res) else res
             return "Nessuna azione specificata."
 
-        command_args: List[str] = []
-        
-        # --- Adapter Logic ---
-        # Map structured dictionary fields to positional arguments expected by FinanceTracker
-        try:
-            if action in ("balance", "report", "categories"):
-                command_args = []
-                
-            elif action == "add":
-                if "date" not in args or "type" not in args or "category" not in args or "amount" not in args:
-                    return "Error: action 'add' richiede 'date', 'type', 'category' e 'amount'."
-                command_args = [
-                    str(args["date"]),
-                    str(args["type"]),
-                    str(args["category"]),
-                    str(args["amount"])
-                ]
-                if "description" in args:
-                    command_args.append(str(args["description"]))
-                    
-            elif action == "edit":
-                if "id" not in args:
-                    return "Error: action 'edit' richiede 'id'."
-                command_args = [
-                    str(args["id"]),
-                    str(args.get("date", "-")),
-                    str(args.get("category", "-")),
-                    str(args.get("amount", "-"))
-                ]
-                if "description" in args:
-                    command_args.append(str(args["description"]))
-                    
-            elif action == "confirm":
-                if "id" not in args:
-                    return "Error: action 'confirm' richiede 'id'."
-                command_args = [
-                    str(args["id"]),
-                    str(args.get("date", "-")),
-                    str(args.get("amount", "-"))
-                ]
-                if "description" in args:
-                    command_args.append(str(args["description"]))
-                    
-            elif action == "remove":
-                if "id" not in args:
-                    return "Error: action 'remove' richiede 'id'."
-                command_args = [str(args["id"])]
-                
-            elif action == "last":
-                command_args = [str(args.get("limit", 10))]
-                if "type" in args:
-                    command_args.append(str(args["type"]))
-                    
-            elif action == "add_category":
-                if "type" not in args or "category" not in args:
-                    return "Error: action 'add-category' richiede 'type' e 'category'."
-                command_args = [str(args["type"]), str(args["category"])]
-                
-            elif action == "update_portfolio":
-                if "platform" not in args or "value" not in args:
-                    return "Error: action 'update-portfolio' richiede 'platform' e 'value'."
-                command_args = [str(args["platform"]), str(args["value"])]
-                if "description" in args:
-                    command_args.append(str(args["description"]))
-            else:
-                command_args = [str(x) for x in args.get("args", [])]
-                
-        except Exception as e:
-            return f"Error adapting arguments: {e}"
-        
         # Dispatch to internal tracker method
         method_name = f'cmd_{action}'
         method = getattr(self.tracker, method_name, None)
         
         if not method:
             return f"Error: Azione '{action}' non trovata nel tracker interno."
+
+        # Pass structured arguments directly, eliminating positional string adapter
+        call_kwargs = {k: v for k, v in args.items() if k != "action"}
         
         try:
-            result = method(command_args)
+            if "args" in call_kwargs:
+                # Direct passthrough for custom arguments (e.g. legacy main or custom subcommands)
+                result = method(call_kwargs["args"])
+            else:
+                result = method(**call_kwargs)
+                
             if inspect.isawaitable(result):
                 result = await result
-            return result
+            return str(result)
         except Exception as e:
             raise RuntimeError(f"Errore in '{action}': {str(e)}")
+
+
+# Backwards compatibility alias
+FinanceTrackerTool = FinanzaTool

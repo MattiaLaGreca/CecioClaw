@@ -19,6 +19,7 @@ class ToolDispatcher:
 
     def __init__(self):
         self.tools_registry: Dict[str, ToolConfig] = {}
+        self.command_aliases: Dict[str, str] = {}
         self._config = get_store()
 
     async def load_tools(self) -> None:
@@ -55,8 +56,13 @@ class ToolDispatcher:
         self.tools_registry[name] = config
 
     def get_tool_config(self, name: str) -> Optional[ToolConfig]:
-        """Fetch the registered ToolConfig for the given name."""
-        return self.tools_registry.get(name)
+        """Fetch the registered ToolConfig for the given name, resolving aliases if necessary."""
+        if name in self.tools_registry:
+            return self.tools_registry[name]
+        canonical_name = self.command_aliases.get(name)
+        if canonical_name and canonical_name in self.tools_registry:
+            return self.tools_registry[canonical_name]
+        return None
 
     def get_tools_schema(self, agent_name: str) -> List[Dict[str, Any]]:
         """Return the list of tool schemas allowed for the given agent."""
@@ -66,7 +72,7 @@ class ToolDispatcher:
             
         schemas = []
         for t_name in agent_tools.keys():
-            t_config = self.tools_registry.get(t_name)
+            t_config = self.get_tool_config(t_name)
             if not t_config:
                 continue
                 

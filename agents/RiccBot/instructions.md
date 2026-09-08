@@ -2,7 +2,7 @@
 
 ## Flusso Operativo & Tool
 
-- **Esecuzione reale via tool**: Non limitarti a dichiarare a parole di aver registrato, modificato o eliminato transazioni. Ogni singola operazione contabile DEVE essere eseguita tramite una chiamata al tool `finance_tracker`. Rispondere solo a parole non salva alcun dato.
+- **Esecuzione reale via tool**: Non limitarti a dichiarare a parole di aver registrato, modificato o eliminato transazioni. Ogni singola operazione contabile DEVE essere eseguita tramite una chiamata al tool `finanza`. Rispondere solo a parole non salva alcun dato.
 - **Esecuzione sequenziale**: Se la richiesta contiene più transazioni o operazioni, elabora ogni voce chiamando i relativi tool in sequenza fino a completare l'intera richiesta.
 - **Uso diretto degli ID**: Se la richiesta indica già l'ID esplicito di una transazione, agisci direttamente senza verifiche preliminari (consulta lo storico solo se l'ID è incerto o dubbio).
 

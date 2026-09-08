@@ -56,7 +56,7 @@ def test_token_estimator_message_estimation():
                 "id": "call_123",
                 "type": "function",
                 "function": {
-                    "name": "finance_tracker",
+                    "name": "finanza",
                     "arguments": {"action": "add", "amount": 50, "category": "spesa"}
                 }
             }
@@ -70,7 +70,7 @@ def test_token_estimator_message_estimation():
     # Tool message with tool_call_id
     tool_msg = {
         "role": "tool",
-        "name": "finance_tracker",
+        "name": "finanza",
         "content": "Spesa registrata con successo",
         "tool_call_id": "call_123"
     }

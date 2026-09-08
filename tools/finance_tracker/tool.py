@@ -3,24 +3,25 @@ Finance Tracker tool for CecioClaw dispatcher.
 Wraps FinanceTracker as a tool that can be called by agents.
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Union, Optional
 from logging import getLogger
-
+import shlex
 import sys
 from pathlib import Path
+import inspect
 
 # Add the finance_tracker directory to path for internal imports
 _tracker_dir = Path(__file__).parent
 if str(_tracker_dir) not in sys.path:
     sys.path.insert(0, str(_tracker_dir))
 
-import inspect
 from finance_tracker import FinanceTracker
+from core.dispatcher.base_tool import BaseTool
 
 logger = getLogger("cecioclaw.tools.finance_tracker")
 
 
-class FinanceTrackerTool:
+class FinanceTrackerTool(BaseTool):
     """
     Strumento per la gestione di finanze e investimenti.
 
@@ -60,13 +61,14 @@ class FinanceTrackerTool:
     - categories.json: Dizionario con chiavi 'income', 'expense', 'invested', contenenti array di stringhe di categorie valide.
     """
     
-    expects_dict = True
+    name = "finance_tracker"
+    description = "Strumento per la gestione di finanze e investimenti personali."
     parameters = {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["balance", "report", "last", "add", "edit", "remove", "confirm", "categories", "add-category", "update-portfolio"],
+                "enum": ["balance", "report", "last", "add", "edit", "remove", "confirm", "categories", "add-category", "update-portfolio", "help"],
                 "description": "L'azione da eseguire."
             },
             "id": {"type": "integer", "description": "ID univoco incrementale della transazione"},
@@ -84,49 +86,154 @@ class FinanceTrackerTool:
     
     def __init__(self):
         """Initialize Finance Tracker tool."""
+        super().__init__()
         self.tracker = FinanceTracker()
         logger.debug("FinanceTrackerTool initialized")
     
-    async def execute(self, args: Any, agent: str) -> str:
-        """
-        Execute a finance tracker command by adapting JSON args to positional lists,
-        or directly bypassing if args is already a list (from CLI direct command).
-        """
-        if not args:
-            help_text = "Nessuna azione specificata."
-            if hasattr(self.tracker, "cmd_help"):
-                help_text = self.tracker.cmd_help([])
-                if inspect.isawaitable(help_text):
-                    help_text = await help_text
-            return help_text
+    def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
+        """Convert positional CLI commands into structured JSON dictionary matching parameters."""
+        if isinstance(raw_args, dict):
+            return raw_args
 
-        if isinstance(args, list):
-            # 1. DIRECT CLI USAGE (e.g. /finance_tracker add 2026-07-21 ...)
-            action = args[0].lower().replace('-', '_')
-            command_args = args[1:]
-            
-            method_name = f'cmd_{action}'
-            method = getattr(self.tracker, method_name, None)
-            if not method:
-                return f"Error: Azione '{action}' non trovata nel tracker interno."
-                
+        if isinstance(raw_args, list):
+            tokens = [str(x) for x in raw_args]
+        elif isinstance(raw_args, str):
             try:
-                result = method(command_args)
-                if inspect.isawaitable(result):
-                    result = await result
-                return result
-            except Exception as e:
-                raise RuntimeError(f"Errore in '{action}': {str(e)}")
+                tokens = shlex.split(raw_args) if raw_args.strip() else []
+            except ValueError:
+                tokens = raw_args.strip().split()
+        else:
+            tokens = str(raw_args).strip().split()
 
+        if not tokens:
+            return {"action": "help"}
+
+        action_token = tokens[0].lower().replace("-", "_")
+
+        if action_token in ("balance", "report", "categories", "help"):
+            return {"action": action_token}
+
+        if action_token == "add":
+            d: Dict[str, Any] = {"action": "add"}
+            if len(tokens) > 1:
+                d["date"] = tokens[1]
+            if len(tokens) > 2:
+                d["type"] = tokens[2]
+            if len(tokens) > 3:
+                d["category"] = tokens[3]
+            if len(tokens) > 4:
+                try:
+                    d["amount"] = float(tokens[4])
+                except ValueError:
+                    d["amount"] = tokens[4]
+            if len(tokens) > 5:
+                d["description"] = " ".join(tokens[5:])
+            return d
+
+        if action_token == "edit":
+            d = {"action": "edit"}
+            if len(tokens) > 1:
+                try:
+                    d["id"] = int(tokens[1])
+                except ValueError:
+                    d["id"] = tokens[1]
+            if len(tokens) > 2 and tokens[2] != "-":
+                d["date"] = tokens[2]
+            if len(tokens) > 3 and tokens[3] != "-":
+                d["category"] = tokens[3]
+            if len(tokens) > 4 and tokens[4] != "-":
+                try:
+                    d["amount"] = float(tokens[4])
+                except ValueError:
+                    d["amount"] = tokens[4]
+            if len(tokens) > 5:
+                d["description"] = " ".join(tokens[5:])
+            return d
+
+        if action_token == "confirm":
+            d = {"action": "confirm"}
+            if len(tokens) > 1:
+                try:
+                    d["id"] = int(tokens[1])
+                except ValueError:
+                    d["id"] = tokens[1]
+            if len(tokens) > 2 and tokens[2] != "-":
+                d["date"] = tokens[2]
+            if len(tokens) > 3 and tokens[3] != "-":
+                try:
+                    d["amount"] = float(tokens[3])
+                except ValueError:
+                    d["amount"] = tokens[3]
+            if len(tokens) > 4:
+                d["description"] = " ".join(tokens[4:])
+            return d
+
+        if action_token == "remove":
+            d = {"action": "remove"}
+            if len(tokens) > 1:
+                try:
+                    d["id"] = int(tokens[1])
+                except ValueError:
+                    d["id"] = tokens[1]
+            return d
+
+        if action_token == "last":
+            d = {"action": "last"}
+            if len(tokens) > 1:
+                try:
+                    d["limit"] = int(tokens[1])
+                except ValueError:
+                    d["limit"] = tokens[1]
+            if len(tokens) > 2:
+                d["type"] = tokens[2]
+            return d
+
+        if action_token in ("add_category", "addcategory"):
+            d = {"action": "add-category"}
+            if len(tokens) > 1:
+                d["type"] = tokens[1]
+            if len(tokens) > 2:
+                d["category"] = tokens[2]
+            return d
+
+        if action_token in ("update_portfolio", "updateportfolio"):
+            d = {"action": "update-portfolio"}
+            if len(tokens) > 1:
+                d["platform"] = tokens[1]
+            if len(tokens) > 2:
+                try:
+                    d["value"] = float(tokens[2])
+                except ValueError:
+                    d["value"] = tokens[2]
+            if len(tokens) > 3:
+                d["description"] = " ".join(tokens[3:])
+            return d
+
+        # Custom or unknown command (e.g. 'main')
+        return {"action": tokens[0], "args": tokens[1:]}
+
+    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+        """Execute a finance tracker command received as structured JSON dictionary."""
         if not isinstance(args, dict):
-            return "Error: argomenti non validi (atteso dict o list)."
+            args = self.parse_cli_args(args)
             
-        # 2. LLM USAGE (JSON)
-        action = args.get("action", "").lower().replace('-', '_')
-        command_args = []
+        if not args:
+            if hasattr(self.tracker, "cmd_help"):
+                res = self.tracker.cmd_help([])
+                return await res if inspect.isawaitable(res) else res
+            return "Nessuna azione specificata."
+
+        action = str(args.get("action", "")).lower().replace('-', '_')
+        if not action or action == "help":
+            if hasattr(self.tracker, "cmd_help"):
+                res = self.tracker.cmd_help([])
+                return await res if inspect.isawaitable(res) else res
+            return "Nessuna azione specificata."
+
+        command_args: List[str] = []
         
         # --- Adapter Logic ---
-        # Map the dictionary back to the specific positional list expected by the tracker
+        # Map structured dictionary fields to positional arguments expected by FinanceTracker
         try:
             if action in ("balance", "report", "categories"):
                 command_args = []
@@ -188,17 +295,17 @@ class FinanceTrackerTool:
                 if "description" in args:
                     command_args.append(str(args["description"]))
             else:
-                return f"Error: Azione '{action}' non riconosciuta."
+                command_args = [str(x) for x in args.get("args", [])]
                 
         except Exception as e:
             return f"Error adapting arguments: {e}"
         
-        # Dispatch to method
+        # Dispatch to internal tracker method
         method_name = f'cmd_{action}'
         method = getattr(self.tracker, method_name, None)
         
         if not method:
-            raise ValueError(f"Azione '{action}' non trovata nel tracker interno.")
+            return f"Error: Azione '{action}' non trovata nel tracker interno."
         
         try:
             result = method(command_args)

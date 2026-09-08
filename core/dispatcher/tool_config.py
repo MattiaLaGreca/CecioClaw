@@ -9,6 +9,7 @@ class ToolConfig:
     description: str = ""
     parameters: Optional[Dict[str, Any]] = None
     is_native: bool = False
+    tool_instance: Optional[Any] = None
     
     # Arbitrary default behavior flags (can be overridden in agent's config)
     default_settings: Dict[str, Any] = field(default_factory=dict)

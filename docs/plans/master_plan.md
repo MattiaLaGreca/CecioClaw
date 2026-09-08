@@ -52,7 +52,7 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 2: Standardizzazione I/O & Tooling Base
 *Obiettivo: Formalizzare l'interfaccia dei tool e implementare gli strumenti operativi mancanti.*
 
-- [ ] **M2.1 — Classe Astratta `BaseTool`**
+- [x] **M2.1 — Classe Astratta `BaseTool`**
   - Definizione formale del contratto di ogni tool (interfaccia tipizzata con input schema e metadata).
 - [ ] **M2.2 — Rinomina Definitiva `finance_tracker`**
   - Sostituzione globale dei riferimenti verso un nome più immediato (`spese` o `bilancio`).

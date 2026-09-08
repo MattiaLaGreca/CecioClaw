@@ -1,17 +1,20 @@
 """Web search tool implementation."""
 
-from typing import List, Dict, Any
+from typing import Dict, Any, Union
 from logging import getLogger
 # pyrefly: ignore [missing-import]
 from ddgs import DDGS
 
+from core.dispatcher.base_tool import BaseTool
+
 logger = getLogger("cecioclaw.tools.web_search")
 
 
-class WebSearchTool:
+class WebSearchTool(BaseTool):
     """Web search tool for querying information from DuckDuckGo."""
     
-    expects_dict = True
+    name = "web_search"
+    description = "Web search tool for querying information from DuckDuckGo."
     parameters = {
         "type": "object",
         "properties": {
@@ -25,30 +28,39 @@ class WebSearchTool:
     
     def __init__(self):
         """Initialize web search tool."""
+        super().__init__()
         logger.debug("WebSearchTool initialized")
     
-    async def execute(self, args: Any, agent: str) -> str:
-        """
-        Execute web search.
+    def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
+        """Convert raw textual or tokenized CLI arguments into {'query': ...} dict."""
+        if isinstance(raw_args, dict):
+            return raw_args
+        if isinstance(raw_args, list):
+            query = " ".join(str(x) for x in raw_args).strip()
+        elif isinstance(raw_args, str):
+            query = raw_args.strip()
+        else:
+            query = str(raw_args).strip()
+        return {"query": query}
+    
+    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+        """Execute web search.
         
         Args:
-            args: Dictionary containing the query, or list of strings from CLI
-            agent: Agent executing the tool
+            args: Dictionary containing the query
+            agent_name: Agent executing the tool
             
         Returns:
-            Search results
+            Search results formatted string
         """
-        if isinstance(args, list):
-            query = " ".join(str(x) for x in args).strip()
-        elif isinstance(args, dict):
-            query = args.get("query", "").strip()
-        else:
-            query = str(args).strip()
+        if not isinstance(args, dict):
+            args = self.parse_cli_args(args)
             
+        query = args.get("query", "").strip()
         if not query:
-             return "⚠️ Please provide a query to search for."
+            return "⚠️ Please provide a query to search for."
 
-        logger.info(f"Web search executed by {agent} for query: '{query}'")
+        logger.info(f"Web search executed by {agent_name} for query: '{query}'")
         
         try:
             results = []

@@ -250,10 +250,13 @@ class CommandRouter:
             tool_settings = {**tool_config.default_settings, **yaml_settings}
             out_chars = int(tool_settings.get("show_output_chars", 0))
             
-            try:
-                parsed_args = shlex.split(args) if args else []
-            except ValueError:
-                parsed_args = [str(args)] if args else []
+            if tool_config.tool_instance and hasattr(tool_config.tool_instance, "parse_cli_args"):
+                parsed_args = tool_config.tool_instance.parse_cli_args(args)
+            else:
+                try:
+                    parsed_args = shlex.split(args) if args else []
+                except ValueError:
+                    parsed_args = [str(args)] if args else []
 
             logger.info(f"Executing direct tool '{actual_cmd}' by USER (context: {self._engine.current_agent})")
             

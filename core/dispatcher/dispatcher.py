@@ -33,6 +33,7 @@ class ToolDispatcher:
         description: str = "",
         parameters: Optional[Dict[str, Any]] = None,
         is_native: bool = False,
+        tool_instance: Optional[Any] = None,
         **default_settings
     ) -> None:
         """
@@ -47,6 +48,7 @@ class ToolDispatcher:
             description=description,
             parameters=parameters,
             is_native=is_native,
+            tool_instance=tool_instance,
             default_settings=default_settings
         )
         

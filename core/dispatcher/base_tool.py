@@ -1,0 +1,70 @@
+"""Abstract base class for CecioClaw tools."""
+
+from abc import ABC, abstractmethod
+from typing import Dict, Any, Union
+
+
+class BaseTool(ABC):
+    """Abstract base class for all CecioClaw tools.
+    
+    Standardizes the interface, OpenAI function calling schemas,
+    and CLI argument parsing across all tools.
+    """
+    name: str = ""
+    description: str = ""
+    parameters: Dict[str, Any] = {
+        "type": "object",
+        "properties": {},
+        "required": []
+    }
+
+    def __init__(self):
+        """Initialize BaseTool with sensible fallbacks for name and description."""
+        if not self.name:
+            self.name = self.__class__.__name__.lower().replace("tool", "")
+        if not self.description:
+            self.description = (self.__doc__ or f"{self.name} tool").strip()
+
+    @abstractmethod
+    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+        """Execute the tool receiving structured dictionary arguments and agent context.
+        
+        Args:
+            args: Dictionary containing structured tool arguments matching self.parameters.
+            agent_name: Name of the agent invoking the tool.
+            
+        Returns:
+            String output of the tool execution.
+        """
+        pass
+
+    def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
+        """Convert raw textual or tokenized CLI arguments into a parameters-compatible dict.
+        
+        Default implementation:
+        - If already a dict, returns it directly.
+        - If string or list, converts to a single string.
+        - If parameters has 'command' property, maps to {'command': ...}.
+        - If parameters has exactly 1 property, maps to that single property key.
+        - Otherwise returns {'command': ...} if arg_str else {}.
+        """
+        if isinstance(raw_args, dict):
+            return raw_args
+
+        if isinstance(raw_args, list):
+            arg_str = " ".join(str(x) for x in raw_args).strip()
+        elif isinstance(raw_args, str):
+            arg_str = raw_args.strip()
+        else:
+            arg_str = str(raw_args).strip()
+
+        properties = self.parameters.get("properties", {}) if isinstance(self.parameters, dict) else {}
+
+        if "command" in properties:
+            return {"command": arg_str}
+
+        if len(properties) == 1:
+            key = next(iter(properties.keys()))
+            return {key: arg_str}
+
+        return {"command": arg_str} if arg_str else {}

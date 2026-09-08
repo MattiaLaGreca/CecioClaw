@@ -6,8 +6,8 @@ import inspect
 from importlib import util
 from logging import getLogger
 from typing import TYPE_CHECKING
-
 from core.common import ToolExecutionError, Paths
+from .base_tool import BaseTool
 
 if TYPE_CHECKING:
     from .dispatcher import ToolDispatcher
@@ -28,27 +28,37 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 rel_path = tool_py.relative_to(Paths.root)
                 module_name = ".".join(rel_path.with_suffix("").parts)
                 
-                spec = util.spec_from_file_location(module_name, tool_py)
-                if not spec or not spec.loader:
-                    continue
-                module = util.module_from_spec(spec)
-                sys.modules[module_name] = module
-                spec.loader.exec_module(module)
+                if module_name in sys.modules:
+                    module = sys.modules[module_name]
+                else:
+                    spec = util.spec_from_file_location(module_name, tool_py)
+                    if not spec or not spec.loader:
+                        continue
+                    module = util.module_from_spec(spec)
+                    sys.modules[module_name] = module
+                    spec.loader.exec_module(module)
                 
                 tool_class = None
+                # Prioritize BaseTool subclasses
                 for name, obj in inspect.getmembers(module, inspect.isclass):
-                    if obj.__module__ == module.__name__ and name.endswith("Tool"):
+                    if obj.__module__ == module.__name__ and issubclass(obj, BaseTool) and obj is not BaseTool:
                         tool_class = obj
                         break
+
+                # Fallback: legacy class ending with Tool
+                if not tool_class:
+                    for name, obj in inspect.getmembers(module, inspect.isclass):
+                        if obj.__module__ == module.__name__ and name.endswith("Tool"):
+                            tool_class = obj
+                            break
                 
                 if not tool_class:
                     logger.warning(f"No Tool class found in {tool_py}")
                     continue
                     
                 tool_instance = tool_class()
-                description = (tool_class.__doc__ or f"{tool_name} tool").strip()
-                # Try to get explicitly defined parameters, otherwise default to a single 'command' string
-                parameters = getattr(tool_class, "parameters", {
+                description = getattr(tool_instance, "description", "") or (tool_class.__doc__ or f"{tool_name} tool").strip()
+                parameters = getattr(tool_instance, "parameters", None) or getattr(tool_class, "parameters", {
                     "type": "object",
                     "properties": {
                         "command": {
@@ -57,30 +67,16 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                         }
                     }
                 })
-                
-                expects_dict = getattr(tool_class, "expects_dict", False)
 
-                # Create a captured scope for the wrapper
-                async def make_wrapper(instance, expects_dict=expects_dict):
-                    async def wrapper(args, agent_name):
-                        parsed_args = args
-                        if not expects_dict:
-                            if isinstance(args, dict):
-                                cmd_str = str(args.get("command", ""))
-                                if not cmd_str and args:
-                                    cmd_str = " ".join(str(v) for v in args.values())
-                                import shlex
-                                try:
-                                    parsed_args = shlex.split(cmd_str) if cmd_str else []
-                                except ValueError:
-                                    parsed_args = cmd_str.split()
-                            elif isinstance(args, str):
-                                import shlex
-                                try:
-                                    parsed_args = shlex.split(args) if args else []
-                                except ValueError:
-                                    parsed_args = args.split()
-                        return await instance.execute(parsed_args, agent_name)
+                # Create a captured scope for the wrapper guaranteeing a dictionary is always passed
+                async def make_wrapper(instance):
+                    async def wrapper(args, agent_name="default"):
+                        if not isinstance(args, dict):
+                            if hasattr(instance, "parse_cli_args"):
+                                args = instance.parse_cli_args(args)
+                            else:
+                                args = {"command": args if isinstance(args, str) else " ".join(str(x) for x in args)}
+                        return await instance.execute(args, agent_name)
                     return wrapper
                 
                 tool_wrapper = await make_wrapper(tool_instance)
@@ -92,7 +88,8 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                     func=tool_wrapper,
                     description=description,
                     parameters=parameters,
-                    is_native=is_native
+                    is_native=is_native,
+                    tool_instance=tool_instance
                 )
                 logger.info(f"Loaded tool: {tool_name}")
                 

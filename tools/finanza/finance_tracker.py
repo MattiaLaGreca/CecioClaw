@@ -1238,6 +1238,7 @@ Comandi disponibili:
             updated.extend(['Bitpanda', 'Moneyfarm'])
 
         state_path = self.data_paths['state']
+        state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding='utf-8')
 
         lines = ['🦔 PORTFOLIO AGGIORNATO\n']

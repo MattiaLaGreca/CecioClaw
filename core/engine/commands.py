@@ -64,6 +64,13 @@ class CommandRouter:
                 handler=self._cmd_exit
             ),
             SystemCommand(
+                name="consolidate",
+                description="Consolida e promuove i riassunti della memoria a lungo termine",
+                usage="/consolidate",
+                aliases=["promuovi_memoria", "promuovi-memoria"],
+                handler=self._cmd_consolidate
+            ),
+            SystemCommand(
                 name="help",
                 description="Mostra questo messaggio di aiuto",
                 usage="/help",
@@ -197,6 +204,27 @@ class CommandRouter:
         else:
             await self._send_output("👋 Per uscire, usa il terminale locale (Ctrl+C o /exit nella CLI).", reply_callback=reply_callback)
 
+    async def _cmd_consolidate(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /consolidate and /promuovi_memoria."""
+        agent_name = self._engine.current_agent
+        await self._send_output(f"🧠 Consolidamento memoria in corso per **{agent_name}**...", reply_callback=reply_callback, markdown=True)
+        try:
+            res = memory_mgr.consolidate_memory(agent_name)
+            if res.get("status") == "empty":
+                await self._send_output("ℹ️ Nessuna sessione chiusa da consolidare in memoria.", reply_callback=reply_callback)
+                return
+
+            msg_lines = [
+                f"✅ Memoria consolidata con successo per **{agent_name}**!",
+                f"- 📌 Fatti promossi in Generale: {len(res.get('added_general', []))}",
+                f"- 💡 Lezioni promosse: {len(res.get('added_lessons', []))}",
+                f"- 🧹 Sessioni temporanee rimosse da memory.md: {res.get('cleared_sessions_count', 0)}"
+            ]
+            await self._send_output("\n".join(msg_lines), reply_callback=reply_callback, markdown=True)
+        except Exception as e:
+            logger.error("Memory consolidation failed: %s", e)
+            await self._send_output(f"❌ Errore durante il consolidamento: {e}", reply_callback=reply_callback)
+
     async def _cmd_help(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /help — show available commands."""
         # Sezione Comandi di Sistema
@@ -242,7 +270,11 @@ class CommandRouter:
 
         allowed_tools = self._engine.config.get_dict(f"agents.{self._engine.current_agent}.tools") or {}
         canonical_cmd = tool_config.name
-        if actual_cmd not in allowed_tools and canonical_cmd not in allowed_tools:
+        is_system_tool = (
+            canonical_cmd in ("summarize_session", "summarize")
+            or getattr(tool_config.tool_instance, "system_only", False)
+        )
+        if not is_system_tool and actual_cmd not in allowed_tools and canonical_cmd not in allowed_tools:
             await self._send_output(f"⚠️ Tool '{actual_cmd}' non consentito per agente '{self._engine.current_agent}'.", reply_callback=reply_callback)
             return True
 
@@ -260,6 +292,10 @@ class CommandRouter:
                     parsed_args = shlex.split(args) if args else []
                 except ValueError:
                     parsed_args = [str(args)] if args else []
+
+            if isinstance(parsed_args, dict) and canonical_cmd in ("summarize_session", "summarize"):
+                parsed_args.setdefault("active_session_id", self._engine.session_id)
+                parsed_args.setdefault("active_context_messages", self._engine.context_window)
 
             logger.info(f"Executing direct tool '{actual_cmd}' by USER (context: {self._engine.current_agent})")
             

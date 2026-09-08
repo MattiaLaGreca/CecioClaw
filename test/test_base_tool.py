@@ -10,7 +10,7 @@ from core.dispatcher.tool_config import ToolConfig
 from core.dispatcher.dispatcher import ToolDispatcher
 from core.dispatcher.tool_loader import load_all_tools
 from tools.web_search.tool import WebSearchTool
-from tools.finance_tracker.tool import FinanceTrackerTool
+from tools.finanza.tool import FinanzaTool, FinanceTrackerTool
 
 
 # ---------------------------------------------------------------------------
@@ -192,12 +192,18 @@ async def test_loader_registers_basetool_instances():
     assert isinstance(ws_cfg.tool_instance, BaseTool)
     assert isinstance(ws_cfg.tool_instance, WebSearchTool)
 
-    # Verify finance_tracker
-    ft_cfg = dispatcher.get_tool_config("finance_tracker")
+    # Verify finanza
+    ft_cfg = dispatcher.get_tool_config("finanza")
     assert ft_cfg is not None
     assert ft_cfg.tool_instance is not None
     assert isinstance(ft_cfg.tool_instance, BaseTool)
-    assert isinstance(ft_cfg.tool_instance, FinanceTrackerTool)
+    assert isinstance(ft_cfg.tool_instance, FinanzaTool)
+
+    # Verify finance_tracker alias
+    alias_cfg = dispatcher.get_tool_config("finance_tracker")
+    assert alias_cfg is not None
+    assert alias_cfg is ft_cfg
+    assert isinstance(alias_cfg.tool_instance, FinanceTrackerTool)
 
 
 @pytest.mark.asyncio
@@ -238,12 +244,12 @@ async def test_dispatcher_schema_generation():
     dispatcher = ToolDispatcher()
     await load_all_tools(dispatcher)
 
-    # RiccBot typically has finance_tracker in config
+    # RiccBot typically has finanza in config
     schemas = dispatcher.get_tools_schema("RiccBot")
     names = [s["function"]["name"] for s in schemas]
-    assert "finance_tracker" in names
+    assert "finanza" in names
 
-    ft_schema = next(s for s in schemas if s["function"]["name"] == "finance_tracker")
+    ft_schema = next(s for s in schemas if s["function"]["name"] == "finanza")
     assert ft_schema["type"] == "function"
     assert "parameters" in ft_schema["function"]
     assert ft_schema["function"]["parameters"]["type"] == "object"
@@ -260,7 +266,7 @@ async def test_direct_tool_execution_in_commands():
 
     mock_engine = MagicMock()
     mock_engine.current_agent = "RiccBot"
-    mock_engine.config.get_dict.return_value = {"finance_tracker": {}}
+    mock_engine.config.get_dict.return_value = {"finanza": {}}
     mock_engine._append_session = AsyncMock()
     mock_engine._print = MagicMock()
     mock_engine._print_markdown = MagicMock()
@@ -271,7 +277,7 @@ async def test_direct_tool_execution_in_commands():
     router = CommandRouter(mock_engine)
 
     # Mock tool_instance.execute
-    ft_cfg = dispatcher.get_tool_config("finance_tracker")
+    ft_cfg = dispatcher.get_tool_config("finanza")
     assert ft_cfg is not None
 
     received_args = []
@@ -280,7 +286,7 @@ async def test_direct_tool_execution_in_commands():
         return "Saldo simulato: 1000€"
 
     with patch.object(ft_cfg.tool_instance, "execute", side_effect=mock_ft_exec):
-        handled = await router._execute_direct_tool("finance_tracker", "balance", dispatcher)
+        handled = await router._execute_direct_tool("finanza", "balance", dispatcher)
         assert handled is True
         assert len(received_args) == 1
         args_dict, agent = received_args[0]

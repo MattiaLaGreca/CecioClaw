@@ -17,7 +17,7 @@ async def test_multiple_tool_calls_execution():
     mock_engine.agent_config = {"streaming": False}
     mock_engine.current_agent = "RiccBot"
     mock_engine.config.get_dict.return_value = {
-        "finance_tracker": {"keep_to_context": True}
+        "finanza": {"keep_to_context": True}
     }
     mock_engine.config.get_default.return_value = 25
     mock_engine._check_context_saturation = AsyncMock()
@@ -35,12 +35,12 @@ async def test_multiple_tool_calls_execution():
     tool_calls_turn1 = [
         {
             "id": "call_101",
-            "name": "finance_tracker",
+            "name": "finanza",
             "arguments": {"action": "add", "date": "2026-07-31", "type": "income", "category": "Stipendio", "amount": 1000}
         },
         {
             "id": "call_102",
-            "name": "finance_tracker",
+            "name": "finanza",
             "arguments": {"action": "add", "date": "2026-07-31", "type": "income", "category": "Bonus", "amount": 200}
         }
     ]

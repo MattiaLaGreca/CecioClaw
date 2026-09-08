@@ -16,7 +16,7 @@ This module provides the FinanceTracker class with methods for each command:
 
 import json
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Union
 from datetime import datetime
 
 try:
@@ -140,9 +140,9 @@ class FinanceTracker:
     # COMMANDS
     # =========================================================================
     
-    async def cmd_help(self, args: List[str]) -> str:
+    async def cmd_help(self, *args, **kwargs) -> str:
         """Show help message."""
-        return """🦔 Finance Tracker - Riccio Contabile 📊
+        return """🦔 Finanza - Riccio Contabile 📊
 
 Comandi disponibili:
   /balance              → Dashboard rapida
@@ -155,7 +155,7 @@ Comandi disponibili:
   /remove <ID>          → Rimuovi transazione
   /update-portfolio <piattaforma> <valore> [note] → Aggiorna valore investimento"""
     
-    async def cmd_balance(self, args: List[str]) -> str:
+    async def cmd_balance(self, *args, **kwargs) -> str:
         """Quick balance dashboard."""
         header, transactions = self._load_transactions()
         state = self._load_state()
@@ -209,7 +209,7 @@ Comandi disponibili:
         lines.append('')
         return '\n'.join(lines)
     
-    async def cmd_report(self, args: List[str]) -> str:
+    async def cmd_report(self, *args, **kwargs) -> str:
         """Full portfolio report."""
         header, transactions = self._load_transactions()
         state = self._load_state()
@@ -376,49 +376,102 @@ Comandi disponibili:
         
         return '\n'.join(lines)
     
-    async def cmd_add(self, args: List[str]) -> str:
+    async def cmd_add(
+        self,
+        *pos_args,
+        date: Optional[str] = None,
+        type: Optional[str] = None,
+        category: Optional[str] = None,
+        amount: Optional[Union[float, int, str]] = None,
+        description: str = "",
+        **kwargs
+    ) -> str:
         """Add a new transaction."""
-        if len(args) < 4:
+        data_str = None
+        tipo = None
+        categoria_raw = None
+        importo_val = None
+        descrizione = ""
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                data_str = first.get('date') or first.get('data')
+                tipo = first.get('type') or first.get('tipo')
+                categoria_raw = first.get('category') or first.get('categoria')
+                importo_val = first.get('amount') if 'amount' in first else first.get('importo')
+                descrizione = first.get('description') or first.get('descrizione', '')
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) < 4:
+                    return '🦔 Usage: /add <data> <tipo> <categoria> <importo> [descrizione]'
+                data_str = str(raw_list[0])
+                tipo = str(raw_list[1])
+                categoria_raw = str(raw_list[2])
+                importo_val = raw_list[3]
+                descrizione = ' '.join(str(x) for x in raw_list[4:]).strip('"') if len(raw_list) > 4 else ''
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) < 4:
+                    return '🦔 Usage: /add <data> <tipo> <categoria> <importo> [descrizione]'
+                data_str = str(raw_list[0])
+                tipo = str(raw_list[1])
+                categoria_raw = str(raw_list[2])
+                importo_val = raw_list[3]
+                descrizione = ' '.join(str(x) for x in raw_list[4:]).strip('"') if len(raw_list) > 4 else ''
+        else:
+            data_str = date or kwargs.get('data')
+            tipo = type or kwargs.get('tipo')
+            categoria_raw = category or kwargs.get('categoria')
+            importo_val = amount if amount is not None else kwargs.get('importo')
+            descrizione = description or kwargs.get('descrizione', '')
+
+        if not data_str or not tipo or not categoria_raw or importo_val is None:
             return '🦔 Usage: /add <data> <tipo> <categoria> <importo> [descrizione]'
-        
-        data_str = args[0]
-        tipo = args[1].lower()
-        categoria_raw = args[2].lower().replace('-', '_').replace(' ', '_')
-        importo_str = args[3]
-        descrizione = ' '.join(args[4:]).strip('"') if len(args) > 4 else ''
-        
+
+        data_str = str(data_str).strip()
+        tipo = str(tipo).lower().strip()
+        categoria_raw = str(categoria_raw).lower().replace('-', '_').replace(' ', '_').strip()
+        descrizione = str(descrizione).strip('"')
+
         valid_tipi = ['income', 'expense', 'expected', 'invested']
         if tipo not in valid_tipi:
             return f'🦔 Errore: tipo non valido "{tipo}"\n   Usa: income, expense, expected, o invested'
-        
+
         try:
-            import re
-            importo_match = re.match(r"^(\d+\.?\d*)", importo_str.replace(',', '.'))
-            importo_val = importo_match.group(1) if importo_match else importo_str
-            validate_amount(importo_val)
-            importo = float(importo_val)
+            if isinstance(importo_val, (int, float)):
+                importo = float(importo_val)
+                if importo <= 0:
+                    raise ValueError("Importo deve essere un numero positivo (> 0)")
+            else:
+                import re
+                importo_str = str(importo_val)
+                importo_match = re.match(r"^(\d+\.?\d*)", importo_str.replace(',', '.'))
+                importo_val_clean = importo_match.group(1) if importo_match else importo_str
+                validate_amount(importo_val_clean)
+                importo = float(importo_val_clean)
         except ValueError as e:
             return f'🦔 Errore: {e}'
-        
+
         try:
             validate_category(categoria_raw, tipo, self.categories)
         except ValueError as e:
             return f'🦔 Errore: {e}'
-        
+
         header, transactions = self._load_transactions()
-        
+
         max_id = max((t['id'] for t in transactions if isinstance(t.get('id'), int)), default=0)
         new_id = max_id + 1
-        
+
         try:
             from .lib import normalize_date
         except ImportError:
             from lib import normalize_date
-            
+
         normalized_date = normalize_date(data_str)
         if not normalized_date:
             return f'🦔 Errore: formato data non valido. Usa YYYY-MM-DD o GG/MM/AAAA'
-            
+
         transactions.append({
             'id': new_id,
             'data': normalized_date,
@@ -427,14 +480,14 @@ Comandi disponibili:
             'importo': importo,
             'descrizione': descrizione
         })
-        
+
         transactions.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
-        
+
         try:
             write_transactions_csv(self.data_paths['csv'], header, transactions)
         except IOError as e:
             return f'🦔 Errore: {e}'
-        
+
         lines = [
             '✅ Transazione aggiunta con successo!',
             f'📝 ID: {new_id}',
@@ -445,166 +498,247 @@ Comandi disponibili:
         ]
         if descrizione:
             lines.append(f'📝 Descrizione: "{descrizione}"')
-            
+
         return '\n'.join(lines)
-    
-    async def cmd_categories(self, args: List[str]) -> str:
+
+    async def cmd_categories(self, *args, **kwargs) -> str:
         """List all categories."""
         cats = self.categories.get('categories', self.categories)
         lines = ['🦔 Categorie Disponibili:\n']
-        
+
         if cats.get('income') and len(cats['income']) > 0:
             lines.append('💰 ENTRATE (income):')
             for cat in cats['income']:
                 lines.append(f'   • {cat}')
             lines.append('')
-            
+
         if cats.get('expense') and len(cats['expense']) > 0:
             lines.append('💸 USCITE (expense):')
             for cat in cats['expense']:
                 lines.append(f'   • {cat}')
             lines.append('')
-            
+
         if cats.get('invested') and len(cats['invested']) > 0:
             lines.append('📈 INVESTIMENTI (invested):')
             for cat in cats['invested']:
                 lines.append(f'   • {cat}')
             lines.append('')
-            
+
         all_expected = list(cats.get('income', [])) + list(cats.get('expense', []))
         if len(all_expected) > 0:
             lines.append('⏳ PREVISTE (expected):')
             lines.append('   [Condivide tutte le categorie income e expense]')
-            
+
         return '\n'.join(lines)
-    
-    async def cmd_add_category(self, args: List[str]) -> str:
+
+    async def cmd_add_category(
+        self,
+        *pos_args,
+        type: Optional[str] = None,
+        category: Optional[str] = None,
+        **kwargs
+    ) -> str:
         """Add a new category."""
-        if len(args) < 2:
+        tipo_raw = None
+        cat_raw = None
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                tipo_raw = first.get('type') or first.get('tipo')
+                cat_raw = first.get('category') or first.get('categoria')
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) < 2:
+                    return '🦔 Usage: /add-category <income/expense/invested> <categoria>'
+                tipo_raw = str(raw_list[0])
+                cat_raw = str(raw_list[1])
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) < 2:
+                    return '🦔 Usage: /add-category <income/expense/invested> <categoria>'
+                tipo_raw = str(raw_list[0])
+                cat_raw = str(raw_list[1])
+        else:
+            tipo_raw = type or kwargs.get('tipo')
+            cat_raw = category or kwargs.get('categoria')
+
+        if not tipo_raw or not cat_raw:
             return '🦔 Usage: /add-category <income/expense/invested> <categoria>'
-        
-        tipo = args[0].lower()
-        categoria = args[1].lower().replace('-', '_').replace(' ', '_')
-        
+
+        tipo = str(tipo_raw).lower().strip()
+        orig_cat = str(cat_raw).strip()
+        categoria = orig_cat.lower().replace('-', '_').replace(' ', '_')
+
         if tipo not in ['income', 'expense', 'invested']:
             return f'🦔 Errore: tipo "{tipo}" non valido\n   Usa: income, expense o invested'
-            
+
         if not categoria or categoria.strip() == '':
             return '🦔 Errore: categoria non può essere vuota!'
-        
+
         # Check existing
         existing_type = None
         for t, cats in self.categories.get('categories', {}).items():
             if any(c == categoria for c in cats):
                 existing_type = t
                 break
-                
+
         if existing_type:
             if existing_type == tipo:
-                return f'🦔 Errore: categoria "{args[1]}" esiste già nel tipo {tipo}!'
+                return f'🦔 Errore: categoria "{orig_cat}" esiste già nel tipo {tipo}!'
             else:
-                return f'🦔 Errore: categoria "{args[1]}" esiste già nel tipo {existing_type}!\n   Non puoi avere la stessa categoria per tipi diversi.'
-                
+                return f'🦔 Errore: categoria "{orig_cat}" esiste già nel tipo {existing_type}!\n   Non puoi avere la stessa categoria per tipi diversi.'
+
         if 'categories' not in self.categories:
             self.categories['categories'] = {}
         if tipo not in self.categories['categories']:
             self.categories['categories'][tipo] = []
-            
+
         self.categories['categories'][tipo].append(categoria)
         self.categories['categories'][tipo] = sorted(self.categories['categories'][tipo])
         self._save_categories()
-        
+
         lines = [
             '✅ Categoria aggiunta con successo!',
             f'🏷️ Tipo: {tipo.upper()}',
-            f'📝 Nuova categoria: "{args[1]}" (salvata come "{categoria}")',
+            f'📝 Nuova categoria: "{orig_cat}" (salvata come "{categoria}")',
             '',
             f'🔹 Categorie attuali per tipo {tipo}:'
         ]
         for cat in self.categories['categories'][tipo]:
             lines.append(f'   • {cat}')
-            
+
         if tipo in ['income', 'expense']:
             lines.append('')
             lines.append('⏳ Nota: Questa categoria sarà anche disponibile per transazioni "expected" (previste)!')
-            
+
         return '\n'.join(lines)
-    
-    async def cmd_confirm(self, args: List[str]) -> str:
+
+    async def cmd_confirm(
+        self,
+        *pos_args,
+        id: Optional[Union[int, str]] = None,
+        date: Optional[str] = None,
+        amount: Optional[Union[float, int, str]] = None,
+        description: Optional[str] = None,
+        **kwargs
+    ) -> str:
         """Confirm an expected transaction."""
-        if len(args) < 1:
+        tx_id_raw = None
+        new_date_str = None
+        new_importo_val = None
+        new_desc_str = None
+
+        skip_vals = ["{}", "-", "", None]
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                tx_id_raw = first.get('id')
+                new_date_str = first.get('date') or first.get('data')
+                new_importo_val = first.get('amount') if 'amount' in first else first.get('importo')
+                new_desc_str = first.get('description') if 'description' in first else first.get('descrizione')
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) < 1:
+                    return '🦔 Usage: /confirm <ID> [data] [importo] [descrizione]'
+                tx_id_raw = raw_list[0]
+                new_date_str = raw_list[1] if len(raw_list) > 1 and raw_list[1] not in skip_vals else None
+                new_importo_val = raw_list[2] if len(raw_list) > 2 and raw_list[2] not in skip_vals else None
+                new_desc_str = raw_list[3] if len(raw_list) > 3 and raw_list[3] not in skip_vals else None
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) < 1:
+                    return '🦔 Usage: /confirm <ID> [data] [importo] [descrizione]'
+                tx_id_raw = raw_list[0]
+                new_date_str = raw_list[1] if len(raw_list) > 1 and raw_list[1] not in skip_vals else None
+                new_importo_val = raw_list[2] if len(raw_list) > 2 and raw_list[2] not in skip_vals else None
+                new_desc_str = raw_list[3] if len(raw_list) > 3 and raw_list[3] not in skip_vals else None
+        else:
+            tx_id_raw = id or kwargs.get('id')
+            new_date_str = date or kwargs.get('data')
+            new_importo_val = amount if amount is not None else kwargs.get('importo')
+            new_desc_str = description if description is not None else kwargs.get('descrizione')
+
+        if tx_id_raw is None:
             return '🦔 Usage: /confirm <ID> [data] [importo] [descrizione]'
-        
+
+        if new_date_str in skip_vals:
+            new_date_str = None
+        if new_importo_val in skip_vals:
+            new_importo_val = None
+        if new_desc_str in skip_vals:
+            new_desc_str = None
+
         try:
-            tx_id = int(args[0])
+            tx_id = int(tx_id_raw)
             if tx_id <= 0:
                 raise ValueError
-        except ValueError:
+        except (ValueError, TypeError):
             return '🦔 Errore: ID deve essere un numero intero positivo (> 0)'
-            
-        skip_vals = ["{}", "-", ""]
-        new_date_str = args[1] if len(args) > 1 and args[1] not in skip_vals else None
-        new_importo_str = args[2] if len(args) > 2 and args[2] not in skip_vals else None
-        new_desc_str = args[3] if len(args) > 3 and args[3] not in skip_vals else None
-        
+
         try:
             from .lib import normalize_date, validate_amount
         except ImportError:
             from lib import normalize_date, validate_amount
-            
+
         nuova_data = None
         if new_date_str:
-            nuova_data = normalize_date(new_date_str)
+            nuova_data = normalize_date(str(new_date_str))
             if not nuova_data:
                 return f'🦔 Errore: data invalida "{new_date_str}"'
-                
+
         nuovo_importo = None
-        if new_importo_str:
+        if new_importo_val is not None:
             try:
-                validate_amount(new_importo_str)
-                nuovo_importo = float(new_importo_str)
+                if isinstance(new_importo_val, (int, float)):
+                    nuovo_importo = float(new_importo_val)
+                    if nuovo_importo <= 0:
+                        raise ValueError("Importo deve essere un numero positivo (> 0)")
+                else:
+                    validate_amount(str(new_importo_val))
+                    nuovo_importo = float(str(new_importo_val))
             except ValueError as e:
                 return f'🦔 Errore: {e}'
-                
+
         header, transactions = self._load_transactions()
         if not transactions:
             return '🦔 Errore: il file CSV è vuoto!'
-            
+
         tx_index = -1
         for i, t in enumerate(transactions):
             if isinstance(t.get('id'), int) and t['id'] == tx_id:
                 tx_index = i
                 break
-                
+
         if tx_index == -1:
             return f'🦔 Errore: transazione con ID {tx_id} non trovata nel CSV!'
-            
+
         tx = transactions[tx_index]
         if tx['tipo'] != 'expected':
             return f'🦔 Errore: la transazione con ID {tx_id} non è di tipo "expected" (prevista)!'
-            
+
         eff_type = get_effective_type(tx['categoria'], self.categories)
         if not eff_type:
             return f'🦔 Errore: la categoria "{tx["categoria"]}" non può essere una transazione expected!'
-            
+
         final_date = nuova_data or tx['data']
         final_importo = nuovo_importo if nuovo_importo is not None else tx['importo']
-        
+
         tx['tipo'] = eff_type
         tx['data'] = final_date
         tx['importo'] = final_importo
-        
+
         if new_desc_str is not None:
-            # Override description only if explicitly provided and not ignored with {}
-            tx['descrizione'] = new_desc_str
-        
+            tx['descrizione'] = str(new_desc_str)
+
         transactions.sort(key=lambda t: (normalize_date(t.get('data', '')) or '0000-00-00', t.get('id', 0)))
-        
+
         try:
             write_transactions_csv(self.data_paths['csv'], header, transactions)
         except IOError as e:
             return f'🦔 Errore: {e}'
-            
+
         lines = [
             '✅ Transazione convertita con successo!',
             f'📝 ID: {tx_id}',
@@ -615,96 +749,154 @@ Comandi disponibili:
         ]
         if tx.get('descrizione'):
             lines.append(f'📝 Descrizione: "{tx["descrizione"]}"')
-            
+
         type_names = {'income': 'Entrata', 'expense': 'Uscita'}
         lines.append('')
         lines.append(f'{type_names.get(eff_type, eff_type)} "{tx["categoria"]}" registrata come effettiva!')
-        
+
         return '\n'.join(lines)
-    
-    async def cmd_edit(self, args: List[str]) -> str:
+
+    async def cmd_edit(
+        self,
+        *pos_args,
+        id: Optional[Union[int, str]] = None,
+        date: Optional[str] = None,
+        category: Optional[str] = None,
+        amount: Optional[Union[float, int, str]] = None,
+        description: Optional[str] = None,
+        **kwargs
+    ) -> str:
         """Edit an existing transaction."""
-        if len(args) < 1:
+        tx_id_raw = None
+        new_date_str = None
+        new_cat_str = None
+        new_importo_val = None
+        new_desc_str = None
+
+        skip_vals = ["{}", "-", "", None]
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                tx_id_raw = first.get('id')
+                new_date_str = first.get('date') or first.get('data')
+                new_cat_str = first.get('category') or first.get('categoria')
+                new_importo_val = first.get('amount') if 'amount' in first else first.get('importo')
+                new_desc_str = first.get('description') if 'description' in first else first.get('descrizione')
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) < 1:
+                    return '🦔 Usage: /edit <ID> [data] [category] [importo] [descrizione]'
+                tx_id_raw = raw_list[0]
+                new_date_str = raw_list[1] if len(raw_list) > 1 and raw_list[1] not in skip_vals else None
+                new_cat_str = raw_list[2] if len(raw_list) > 2 and raw_list[2] not in skip_vals else None
+                new_importo_val = raw_list[3] if len(raw_list) > 3 and raw_list[3] not in skip_vals else None
+                new_desc_str = ' '.join(str(x) for x in raw_list[4:]).strip('"') if len(raw_list) > 4 and raw_list[4] not in skip_vals else None
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) < 1:
+                    return '🦔 Usage: /edit <ID> [data] [category] [importo] [descrizione]'
+                tx_id_raw = raw_list[0]
+                new_date_str = raw_list[1] if len(raw_list) > 1 and raw_list[1] not in skip_vals else None
+                new_cat_str = raw_list[2] if len(raw_list) > 2 and raw_list[2] not in skip_vals else None
+                new_importo_val = raw_list[3] if len(raw_list) > 3 and raw_list[3] not in skip_vals else None
+                new_desc_str = ' '.join(str(x) for x in raw_list[4:]).strip('"') if len(raw_list) > 4 and raw_list[4] not in skip_vals else None
+        else:
+            tx_id_raw = id or kwargs.get('id')
+            new_date_str = date or kwargs.get('data')
+            new_cat_str = category or kwargs.get('categoria')
+            new_importo_val = amount if amount is not None else kwargs.get('importo')
+            new_desc_str = description if description is not None else kwargs.get('descrizione')
+
+        if tx_id_raw is None:
             return '🦔 Usage: /edit <ID> [data] [category] [importo] [descrizione]'
-        
+
+        if new_date_str in skip_vals:
+            new_date_str = None
+        if new_cat_str in skip_vals:
+            new_cat_str = None
+        if new_importo_val in skip_vals:
+            new_importo_val = None
+        if new_desc_str in skip_vals:
+            new_desc_str = None
+
         try:
-            tx_id = int(args[0])
+            tx_id = int(tx_id_raw)
             if tx_id <= 0:
                 raise ValueError
-        except ValueError:
+        except (ValueError, TypeError):
             return '🦔 Errore: ID deve essere un numero intero positivo (> 0)'
-            
-        skip_vals = ["{}", "-", ""]
-        new_date_str = args[1] if len(args) > 1 and args[1] not in skip_vals else None
-        new_cat_str = args[2] if len(args) > 2 and args[2] not in skip_vals else None
-        new_importo_str = args[3] if len(args) > 3 and args[3] not in skip_vals else None
-        new_desc_str = args[4] if len(args) > 4 and args[4] not in skip_vals else None
-        
+
         try:
             from .lib import normalize_date, validate_amount
         except ImportError:
             from lib import normalize_date, validate_amount
-            
+
         nuova_data = None
         if new_date_str:
-            nuova_data = normalize_date(new_date_str)
+            nuova_data = normalize_date(str(new_date_str))
             if not nuova_data:
                 return f'🦔 Errore: data invalida "{new_date_str}"'
-                
+
         nuovo_importo = None
-        if new_importo_str:
+        if new_importo_val is not None:
             try:
-                validate_amount(new_importo_str)
-                nuovo_importo = float(new_importo_str)
+                if isinstance(new_importo_val, (int, float)):
+                    nuovo_importo = float(new_importo_val)
+                    if nuovo_importo <= 0:
+                        raise ValueError("Importo deve essere un numero positivo (> 0)")
+                else:
+                    validate_amount(str(new_importo_val))
+                    nuovo_importo = float(str(new_importo_val))
             except ValueError as e:
                 return f'🦔 Errore: {e}'
-                
+
         header, transactions = self._load_transactions()
         if not transactions:
             return '🦔 Errore: il file CSV è vuoto!'
-            
+
         tx_index = -1
         for i, t in enumerate(transactions):
             if isinstance(t.get('id'), int) and t['id'] == tx_id:
                 tx_index = i
                 break
-                
+
         if tx_index == -1:
-            return f'🦔 Errore: transazione con ID {tx_id} non trovata nel CSV!'
-            
+            return f'🦔 Errore: transazione con ID {tx_id} non trovata nel CSV!\n   Verifica che l\'ID sia corretto o usa /last per vedere le transazioni disponibili'
+
         tx = transactions[tx_index]
-        
+
         nuova_categoria = None
         if new_cat_str:
             try:
                 from .lib import normalize_category, validate_category
             except ImportError:
                 from lib import normalize_category, validate_category
-                
+
             try:
-                validate_category(new_cat_str, tx['tipo'], self.categories)
-                nuova_categoria = normalize_category(new_cat_str)
+                validate_category(str(new_cat_str), tx['tipo'], self.categories)
+                nuova_categoria = normalize_category(str(new_cat_str))
             except ValueError as e:
                 return f'🦔 Errore: {e}'
-        
+
         final_date = nuova_data or tx['data']
         final_importo = nuovo_importo if nuovo_importo is not None else tx['importo']
         final_categoria = nuova_categoria or tx['categoria']
-        
+
         tx['data'] = final_date
         tx['importo'] = final_importo
         tx['categoria'] = final_categoria
-        
+
         if new_desc_str is not None:
-            tx['descrizione'] = new_desc_str
-        
+            tx['descrizione'] = str(new_desc_str)
+
         transactions.sort(key=lambda t: (normalize_date(t.get('data', '')) or '0000-00-00', t.get('id', 0)))
-        
+
         try:
             write_transactions_csv(self.data_paths['csv'], header, transactions)
         except IOError as e:
             return f'🦔 Errore: {e}'
-            
+
         lines = [
             '✅ Transazione modificata con successo!',
             f'📝 ID: {tx_id}',
@@ -714,71 +906,115 @@ Comandi disponibili:
         ]
         if tx.get('descrizione'):
             lines.append(f'📝 Descrizione: "{tx["descrizione"]}"')
-            
+
         return '\n'.join(lines)
 
-    async def cmd_last(self, args: List[str]) -> str:
+    async def cmd_last(
+        self,
+        *pos_args,
+        limit: Optional[Union[int, str]] = None,
+        type: Optional[str] = None,
+        **kwargs
+    ) -> str:
         """Show last N transactions."""
         n = 10
         filter_type = None
-        
-        if args:
-            if not args[0].isdigit():
-                lines = [
-                    '🦔 Usage: /last <N> [income|expense|expected|invested]',
-                    '   N: numero di transazioni da mostrare',
-                    '   tipo-filtro (opzionale): income, expense, expected, invested'
-                ]
-                return '\n'.join(lines)
-            n = int(args[0])
-            if len(args) > 1:
-                filter_type = args[1].lower()
-                
-        if filter_type and filter_type not in ['income', 'expense', 'expected', 'invested']:
-            return f'🦔 Errore: tipo non valido "{filter_type}"\n   Usa: income, expense, expected, o invested'
-            
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                n_raw = first.get('limit') if 'limit' in first else first.get('n', 10)
+                filter_type = first.get('type')
+                try:
+                    n = int(n_raw)
+                except (ValueError, TypeError):
+                    n = 10
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if raw_list:
+                    if not str(raw_list[0]).isdigit():
+                        lines = [
+                            '🦔 Usage: /last <N> [income|expense|expected|invested]',
+                            '   N: numero di transazioni da mostrare',
+                            '   tipo-filtro (opzionale): income, expense, expected, invested'
+                        ]
+                        return '\n'.join(lines)
+                    n = int(raw_list[0])
+                    if len(raw_list) > 1:
+                        filter_type = str(raw_list[1]).lower()
+            else:
+                raw_list = list(pos_args)
+                if raw_list:
+                    if not str(raw_list[0]).isdigit():
+                        lines = [
+                            '🦔 Usage: /last <N> [income|expense|expected|invested]',
+                            '   N: numero di transazioni da mostrare',
+                            '   tipo-filtro (opzionale): income, expense, expected, invested'
+                        ]
+                        return '\n'.join(lines)
+                    n = int(raw_list[0])
+                    if len(raw_list) > 1:
+                        filter_type = str(raw_list[1]).lower()
+        else:
+            if limit is not None:
+                try:
+                    n = int(limit)
+                except (ValueError, TypeError):
+                    n = 10
+            elif 'n' in kwargs:
+                try:
+                    n = int(kwargs['n'])
+                except (ValueError, TypeError):
+                    n = 10
+            filter_type = type or kwargs.get('filter_type')
+
+        if filter_type:
+            filter_type = str(filter_type).lower().strip()
+            if filter_type not in ['income', 'expense', 'expected', 'invested']:
+                return f'🦔 Errore: tipo non valido "{filter_type}"\n   Usa: income, expense, expected, o invested'
+
         header, transactions = self._load_transactions()
         if not transactions:
             return '🦔 Nessun dato nel CSV'
-            
+
         if filter_type:
             transactions = [t for t in transactions if t['tipo'] == filter_type]
-            
+
         transactions.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
-        
+
         if n == 0:
             today = datetime.now()
             first_day = f'{today.year}-{str(today.month).zfill(2)}-01'
             last_n = [t for t in transactions if t['data'] >= first_day]
         else:
             last_n = transactions[-n:] if len(transactions) >= n else transactions
-            
+
         if not last_n:
             ret = '🦔 Nessuna transazione trovata'
             if filter_type:
                 ret += f'\n   (filtro: {filter_type})'
             return ret
-            
+
         lines = [f'# 🦔 ULTIME {len(last_n)} TRANSAZIONI']
         if n == 0:
             lines.append('## 📊 PERIODO: ULTIMO MESE')
         elif filter_type:
             lines.append(f'## 📊 FILTRO: {filter_type.upper()}')
-            
+
         summary = {'income': 0, 'expense': 0, 'invested': 0}
         expected_income = 0
         expected_expense = 0
-        
+
         for tx in last_n:
             val = float(tx['importo'])
-            
+
             if tx['tipo'] == 'income': summary['income'] += val
             elif tx['tipo'] == 'expense': summary['expense'] += val
             elif tx['tipo'] == 'invested': summary['invested'] += val
-            
+
             sign = ''
             emoji = '•'
-            
+
             if tx['tipo'] == 'expected':
                 eff_type = get_effective_type(tx['categoria'], self.categories)
                 sign = '+' if eff_type == 'income' else '-'
@@ -791,12 +1027,12 @@ Comandi disponibili:
                 if tx['tipo'] == 'income': sign, emoji = '+', '💰'
                 elif tx['tipo'] == 'expense': sign, emoji = '-', '💸'
                 elif tx['tipo'] == 'invested': sign, emoji = '→', '📈'
-                
+
             desc_part = f'  "{tx["descrizione"]}"' if tx.get('descrizione') else ''
             lines.append(f'- [{tx["id"]}]  {tx["data"]}  {emoji}  {format_category(tx["categoria"])}  {sign}{val:.2f}€{desc_part}')
-            
+
         expected_net = expected_income - expected_expense
-        
+
         lines.append('\n## 📊 RIEPILOGO:')
         if summary['income'] > 0: lines.append(f"- 💰 Entrate: +{summary['income']:.2f}€")
         if summary['expense'] > 0: lines.append(f"- 💸 Uscite: -{summary['expense']:.2f}€")
@@ -804,31 +1040,50 @@ Comandi disponibili:
             sign = '+' if expected_net >= 0 else ''
             lines.append(f"- 📅 Previste: {sign}{expected_net:.2f}€")
         if summary['invested'] > 0: lines.append(f"- 📈 Investimenti: -{summary['invested']:.2f}€")
-        
+
         netto_reale = summary['income'] - summary['expense'] - summary['invested']
         proiezione_netto = netto_reale + expected_income - expected_expense
-        
+
         lines.append(f'### ✅ NETTO: {"+" if netto_reale >= 0 else ""}{netto_reale:.2f}€')
         lines.append(f'### 🔮 PROIEZIONE (con previste): {"+" if proiezione_netto >= 0 else ""}{proiezione_netto:.2f}€')
-        
+
         return '\n'.join(lines)
-    
-    async def cmd_remove(self, args: List[str]) -> str:
+
+    async def cmd_remove(
+        self,
+        *pos_args,
+        id: Optional[Union[int, str]] = None,
+        **kwargs
+    ) -> str:
         """Remove a transaction."""
-        if len(args) < 1:
+        tx_id_raw = None
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                tx_id_raw = first.get('id')
+            elif isinstance(first, (list, tuple)):
+                if len(first) > 0:
+                    tx_id_raw = first[0]
+            else:
+                tx_id_raw = pos_args[0]
+        else:
+            tx_id_raw = id or kwargs.get('id')
+
+        if tx_id_raw is None:
             return '🦔 Usage: /remove <ID>\n\n   ID: numero intero > 0 della transazione da rimuovere\n\nEsempi:\n   /remove 219  → Rimuove la transazione con ID 219'
-        
+
         try:
-            tx_id = int(args[0])
+            tx_id = int(tx_id_raw)
             if tx_id <= 0:
                 raise ValueError
-        except ValueError:
+        except (ValueError, TypeError):
             return '🦔 Errore: ID deve essere un numero intero positivo (> 0)'
-            
+
         header, transactions = self._load_transactions()
         if not transactions:
             return '🦔 Errore: il file CSV è vuoto!'
-            
+
         tx_found = None
         filtered = []
         for t in transactions:
@@ -836,17 +1091,17 @@ Comandi disponibili:
                 tx_found = t
             else:
                 filtered.append(t)
-                
+
         if not tx_found:
             return f"🦔 Errore: transazione con ID {tx_id} non trovata nel CSV!\n   Verifica che l'ID sia corretto o usa /last per vedere le transazioni disponibili"
-            
+
         filtered.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
-        
+
         try:
             write_transactions_csv(self.data_paths['csv'], header, filtered)
         except IOError as e:
             return f'🦔 Errore: {e}'
-            
+
         lines = [
             '✅ Transazione rimossa con successo!',
             f'📝 ID rimosso: {tx_id}',
@@ -856,10 +1111,77 @@ Comandi disponibili:
             f'💸 Importo: €{tx_found["importo"]:.2f}'
         ]
         return '\n'.join(lines)
-    
-    async def cmd_update_portfolio(self, args: List[str]) -> str:
+
+    async def cmd_update_portfolio(
+        self,
+        *pos_args,
+        platform: Optional[str] = None,
+        value: Optional[Union[float, int, str]] = None,
+        description: Optional[str] = None,
+        note: Optional[str] = None,
+        moneyfarm_value: Optional[Union[float, int, str]] = None,
+        **kwargs
+    ) -> str:
         """Update investment market value."""
-        if len(args) < 2:
+        platform_raw = None
+        val_str1 = None
+        val_str2 = None
+        new_note_in = None
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                platform_raw = first.get('platform')
+                val_str1 = first.get('value')
+                val_str2 = first.get('moneyfarm_value')
+                new_note_in = first.get('description') or first.get('note')
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) < 2:
+                    lines = [
+                        '🦔 Update Portfolio Values\n',
+                        'Uso: /update-portfolio <platform> <value> [note]\n',
+                        'Piattaforme:',
+                        '  bitpanda   → aggiorna solo Bitpanda',
+                        '  moneyfarm  → aggiorna solo Moneyfarm',
+                        '  all        → aggiorna entrambe (serve un secondo valore)\n',
+                        'Esempio: /update-portfolio bitpanda 2800 "Aggiornato manualmente"'
+                    ]
+                    return '\n'.join(lines)
+                platform_raw = raw_list[0]
+                val_str1 = raw_list[1]
+                if platform_raw == 'all':
+                    val_str2 = raw_list[2] if len(raw_list) > 2 else None
+                    new_note_in = ' '.join(str(x) for x in raw_list[3:]) if len(raw_list) > 3 else None
+                else:
+                    new_note_in = ' '.join(str(x) for x in raw_list[2:]) if len(raw_list) > 2 else None
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) < 2:
+                    lines = [
+                        '🦔 Update Portfolio Values\n',
+                        'Uso: /update-portfolio <platform> <value> [note]\n',
+                        'Piattaforme:',
+                        '  bitpanda   → aggiorna solo Bitpanda',
+                        '  moneyfarm  → aggiorna solo Moneyfarm',
+                        '  all        → aggiorna entrambe (serve un secondo valore)\n',
+                        'Esempio: /update-portfolio bitpanda 2800 "Aggiornato manualmente"'
+                    ]
+                    return '\n'.join(lines)
+                platform_raw = raw_list[0]
+                val_str1 = raw_list[1]
+                if platform_raw == 'all':
+                    val_str2 = raw_list[2] if len(raw_list) > 2 else None
+                    new_note_in = ' '.join(str(x) for x in raw_list[3:]) if len(raw_list) > 3 else None
+                else:
+                    new_note_in = ' '.join(str(x) for x in raw_list[2:]) if len(raw_list) > 2 else None
+        else:
+            platform_raw = platform or kwargs.get('platform')
+            val_str1 = value if value is not None else kwargs.get('value')
+            val_str2 = moneyfarm_value if moneyfarm_value is not None else kwargs.get('moneyfarm_value')
+            new_note_in = description or note or kwargs.get('description') or kwargs.get('note')
+
+        if not platform_raw or val_str1 is None:
             lines = [
                 '🦔 Update Portfolio Values\n',
                 'Uso: /update-portfolio <platform> <value> [note]\n',
@@ -870,58 +1192,54 @@ Comandi disponibili:
                 'Esempio: /update-portfolio bitpanda 2800 "Aggiornato manualmente"'
             ]
             return '\n'.join(lines)
-            
-        platform = args[0].lower()
-        
+
+        platform = str(platform_raw).lower().strip()
+
         state = self._load_state()
         if 'resoconti' not in state: state['resoconti'] = {}
         if not isinstance(state['resoconti'].get('saldo_bitpanda_attuale'), list):
             state['resoconti']['saldo_bitpanda_attuale'] = []
         if not isinstance(state['resoconti'].get('saldo_moneyfarm_attuale'), list):
             state['resoconti']['saldo_moneyfarm_attuale'] = []
-            
+
         today = datetime.now()
         date_str = f"{str(today.day).zfill(2)}/{str(today.month).zfill(2)}/{today.year}"
-        new_note = ' '.join(args[2:]) if len(args) > 2 else f'Aggiornato manualmente il {date_str}'
-        
+        new_note = str(new_note_in) if new_note_in else f'Aggiornato manualmente il {date_str}'
+
         updated = []
-        
+
         if platform in ['bitpanda', 'all']:
-            if platform == 'all':
-                if len(args) < 3:
-                    return '🦔 Errore: con "all" serve il valore per entrambe le piattaforme.\n   Uso: /update-portfolio all <bitpanda_value> <moneyfarm_value>'
-                val_str = args[1]
-            else:
-                val_str = args[1]
-                
+            bp_str = str(val_str1)
             try:
-                new_value = float(val_str.replace(',', '.'))
+                new_value = float(bp_str.replace(',', '.'))
             except ValueError:
                 return '🦔 Errore: valore non valido per Bitpanda.'
-                
+
             state['resoconti']['saldo_bitpanda_attuale'].append({'value': new_value, 'note': new_note})
             if platform == 'bitpanda': updated.append('Bitpanda')
-            
+
         if platform in ['moneyfarm', 'all']:
             if platform == 'all':
-                mf_val_str = args[2]
+                if val_str2 is None:
+                    return '🦔 Errore: con "all" serve il valore per entrambe le piattaforme.\n   Uso: /update-portfolio all <bitpanda_value> <moneyfarm_value>'
+                mf_str = str(val_str2)
             else:
-                mf_val_str = args[1]
-                
+                mf_str = str(val_str1)
+
             try:
-                mf_value = float(mf_val_str.replace(',', '.'))
+                mf_value = float(mf_str.replace(',', '.'))
             except ValueError:
                 return '🦔 Errore: valore non valido per Moneyfarm.'
-                
+
             state['resoconti']['saldo_moneyfarm_attuale'].append({'value': mf_value, 'note': new_note})
             if platform == 'moneyfarm': updated.append('Moneyfarm')
-            
+
         if platform == 'all':
             updated.extend(['Bitpanda', 'Moneyfarm'])
-            
+
         state_path = self.data_paths['state']
         state_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding='utf-8')
-        
+
         lines = ['🦔 PORTFOLIO AGGIORNATO\n']
         if 'Bitpanda' in updated:
             val = state['resoconti']['saldo_bitpanda_attuale'][-1]['value']
@@ -929,10 +1247,10 @@ Comandi disponibili:
         if 'Moneyfarm' in updated:
             val = state['resoconti']['saldo_moneyfarm_attuale'][-1]['value']
             lines.append(f'🏦 Moneyfarm: {val}€')
-            
+
         lines.append('\n✅ Valori aggiornati in state.json (cronologia conservata)\n')
         return '\n'.join(lines)
-    
+
     async def get_help(self) -> str:
         """Get help text."""
-        return await self.cmd_help([])
+        return await self.cmd_help()

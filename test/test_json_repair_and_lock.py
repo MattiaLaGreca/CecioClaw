@@ -105,7 +105,7 @@ def test_normalize_tool_arguments_free_text_fallback():
     assert res_search == {"query": "latest news on AI"}
 
     # Finance/CLI heuristic
-    res_cmd = normalize_tool_arguments("balance --detailed", tool_name="finance_tracker")
+    res_cmd = normalize_tool_arguments("balance --detailed", tool_name="finanza")
     assert res_cmd == {"command": "balance --detailed"}
 
     # Explicit default_key
@@ -120,7 +120,7 @@ def test_normalize_tool_arguments_free_text_fallback():
 
 def test_normalize_tool_arguments_from_list_and_scalars():
     """Verify normalization of lists and scalar types."""
-    assert normalize_tool_arguments(["balance", "2026"], tool_name="finance_tracker") == {"command": "balance 2026"}
+    assert normalize_tool_arguments(["balance", "2026"], tool_name="finanza") == {"command": "balance 2026"}
     assert normalize_tool_arguments(["apple", "pie"], tool_name="web_search") == {"query": "apple pie"}
     assert normalize_tool_arguments(42, default_key="count") == {"count": 42}
 
@@ -137,7 +137,7 @@ async def test_multiple_tool_calls_mixed_payload_resilience():
     mock_engine.context_max_tokens = 4096
     mock_engine.current_agent = "RiccBot"
     mock_engine.config.get_dict.return_value = {
-        "finance_tracker": {"keep_to_context": True}
+        "finanza": {"keep_to_context": True}
     }
     mock_engine.config.get_default.return_value = 25
     mock_engine._append_session = AsyncMock()
@@ -154,12 +154,12 @@ async def test_multiple_tool_calls_mixed_payload_resilience():
     tool_calls_turn1 = [
         {
             "id": "call_1",
-            "name": "finance_tracker",
+            "name": "finanza",
             "arguments": "```json\n{'action': 'balance'}\n```",  # Needs repair
         },
         {
             "id": "call_2",
-            "name": "finance_tracker",
+            "name": "finanza",
             "arguments": {"corrupt": True},
         },
     ]

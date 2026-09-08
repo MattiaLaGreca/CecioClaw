@@ -54,8 +54,8 @@ Per garantire massima pulizia e zero regressioni:
 
 - [x] **M2.1 — Classe Astratta `BaseTool`**
   - Definizione formale del contratto di ogni tool (interfaccia tipizzata con input schema e metadata).
-- [ ] **M2.2 — Rinomina Definitiva `finance_tracker`**
-  - Sostituzione globale dei riferimenti verso un nome più immediato (`spese` o `bilancio`).
+- [x] **M2.2 — Rinomina Definitiva `finance_tracker` in `finanza`**
+  - Sostituzione globale dei riferimenti verso il nome ufficiale `finanza`, prompt aggiornati, firme interne modernizzate e alias retrocompatibile nel Dispatcher.
 - [ ] **M2.3 — Tool `summarize_session` Ufficiale**
   - Implementazione concreta del tool di riassunto della sessione per chiudere il ciclo della memoria a lungo termine.
 - [ ] **M2.4 — Tool Sandboxed per Operazioni su File**

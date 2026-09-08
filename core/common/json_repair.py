@@ -191,7 +191,7 @@ def _infer_default_key(tool_name: Optional[str], text: str) -> str:
         name_lower = tool_name.lower()
         if any(w in name_lower for w in ("search", "find", "query", "lookup", "google", "ddg")):
             return "query"
-        if any(w in name_lower for w in ("finance", "exec", "cmd", "bash", "shell", "run")):
+        if any(w in name_lower for w in ("finance", "finanza", "exec", "cmd", "bash", "shell", "run")):
             return "command"
 
     text_lower = text.strip().lower()

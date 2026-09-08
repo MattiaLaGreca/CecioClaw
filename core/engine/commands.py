@@ -241,12 +241,15 @@ class CommandRouter:
             return False
 
         allowed_tools = self._engine.config.get_dict(f"agents.{self._engine.current_agent}.tools") or {}
-        if actual_cmd not in allowed_tools:
+        canonical_cmd = tool_config.name
+        if actual_cmd not in allowed_tools and canonical_cmd not in allowed_tools:
             await self._send_output(f"⚠️ Tool '{actual_cmd}' non consentito per agente '{self._engine.current_agent}'.", reply_callback=reply_callback)
             return True
 
         try:
-            yaml_settings = allowed_tools.get(actual_cmd, {}) if isinstance(allowed_tools.get(actual_cmd), dict) else {}
+            yaml_settings = allowed_tools.get(canonical_cmd) or allowed_tools.get(actual_cmd) or {}
+            if not isinstance(yaml_settings, dict):
+                yaml_settings = {}
             tool_settings = {**tool_config.default_settings, **yaml_settings}
             out_chars = int(tool_settings.get("show_output_chars", 0))
             

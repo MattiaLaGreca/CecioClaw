@@ -25,7 +25,7 @@ Per garantire massima pulizia e zero regressioni:
 
 ---
 
-## 🗺️ Roadmap a 4 Milestone
+## 🗺️ Roadmap a 5 Milestone
 
 ### Milestone 1: Fondamenta & Resilienza del Core (Kernel Hardening)
 *Obiettivo: Rendere il core affidabile, sicuro e protetto da crash o corruzioni.*
@@ -92,3 +92,19 @@ Per garantire massima pulizia e zero regressioni:
   - Scheduler asincrono per azioni periodiche, reminder e riepiloghi automatici.
 - [ ] **M4.4 — Flotta Agenti Specialistici**
   - Configurazione progressiva degli agenti: Architetto, Archivista, Coding, Tracker.
+
+---
+
+### Milestone 5: Consolidamento, Rifinitura & Clean-up Generale
+*Obiettivo: Bonificare il debito tecnico accumulato, rimuovere codice obsoleto e consolidare test e documentazione.*
+
+- [ ] **M5.1 — Audit di Coerenza & Rimozione Codice Dead/Legacy**
+  - Identificazione ed eliminazione sistematica di fallback temporanei, shims di retrocompatibilità superati, funzioni e moduli non più referenziati.
+  - Bonifica di log ridondanti, residui di debug e file temporanei nel repository.
+- [ ] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
+  - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` e script di supporto.
+- [ ] **M5.3 — End-to-End Test Suite & Hardening della CI/Test Runner**
+  - Consolidamento della suite di test completa (`pytest`), eliminazione di test orfani o ridondanti, verifica coperture edge-case su tutti i sottosistemi.
+- [ ] **M5.4 — Allineamento Documentazione & Setup Finale**
+  - Aggiornamento di `README.md`, guide architetturali e commenti di `config_template.yaml` per riflettere lo stato finale del sistema.
+

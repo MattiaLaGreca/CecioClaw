@@ -102,6 +102,8 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
             "search": "web_search",
             "summarize": "summarize_session",
             "finance_tracker": "finanza",
+            "recall": "cerca_memoria",
+            "memory_search": "cerca_memoria",
         })
         
         for t_name in list(dispatcher.tools_registry.keys()):

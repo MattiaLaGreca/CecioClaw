@@ -104,6 +104,8 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
             "finance_tracker": "finanza",
             "recall": "cerca_memoria",
             "memory_search": "cerca_memoria",
+            "ls": "list_directory",
+            "dir": "list_directory",
         })
         
         for t_name in list(dispatcher.tools_registry.keys()):

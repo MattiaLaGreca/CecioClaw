@@ -28,4 +28,15 @@ La tua memoria è strutturata a due livelli in `memory.md`:
 - **Precisione nelle query**: Formula query con parole chiave rilevanti e specifiche (es. `query: "progetto raspberry link"` o `query: "decisione architettura database"`).
 - **Integrazione naturale**: Utilizza gli estratti restituiti dal tool per rispondere all'utente in modo informato e preciso, citando se opportuno il contesto della sessione precedente.
 
+## Operazioni su File (`read_file`, `write_file`, `list_directory`)
+
+- **Esplorazione (`list_directory` / `ls`)**: Usa `list_directory` per ispezionare cartelle, scoprire file presenti e verificarne la struttura (supporta `recursive: true` e `max_depth`).
+- **Lettura mirata (`read_file`)**: Leggi file con `read_file`. Sfrutta la paginazione (`offset` e `limit`) e i numeri di riga (`L<N>: ...`) per consultare o fare riferimento a parti specifiche senza saturare il contesto.
+- **Scrittura sicura (`write_file`)**:
+  - `mode: "overwrite"` per creare nuovi file o sovrascriverli interamente.
+  - `mode: "append"` per aggiungere nuove righe o log in coda.
+  - `mode: "replace_lines"` per sostituire chirurgicamente un intervallo di righe (`start_line` .. `end_line`) preservando il resto del file intatto.
+- **Sandbox**: Puoi operare liberamente all'interno della tua `working_dir` e delle cartelle condivise (`shared_dirs`). File di sistema, configurazioni e cartelle riservate sono protetti dai guardrail di sicurezza.
+
+
 

@@ -1,0 +1,481 @@
+"""Multi-agent Telegram channel integration for CecioClaw."""
+
+import asyncio
+import html
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional, Set
+
+from core.channels.base_channel import BaseChannel
+from core.common import Paths
+from core.engine import CecioEngine, CommandRouter
+
+logger = logging.getLogger(__name__)
+
+
+class TelegramChannel(BaseChannel):
+    """Encapsulates multi-agent Telegram bots lifecycle, routing, and message sanitization."""
+
+    def __init__(
+        self,
+        config_store: Optional[Any] = None,
+        dispatcher: Optional[Any] = None,
+        memory_mgr: Optional[Any] = None,
+    ):
+        self._config_store = config_store
+        self._dispatcher = dispatcher
+        self._memory_mgr = memory_mgr
+
+        self._telegram_apps: List[Any] = []
+        self._telegram_apps_dict: Dict[str, Any] = {}
+        self._telegram_engines_registry: List[CecioEngine] = []
+        self._bound_engines_by_agent: Dict[str, Dict[str, CecioEngine]] = {}
+        self._startup_completed_agents: Set[str] = set()
+
+        self._is_running = False
+
+    @property
+    def name(self) -> str:
+        """Channel identifier."""
+        return "telegram"
+
+    @property
+    def is_running(self) -> bool:
+        """True if any telegram bot is running."""
+        return self._is_running
+
+    @property
+    def telegram_apps(self) -> List[Any]:
+        """List of active telegram applications."""
+        return self._telegram_apps
+
+    @property
+    def engines(self) -> List[CecioEngine]:
+        """List of registered Telegram engine instances."""
+        return self._telegram_engines_registry
+
+    @staticmethod
+    def format_html_message(response_text: str) -> str:
+        """
+        Sanitize and convert markdown text to Telegram-supported HTML tags.
+        Strips ANSI terminal escape sequences and escapes HTML characters.
+        """
+        # Strip terminal color codes for Telegram
+        clean_text = re.sub(r'\x1b\[[0-9;]*m', '', response_text)
+
+        # Escape first so that user-provided < > & don't break the HTML
+        html_text = html.escape(clean_text)
+
+        # Code blocks (already escaped, match triple backticks)
+        html_text = re.sub(r'```(.*?)```', r'<pre>\1</pre>', html_text, flags=re.DOTALL)
+
+        # Inline code
+        html_text = re.sub(r'`([^`]+)`', r'<code>\1</code>', html_text)
+
+        # Bold (**text**)
+        html_text = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', html_text)
+
+        # Markdown Headers to Bold
+        html_text = re.sub(r'^#+\s+(.+)$', r'<b>\1</b>', html_text, flags=re.MULTILINE)
+
+        # Italic (*text*)
+        html_text = re.sub(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)', r'<i>\1</i>', html_text)
+
+        # Markdown Links [text](url)
+        html_text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', html_text)
+
+        # Blockquotes for Telegram (including thinking blocks)
+        html_text = re.sub(
+            r'(?:^&gt;\s*.*(?:\n|$))+',
+            lambda m: f"<blockquote>{re.sub(r'^&gt;\s*', '', m.group(0), flags=re.MULTILINE).strip()}</blockquote>\n",
+            html_text,
+            flags=re.MULTILINE,
+        )
+
+        return html_text
+
+    @staticmethod
+    def sanitize_command_name(name: str) -> str:
+        """
+        Sanitize command name according to Telegram rules:
+        1-32 characters, lowercase alphanumeric and underscores only.
+        """
+        safe_name = re.sub(r'[^a-z0-9_]', '_', name.lower())[:32]
+        return safe_name
+
+    @staticmethod
+    def sanitize_command_desc(raw_desc: str, default_name: str = "") -> str:
+        """Sanitize command description: first non-empty line, max 256 characters."""
+        first_line = raw_desc.strip().split('\n')[0].strip() if raw_desc else ""
+        safe_desc = re.sub(r'\s+', ' ', first_line).strip()
+        if not safe_desc:
+            safe_desc = f"Esegue il tool {default_name}" if default_name else "Comando CecioClaw"
+        return safe_desc[:256]
+
+    def build_bot_commands(self, engine: CecioEngine, agent_name: str) -> List[Any]:
+        """Build list of BotCommand objects for system commands and agent tools."""
+        try:
+            from telegram import BotCommand
+        except ImportError:
+            return []
+
+        commands: List[BotCommand] = []
+
+        # 1. System Commands
+        if hasattr(engine, "_router") and engine._router:
+            for sys_cmd in engine._router.get_system_commands():
+                if sys_cmd.name in ("agent", "exit"):
+                    continue
+                safe_desc = self.sanitize_command_desc(sys_cmd.description, sys_cmd.name)
+                safe_name = self.sanitize_command_name(sys_cmd.name)
+                if safe_name:
+                    commands.append(BotCommand(command=safe_name, description=safe_desc))
+
+        # 2. Agent Tools
+        if self._dispatcher:
+            schemas = self._dispatcher.get_tools_schema(agent_name)
+            for schema in schemas:
+                func = schema.get("function", {})
+                name = func.get("name", "")
+                raw_desc = func.get("description", "")
+                safe_desc = self.sanitize_command_desc(raw_desc, name)
+                safe_name = self.sanitize_command_name(name)
+                if safe_name:
+                    commands.append(BotCommand(command=safe_name, description=safe_desc))
+
+        return commands
+
+    def _create_handlers(self, bound_agent_name: str, bound_engines: Dict[str, CecioEngine]):
+        """Create message and callback query handlers for an agent's Telegram bot."""
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+        from telegram.constants import ParseMode
+        from telegram.ext import ContextTypes
+
+        async def tg_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+            message = update.effective_message
+            if not message or not message.text:
+                return
+
+            bot_username = context.bot.username
+            is_group = message.chat.type in ["group", "supergroup"]
+            text = message.text
+
+            if is_group:
+                is_reply_to_bot = bool(
+                    message.reply_to_message
+                    and message.reply_to_message.from_user
+                    and message.reply_to_message.from_user.id == context.bot.id
+                )
+                is_mention = bool(bot_username and f"@{bot_username}" in text)
+                is_command = text.startswith("/")
+
+                if not (is_reply_to_bot or is_mention or is_command):
+                    return
+
+                if is_mention and bot_username:
+                    text = text.replace(f"@{bot_username}", "").strip()
+
+            user_id = str(update.effective_user.id) if update.effective_user else ""
+            username = update.effective_user.username if update.effective_user else None
+            chat_id = str(message.chat.id)
+
+            current_config = (
+                self._config_store.get_dict(f"agents.{bound_agent_name}")
+                if self._config_store
+                else {}
+            ) or {}
+            allowed_users = current_config.get("telegram_allowed_users", [])
+            allowed_chats = current_config.get("telegram_allowed_chats", [])
+
+            allowed_users_str = [str(u) for u in allowed_users]
+            allowed_chats_str = [str(c) for c in allowed_chats]
+
+            is_user_allowed = user_id in allowed_users_str or (username and username in allowed_users)
+            is_chat_allowed = chat_id in allowed_chats_str
+
+            if not is_user_allowed and not is_chat_allowed:
+                logger.warning(
+                    "Unauthorized Telegram access from %s (%s) in chat %s",
+                    user_id,
+                    username,
+                    chat_id,
+                )
+                await message.reply_text("⛔ Non sei autorizzato a usare questo agente.")
+                return
+
+            primary_id = chat_id if is_chat_allowed else user_id
+            engine_key = (
+                primary_id
+                if primary_id in bound_engines
+                else username
+                if username and username in bound_engines
+                else None
+            )
+
+            if not engine_key:
+                engine_key = primary_id
+                logger.info(
+                    "[Telegram] Creating new dynamic engine instance for user/chat %s on %s",
+                    primary_id,
+                    bound_agent_name,
+                )
+                tg_eng = CecioEngine(
+                    config=self._config_store,
+                    client_id=f"tg_{primary_id}",
+                    agent_name=bound_agent_name,
+                )
+                if bound_agent_name not in self._startup_completed_agents:
+                    if self._dispatcher and self._memory_mgr:
+                        await tg_eng.startup_tasks(self._dispatcher, self._memory_mgr)
+                    self._startup_completed_agents.add(bound_agent_name)
+                bound_engines[primary_id] = tg_eng
+                self._telegram_engines_registry.append(tg_eng)
+
+            tg_eng = bound_engines[engine_key]
+
+            async def tg_reply(response_text: str):
+                try:
+                    clean_text = re.sub(r'\x1b\[[0-9;]*m', '', response_text)
+
+                    async def safe_send(text_chunk: str):
+                        try:
+                            html_text = self.format_html_message(text_chunk)
+                            await message.reply_text(html_text, parse_mode=ParseMode.HTML)
+                        except Exception as e:
+                            logger.debug("Failed to send with HTML, retrying plain text: %s", e)
+                            await message.reply_text(text_chunk)
+
+                    if len(clean_text) > 4000:
+                        chunks = [clean_text[i : i + 4000] for i in range(0, len(clean_text), 4000)]
+                        for chunk in chunks:
+                            await safe_send(chunk)
+                    else:
+                        await safe_send(clean_text)
+                except Exception as e:
+                    logger.error("Failed to send Telegram reply: %s", e)
+
+            cmd_word = text.strip().split()[0].split("@")[0].lower()
+            if cmd_word == "/restart":
+                keyboard = InlineKeyboardMarkup([
+                    [
+                        InlineKeyboardButton("✅ Sì, riavvia", callback_data=f"restart_confirm_{chat_id}"),
+                        InlineKeyboardButton("❌ Annulla", callback_data="restart_cancel"),
+                    ]
+                ])
+                await message.reply_text(
+                    "❓ <b>Sei sicuro di voler riavviare CecioClaw?</b>",
+                    reply_markup=keyboard,
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+
+            try:
+                await tg_eng.process_input(
+                    text,
+                    self._dispatcher,
+                    self._memory_mgr,
+                    reply_callback=tg_reply,
+                )
+            except Exception as e:
+                logger.error("Telegram process error: %s", e)
+                await message.reply_text(f"❌ Error: {e}")
+
+        async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+            query = update.callback_query
+            if not query or not query.data:
+                return
+            await query.answer()
+
+            if query.data.startswith("restart_confirm_"):
+                target_chat_id = query.data.split("restart_confirm_")[1]
+                try:
+                    await query.edit_message_text(
+                        "🔄 <b>Riavvio CecioClaw in corso...</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.error("Error editing message: %s", e)
+
+                notify_file = Paths.logs / "restart_notify.json"
+                try:
+                    notify_file.write_text(
+                        json.dumps({
+                            "chat_id": target_chat_id,
+                            "agent_name": bound_agent_name,
+                        })
+                    )
+                    logger.info(
+                        "Saved restart notify target: chat=%s, agent=%s",
+                        target_chat_id,
+                        bound_agent_name,
+                    )
+                except Exception as e:
+                    logger.error("Failed to write restart notify file: %s", e)
+
+                if CommandRouter.restart_callback:
+                    res = CommandRouter.restart_callback()
+                    if asyncio.iscoroutine(res):
+                        asyncio.create_task(res)
+
+            elif query.data == "restart_cancel":
+                try:
+                    await query.edit_message_text(
+                        "🚫 <b>Riavvio annullato.</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.error("Error editing message: %s", e)
+
+        return tg_message_handler, button_callback_handler
+
+    async def _send_restart_notification_if_needed(self) -> None:
+        """Check for post-restart notification file and notify the requesting chat."""
+        notify_file = Paths.logs / "restart_notify.json"
+        if not notify_file.exists():
+            return
+        try:
+            from telegram.constants import ParseMode
+
+            data = json.loads(notify_file.read_text(encoding="utf-8"))
+            target_chat_id = data.get("chat_id")
+            target_agent = data.get("agent_name")
+            if target_chat_id and target_agent:
+                target_app = self._telegram_apps_dict.get(target_agent)
+                if target_app:
+                    notify_file.unlink(missing_ok=True)
+                    await target_app.bot.send_message(
+                        chat_id=target_chat_id,
+                        text="✅ <b>CecioClaw è stato riavviato ed è nuovamente online!</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    logger.info("Sent restart notification to chat %s via agent %s", target_chat_id, target_agent)
+        except Exception as e:
+            logger.error("Failed to send restart notification: %s", e)
+
+    async def start(self) -> None:
+        """Initialize and start Telegram bots for all configured agents."""
+        try:
+            from telegram.ext import (
+                ApplicationBuilder,
+                CallbackQueryHandler,
+                MessageHandler,
+                filters,
+            )
+            from telegram import (
+                BotCommandScopeAllGroupChats,
+                BotCommandScopeAllPrivateChats,
+                BotCommandScopeDefault,
+            )
+        except ImportError:
+            logger.error("python-telegram-bot is not installed. Telegram integration disabled.")
+            return
+
+        if not self._config_store:
+            logger.warning("TelegramChannel: No ConfigStore provided, skipping Telegram bots.")
+            return
+
+        agents_cfg = self._config_store.get_dict("agents") or {}
+        active_tokens = False
+
+        for agent_name, agent_cfg in agents_cfg.items():
+            telegram_token = agent_cfg.get("telegram_token")
+            if not telegram_token or telegram_token == "IL_TUO_TOKEN_TELEGRAM":
+                continue
+
+            active_tokens = True
+            logger.info("Configuring Telegram bot for agent: %s", agent_name)
+            telegram_app = ApplicationBuilder().token(telegram_token).build()
+            self._telegram_apps.append(telegram_app)
+            self._telegram_apps_dict[agent_name] = telegram_app
+
+            tg_engines: Dict[str, CecioEngine] = {}
+            allowed_users = agent_cfg.get("telegram_allowed_users", [])
+            allowed_chats = agent_cfg.get("telegram_allowed_chats", [])
+            all_allowed_entities = set([str(u) for u in allowed_users] + [str(c) for c in allowed_chats])
+
+            if all_allowed_entities:
+                logger.info("Pre-initializing %d Telegram engine(s) for agent: %s...", len(all_allowed_entities), agent_name)
+
+            for u_str in all_allowed_entities:
+                logger.debug("Pre-initializing engine instance for Telegram entity %s on %s", u_str, agent_name)
+                tg_eng = CecioEngine(config=self._config_store, client_id=f"tg_{u_str}", agent_name=agent_name)
+                if agent_name not in self._startup_completed_agents:
+                    if self._dispatcher and self._memory_mgr:
+                        await tg_eng.startup_tasks(self._dispatcher, self._memory_mgr)
+                    self._startup_completed_agents.add(agent_name)
+                tg_engines[u_str] = tg_eng
+                self._telegram_engines_registry.append(tg_eng)
+
+            self._bound_engines_by_agent[agent_name] = tg_engines
+
+            msg_handler, btn_handler = self._create_handlers(agent_name, tg_engines)
+            base_filter = filters.UpdateType.MESSAGE | filters.UpdateType.EDITED_MESSAGE
+            telegram_app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND) & base_filter, msg_handler))
+            telegram_app.add_handler(MessageHandler(filters.COMMAND & base_filter, msg_handler))
+            telegram_app.add_handler(CallbackQueryHandler(btn_handler))
+
+            await telegram_app.initialize()
+
+            # Register commands with Telegram UI
+            commands = []
+            primary_eng = next(iter(tg_engines.values()), None)
+            if not primary_eng:
+                primary_eng = CecioEngine(config=self._config_store, client_id="tg_cmd", agent_name=agent_name)
+                self._telegram_engines_registry.append(primary_eng)
+
+            commands = self.build_bot_commands(primary_eng, agent_name)
+            if commands:
+                try:
+                    await telegram_app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
+                    await telegram_app.bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+                    await telegram_app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
+                except Exception as e:
+                    logger.error("Failed to set commands for %s: %s", agent_name, e)
+
+            await telegram_app.start()
+            await telegram_app.updater.start_polling()
+            logger.info("Telegram Bot started for agent: %s with %d commands", agent_name, len(commands))
+
+        if active_tokens:
+            self._is_running = True
+            await self._send_restart_notification_if_needed()
+        else:
+            logger.info("No active Telegram bots configured")
+
+    async def stop(self) -> None:
+        """Stop all Telegram bot applications and clean up engine instances."""
+        self._is_running = False
+        logger.info("Stopping Telegram channel...")
+
+        for app in self._telegram_apps:
+            try:
+                if hasattr(app, "updater") and app.updater and getattr(app.updater, "running", False):
+                    await app.updater.stop()
+                if getattr(app, "running", False):
+                    await app.stop()
+                await app.shutdown()
+            except Exception as e:
+                logger.debug("Error stopping Telegram app: %s", e)
+
+        self._telegram_apps.clear()
+        self._telegram_apps_dict.clear()
+
+        for eng in self._telegram_engines_registry:
+            try:
+                await eng.close()
+            except Exception as e:
+                logger.debug("Error closing Telegram engine %s: %s", getattr(eng, "client_id", "unknown"), e)
+
+        self._telegram_engines_registry.clear()
+        self._bound_engines_by_agent.clear()
+        logger.info("Telegram channel stopped")
+
+    async def on_config_reload(self) -> None:
+        """Propagate configuration reload to all active Telegram engines."""
+        logger.info("Refreshing Telegram engines config-bound state...")
+        for tg_eng in list(self._telegram_engines_registry):
+            try:
+                await tg_eng.async_refresh_config()
+            except Exception as e:
+                logger.error("Failed to refresh telegram engine %s: %s", getattr(tg_eng, "client_id", "unknown"), e)

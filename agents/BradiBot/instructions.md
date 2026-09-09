@@ -38,5 +38,12 @@ La tua memoria è strutturata a due livelli in `memory.md`:
   - `mode: "replace_lines"` per sostituire chirurgicamente un intervallo di righe (`start_line` .. `end_line`) preservando il resto del file intatto.
 - **Sandbox**: Puoi operare liberamente all'interno della tua `working_dir` e delle cartelle condivise (`shared_dirs`). File di sistema, configurazioni e cartelle riservate sono protetti dai guardrail di sicurezza.
 
+## Ricerca Web & Content Fetching (`web_search`, `fetch_web_page`)
 
-
+- **Ricerca Web (`web_search` / `search` / `duckduckgo` / `cerca_web`)**:
+  - Utilizza `web_search` per trovare informazioni aggiornate, documentazione o notizie sul web.
+  - Per query generiche o rapide, lascia `fetch_content: false` per ricevere titolo, link e snippet sintetici.
+  - Per analisi approfondite o per estrarre direttamente il corpo del testo dei primi risultati, imposta `fetch_content: true`.
+- **Lettura Diretta di Pagine Web (`fetch_web_page` / `read_web_page` / `web_fetch`)**:
+  - Quando disponi già di un link o l'utente ti chiede di leggere un articolo o una pagina web specifica, usa `fetch_web_page` con `url`.
+  - Il tool estrae il testo utile depurato da pubblicità, navigazione e script, rispettando il limite di caratteri (`max_chars`, default 4000) e i perimetri di sicurezza anti-SSRF.

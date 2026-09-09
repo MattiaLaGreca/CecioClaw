@@ -98,7 +98,7 @@ providers:
 #   keep_to_context    — (opzionale, default: true) Mantiene l'output del tool nel contesto (true, false, "on_failure", "ephemeral").
 #   show_output_chars  — (opzionale, default: 0) Caratteri massimi di output mostrati nei log/UI (0 = nessuno, -1 = tutti).
 #   no_agent_response  — (opzionale, default: false) Se true, l'agente non genera un messaggio testuale dopo il tool.
-#   Tool disponibili: cerca_memoria (recall), finanza, summarize_session, web_search, read_file, write_file, list_directory (ls, dir).
+#   Tool disponibili: cerca_memoria (recall), finanza, summarize_session, web_search, fetch_web_page (read_web_page, web_fetch), read_file, write_file, list_directory (ls, dir).
 # </DOC:agents>
 agents:
   <agent_name>:

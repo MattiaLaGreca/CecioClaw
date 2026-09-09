@@ -91,6 +91,24 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                     is_native=is_native,
                     tool_instance=tool_instance
                 )
+                # Dynamically register aliases from tool instance
+                tool_aliases = []
+                inst_alias = getattr(tool_instance, "alias", None)
+                if inst_alias:
+                    if isinstance(inst_alias, str):
+                        tool_aliases.append(inst_alias)
+                    elif isinstance(inst_alias, (list, tuple, set)):
+                        tool_aliases.extend(inst_alias)
+                inst_aliases = getattr(tool_instance, "aliases", None)
+                if inst_aliases:
+                    if isinstance(inst_aliases, str):
+                        tool_aliases.append(inst_aliases)
+                    elif isinstance(inst_aliases, (list, tuple, set)):
+                        tool_aliases.extend(inst_aliases)
+                for alias in tool_aliases:
+                    if alias and isinstance(alias, str):
+                        dispatcher.command_aliases[alias] = tool_name
+
                 logger.info(f"Loaded tool: {tool_name}")
                 
             except Exception as e:
@@ -100,6 +118,10 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
         # Register command aliases
         dispatcher.command_aliases.update({
             "search": "web_search",
+            "duckduckgo": "web_search",
+            "cerca_web": "web_search",
+            "read_web_page": "fetch_web_page",
+            "web_fetch": "fetch_web_page",
             "summarize": "summarize_session",
             "finance_tracker": "finanza",
             "recall": "cerca_memoria",

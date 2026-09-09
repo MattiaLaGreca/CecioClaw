@@ -62,7 +62,7 @@ Per garantire massima pulizia e zero regressioni:
   - Ricerca rapida (keyword/BM25 o semantica leggera) attraverso tutte le sessioni storiche dell'agente (`.jsonl`, file non promossi e archivi) per consentire al bot e all'utente di richiamare informazioni ed estratti da interazioni passate.
 - [x] **M2.5 — Tool Sandboxed per Operazioni su File**
   - Tool per leggere, scrivere e modificare file in `main_workspace` nel rispetto delle regole di sandbox.
-- [ ] **M2.6 — Potenziamento `web_search`**
+- [x] **M2.6 — Potenziamento `web_search`**
   - Aggiunta della lettura/estrazione del contenuto testuale delle pagine trovate per dare contesto reale all'agente.
 
 ---

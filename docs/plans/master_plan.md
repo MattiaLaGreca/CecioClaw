@@ -70,7 +70,7 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 3: Canali Disaccoppiati & Controllo Utente
 *Obiettivo: Disaccoppiare la CLI e Telegram dal motore e migliorare la reattività.*
 
-- [ ] **M3.1 — Sfoltimento di `main.py` (Channel Architecture)**
+- [x] **M3.1 — Sfoltimento di `main.py` (Channel Architecture)**
   - Estrazione degli handler Telegram in `core/channels/telegram_channel.py`.
   - Estrazione del loop CLI in `core/channels/cli_channel.py`.
   - Riduzione di `main.py` a puro entrypoint orchestratore (< 100 righe).
@@ -102,6 +102,7 @@ Per garantire massima pulizia e zero regressioni:
 
 - [ ] **M5.1 — Audit di Coerenza & Rimozione Codice Dead/Legacy**
   - Identificazione ed eliminazione sistematica di fallback temporanei, shims di retrocompatibilità superati (es. unificazione canonica `shared_dirs` vs `shared_directories`), funzioni e moduli non più referenziati.
+  - Bonifica di `sys.path.insert(0, str(_finanza_dir))` in `tools/finanza/tool.py` convertendolo in import relativo/canonico per evitare collisioni su namespace globali.
   - Bonifica di log ridondanti, residui di debug e file temporanei nel repository.
 - [ ] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
   - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` e script di supporto.

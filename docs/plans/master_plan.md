@@ -58,7 +58,7 @@ Per garantire massima pulizia e zero regressioni:
   - Sostituzione globale dei riferimenti verso il nome ufficiale `finanza`, prompt aggiornati, firme interne modernizzate e alias retrocompatibile nel Dispatcher.
 - [x] **M2.3 — Ciclo di Memoria: `summarize_session` & Promozione (`consolidate_memory`)**
   - Tool di sintesi sessione (cache-aware con modalità auto/structural/model), archiviazione su disco, rolling buffer delle sessioni chiuse e comando/meccanismo di promozione e distillazione dei fatti stabili in `memory.md`.
-- [ ] **M2.4 — Tool `cerca_memoria` (Historical Recall / Memory Search)**
+- [x] **M2.4 — Tool `cerca_memoria` (Historical Recall / Memory Search)**
   - Ricerca rapida (keyword/BM25 o semantica leggera) attraverso tutte le sessioni storiche dell'agente (`.jsonl`, file non promossi e archivi) per consentire al bot e all'utente di richiamare informazioni ed estratti da interazioni passate.
 - [ ] **M2.5 — Tool Sandboxed per Operazioni su File**
   - Tool per leggere, scrivere e modificare file in `main_workspace` nel rispetto delle regole di sandbox.

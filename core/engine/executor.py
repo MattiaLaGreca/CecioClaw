@@ -16,7 +16,14 @@ class EngineExecutor:
     def __init__(self, engine):
         self._engine = engine
 
-    async def process_input(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+    async def process_input(
+        self,
+        raw_text: str,
+        dispatcher,
+        memory_mgr,
+        reply_callback=None,
+        gate_callback=None,
+    ) -> None:
         if not raw_text or not raw_text.strip():
             logger.debug("Ignoring empty input")
             return
@@ -25,7 +32,13 @@ class EngineExecutor:
             if raw_text.startswith("/"):
                 self._engine._print(f"❌ Unrecognized command or tool: {raw_text.split()[0]}")
                 return
-            await self._react_loop(raw_text, dispatcher, memory_mgr, reply_callback)
+            await self._react_loop(
+                raw_text,
+                dispatcher,
+                memory_mgr,
+                reply_callback=reply_callback,
+                gate_callback=gate_callback,
+            )
         except asyncio.CancelledError:
             logger.info("Turn cancelled by user via abort signal.")
             raise
@@ -34,7 +47,14 @@ class EngineExecutor:
             from core.common import EngineError
             raise EngineError(str(e))
 
-    async def _react_loop(self, user_input: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+    async def _react_loop(
+        self,
+        user_input: str,
+        dispatcher,
+        memory_mgr,
+        reply_callback=None,
+        gate_callback=None,
+    ) -> None:
         await self._engine._check_context_saturation(dispatcher, memory_mgr)
 
         timestamp = time.strftime('%H:%M')
@@ -43,7 +63,12 @@ class EngineExecutor:
         await self._engine._append_session({"role": "user", "content": user_message})
 
         try:
-            await self._run_react_iterations(dispatcher, memory_mgr, reply_callback)
+            await self._run_react_iterations(
+                dispatcher,
+                memory_mgr,
+                reply_callback=reply_callback,
+                gate_callback=gate_callback,
+            )
         except asyncio.CancelledError:
             logger.info("Turn cancelled by user via abort signal.")
             partial = getattr(getattr(self._engine, "_llm_client", None), "partial_text", "")
@@ -80,7 +105,13 @@ class EngineExecutor:
                     clean_c, _ = extract_thinking(msg["content"])
                     msg["content"] = clean_c
 
-    async def _run_react_iterations(self, dispatcher, memory_mgr, reply_callback=None) -> None:
+    async def _run_react_iterations(
+        self,
+        dispatcher,
+        memory_mgr,
+        reply_callback=None,
+        gate_callback=None,
+    ) -> None:
         gated_tool_name = None
         suppress_next_text = False
 
@@ -271,13 +302,32 @@ class EngineExecutor:
                     show_output_chars = int(tool_settings.get("show_output_chars", 0))
 
                     if gate_before_use:
-                        self._engine._print(f"\n⏸️  L'agente vuole usare il tool '{tool_name}'.")
-                        loop = asyncio.get_running_loop()
-                        user_resp = await loop.run_in_executor(None, input, "  Procedere? [Y/n]: ")
-                        if user_resp.strip().lower() not in ("", "y", "yes"):
+                        approved = True
+                        if gate_callback:
+                            try:
+                                approved = await gate_callback(tool_name, tool_args)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as e:
+                                logger.error("Error in gate_callback for tool '%s': %s", tool_name, e)
+                                approved = False
+                        elif getattr(self._engine, "client_id", "") == "cli":
+                            self._engine._print(f"\n⏸️  L'agente vuole usare il tool '{tool_name}'.")
+                            loop = asyncio.get_running_loop()
+                            user_resp = await loop.run_in_executor(None, input, "  Procedere? [Y/n]: ")
+                            approved = user_resp.strip().lower() in ("", "y", "yes")
+                        else:
+                            approved = False
+
+                        if not approved:
                             msg = f"User denied execution of tool '{tool_name}'."
                             logger.info(msg)
-                            self._engine.context_window.append({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
+                            self._engine.context_window.append({
+                                "role": "tool",
+                                "name": tool_name,
+                                "content": msg,
+                                "tool_call_id": tool_id,
+                            })
                             await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg})
                             continue
 

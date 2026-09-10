@@ -7,6 +7,7 @@ import httpx
 import logging
 from typing import List, Dict, Any, Tuple, Optional
 from core.common import LMStudioError, Paths, LoggerManager, normalize_tool_arguments, repair_json
+from .telemetry import GenerationMetrics
 
 logger = logging.getLogger("cecioclaw.engine.llm")
 
@@ -260,6 +261,8 @@ class LLMClient:
 
         api_call_id = f"{self._engine.session_id}-{int(time.time() * 1000)}"
         api_started_at = time.perf_counter()
+        first_token_at: Optional[float] = None
+        server_usage: Optional[Dict[str, Any]] = None
         api_snapshot = self._build_api_log_snapshot(payload, headers, p_cfg, m_key, m_name)
         debug_payload = self._redact_for_log(payload)
         
@@ -390,10 +393,19 @@ class LLMClient:
                         data = json.loads(data_str)
 
                         if "usage" in data and data["usage"]:
+                            server_usage = data["usage"]
                             self._engine.exact_context_tokens = data["usage"].get("total_tokens", self._engine.exact_context_tokens)
 
                         delta = data.get("choices", [{}])[0].get("delta", {}) if data.get("choices") else {}
                         
+                        if first_token_at is None:
+                            if (
+                                ("reasoning_content" in delta and delta["reasoning_content"])
+                                or ("content" in delta and delta["content"])
+                                or delta.get("tool_calls")
+                            ):
+                                first_token_at = time.perf_counter()
+
                         if "reasoning_content" in delta and delta["reasoning_content"]:
                             rc = delta["reasoning_content"]
                             accumulated_reasoning += rc
@@ -571,6 +583,49 @@ class LLMClient:
                     live_display.stop()
                 else:
                     self._engine._print()
+
+        total_duration_seconds = max(0.0, time.perf_counter() - api_started_at)
+        ttft_seconds = max(0.0, first_token_at - api_started_at) if first_token_at is not None else 0.0
+
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
+
+        if server_usage and isinstance(server_usage, dict):
+            prompt_tokens = int(server_usage.get("prompt_tokens") or 0)
+            completion_tokens = int(server_usage.get("completion_tokens") or 0)
+            total_tokens = int(server_usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+
+        if completion_tokens <= 0:
+            if hasattr(self._engine, "token_estimator") and self._engine.token_estimator:
+                completion_tokens = self._engine.token_estimator.estimate_text(full_text)
+            else:
+                completion_tokens = 0
+
+        if prompt_tokens <= 0:
+            if self._engine.exact_context_tokens > 0 and self._engine.exact_context_tokens >= completion_tokens:
+                prompt_tokens = self._engine.exact_context_tokens - completion_tokens
+            elif hasattr(self._engine, "token_estimator") and self._engine.token_estimator:
+                prompt_tokens = self._engine.token_estimator.estimate_messages(payload.get("messages", []))
+            else:
+                prompt_tokens = 0
+
+        if total_tokens <= 0:
+            total_tokens = prompt_tokens + completion_tokens
+
+        metrics = GenerationMetrics.compute(
+            total_duration_seconds=total_duration_seconds,
+            ttft_seconds=ttft_seconds,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            model_name=m_name or model_id,
+        )
+        self._engine.last_generation_metrics = metrics
+
+        show_in_cli = self._engine.config.get_default("global.telemetry.show_in_cli", True)
+        if show_in_cli and not suppress_output and self._engine.client_id == "cli":
+            self._engine._print(metrics.format_cli())
 
         clean_content, reasoning_content = extract_thinking(full_text, accumulated_reasoning)
 

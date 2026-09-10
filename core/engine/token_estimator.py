@@ -107,6 +107,14 @@ class TokenEstimator:
         total += self.SYSTEM_PROMPT_EXTRA_TOKENS
         return total
 
+    def estimate_messages(
+        self,
+        messages: List[Dict[str, Any]],
+        tools_schemas: Optional[List[Dict[str, Any]]] = None,
+    ) -> int:
+        """Estimate token count for a list of messages."""
+        return self.estimate_context(messages, tools_schemas)
+
     def truncate_tool_output(
         self,
         content: Optional[str],

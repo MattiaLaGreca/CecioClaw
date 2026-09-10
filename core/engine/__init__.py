@@ -3,5 +3,7 @@ from .commands import CommandRouter
 from .session_writer import SessionWriter
 from .token_estimator import TokenEstimator
 from .executor import EngineExecutor
+from .telemetry import GenerationMetrics
 
-__all__ = ["CecioEngine", "CommandRouter", "SessionWriter", "TokenEstimator", "EngineExecutor"]
+__all__ = ["CecioEngine", "CommandRouter", "SessionWriter", "TokenEstimator", "EngineExecutor", "GenerationMetrics"]
+

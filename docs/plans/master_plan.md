@@ -86,10 +86,10 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 4: Multi-Agente & Automazione
 *Obiettivo: Coordinare agenti specializzati e azioni pianificate.*
 
-- [ ] **M4.1 — Profilo Agente "Talpa" 🦔**
-  - Definizione dell'identità, prompt di sistema, workspace e tool dedicati alla ricerca profonda.
+- [x] **M4.1 — Profilo Agente "TalpaBot" 🦡**
+  - Definizione dell'identità, prompt di sistema, workspace e tool dedicati alla ricerca profonda (in sostituzione di ResearchBot).
 - [ ] **M4.2 — Subagent Delegation Engine**
-  - Tool nativo `delegate_task` per consentire a BradiBot di invocare Talpa o altri agenti in contesti isolati.
+  - Tool nativo `delegate_task` per consentire a BradiBot di invocare TalpaBot o altri agenti in contesti isolati.
 - [ ] **M4.3 — Background Scheduler (Cron / Loop)**
   - Scheduler asincrono per azioni periodiche, reminder e riepiloghi automatici.
 - [ ] **M4.4 — Flotta Agenti Specialistici**

@@ -76,7 +76,7 @@ Per garantire massima pulizia e zero regressioni:
   - Riduzione di `main.py` a puro entrypoint orchestratore (< 100 righe).
 - [x] **M3.2 — Comando `/stop` (Abort Asincrono)**
   - Segnale di cancellazione pulita dell'inferenza in volo senza crash o riavvii di sistema.
-- [ ] **M3.3 — Telemetria Locale & Speed Metrics**
+- [x] **M3.3 — Telemetria Locale & Speed Metrics**
   - Stampa discreta delle metriche prestazionali (tok/s, TTFT, token prompt/completamento).
 - [ ] **M3.4 — Bottoni Interattivi Telegram**
   - Gating interattivo dei tool con pulsanti inline di approvazione e opzioni di follow-up.

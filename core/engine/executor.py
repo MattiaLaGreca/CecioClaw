@@ -26,6 +26,9 @@ class EngineExecutor:
                 self._engine._print(f"❌ Unrecognized command or tool: {raw_text.split()[0]}")
                 return
             await self._react_loop(raw_text, dispatcher, memory_mgr, reply_callback)
+        except asyncio.CancelledError:
+            logger.info("Turn cancelled by user via abort signal.")
+            raise
         except Exception as e:
             logger.error(f"Input processing failed: {e}")
             from core.common import EngineError
@@ -39,11 +42,53 @@ class EngineExecutor:
         self._engine.context_window.append({"role": "user", "content": user_message})
         await self._engine._append_session({"role": "user", "content": user_message})
 
+        try:
+            await self._run_react_iterations(dispatcher, memory_mgr, reply_callback)
+        except asyncio.CancelledError:
+            logger.info("Turn cancelled by user via abort signal.")
+            partial = getattr(getattr(self._engine, "_llm_client", None), "partial_text", "")
+            if partial and str(partial).strip():
+                from core.engine.llm_client import extract_thinking
+                clean_partial, _ = extract_thinking(str(partial))
+                if clean_partial.strip():
+                    interrupted_text = f"{clean_partial.strip()} [Interrotto dall'utente]"
+                else:
+                    interrupted_text = "[Interrotto dall'utente]"
+            else:
+                interrupted_text = "[Interrotto dall'utente]"
+
+            last_msg = self._engine.context_window[-1] if self._engine.context_window else None
+            if not (last_msg and last_msg.get("role") == "assistant" and "[Interrotto dall'utente]" in last_msg.get("content", "")):
+                self._engine.context_window.append({"role": "assistant", "content": interrupted_text})
+                await self._engine._append_session({"role": "ai", "content": interrupted_text})
+            raise
+        finally:
+            # Clean up ephemeral messages
+            for msg in self._engine.context_window:
+                if msg.get("_cecio_ephemeral"):
+                    content = msg.get("content", "")
+                    max_eph_len = 300
+                    if len(content) > max_eph_len:
+                        half = (max_eph_len - 30) // 2
+                        msg["content"] = content[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content[-half:]
+                    del msg["_cecio_ephemeral"]
+
+            # Anti-leak pruning: strip all <think>...</think> blocks across context_window at turn end
+            from core.engine.llm_client import extract_thinking
+            for msg in self._engine.context_window:
+                if msg.get("role") == "assistant" and msg.get("content"):
+                    clean_c, _ = extract_thinking(msg["content"])
+                    msg["content"] = clean_c
+
+    async def _run_react_iterations(self, dispatcher, memory_mgr, reply_callback=None) -> None:
         gated_tool_name = None
         suppress_next_text = False
 
         max_iterations = int(self._engine.agent_config.get("max_iterations") or self._engine.config.get_default("global.max_iterations", 25))
         for iteration in range(max_iterations):
+            if getattr(self._engine, "_abort_requested", False) is True:
+                logger.info("Abort signal detected before iteration %d, cancelling.", iteration + 1)
+                raise asyncio.CancelledError("Turn cancelled by user via abort signal.")
             try:
                 system_prompt = await self._engine._context_builder.build_system_prompt(memory_mgr)
 
@@ -252,6 +297,12 @@ class EngineExecutor:
                             success = False
                         else:
                             success = True
+                    except asyncio.CancelledError:
+                        logger.info(f"Tool execution for '{tool_name}' cancelled by user abort.")
+                        tool_cancel_msg = f"[Interrotto dall'utente: tool '{tool_name}' interrotto]"
+                        self._engine.context_window.append({"role": "tool", "name": tool_name, "content": tool_cancel_msg, "tool_call_id": tool_id})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": tool_cancel_msg})
+                        raise
                     except Exception as e:
                         logger.error(f"Tool {tool_name} error: {e}", exc_info=True)
                         tool_result_str = f"Error executing {tool_name}: {e}"
@@ -348,20 +399,3 @@ class EngineExecutor:
                 logger.error(f"REACT iteration {iteration + 1} failed: {e}")
                 self._engine._print(f"❌ Error: {e}")
                 break
-
-        # Clean up ephemeral messages
-        for msg in self._engine.context_window:
-            if msg.get("_cecio_ephemeral"):
-                content = msg.get("content", "")
-                max_eph_len = 300
-                if len(content) > max_eph_len:
-                    half = (max_eph_len - 30) // 2
-                    msg["content"] = content[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content[-half:]
-                del msg["_cecio_ephemeral"]
-
-        # Anti-leak pruning: strip all <think>...</think> blocks across context_window at turn end
-        from core.engine.llm_client import extract_thinking
-        for msg in self._engine.context_window:
-            if msg.get("role") == "assistant" and msg.get("content"):
-                clean_c, _ = extract_thinking(msg["content"])
-                msg["content"] = clean_c

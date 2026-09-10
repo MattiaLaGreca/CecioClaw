@@ -71,6 +71,13 @@ class CommandRouter:
                 handler=self._cmd_consolidate
             ),
             SystemCommand(
+                name="stop",
+                description="Interrompe l'elaborazione o l'inferenza in corso",
+                usage="/stop",
+                aliases=["abort", "annulla"],
+                handler=self._cmd_stop
+            ),
+            SystemCommand(
                 name="help",
                 description="Mostra questo messaggio di aiuto",
                 usage="/help",
@@ -224,6 +231,10 @@ class CommandRouter:
         except Exception as e:
             logger.error("Memory consolidation failed: %s", e)
             await self._send_output(f"❌ Errore durante il consolidamento: {e}", reply_callback=reply_callback)
+
+    async def _cmd_stop(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /stop, /abort, /annulla."""
+        await self._send_output("ℹ️ Nessuna operazione in corso da interrompere.", reply_callback=reply_callback)
 
     async def _cmd_help(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /help — show available commands."""

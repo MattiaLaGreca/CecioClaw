@@ -88,8 +88,11 @@ Per garantire massima pulizia e zero regressioni:
 
 - [x] **M4.1 — Profilo Agente "TalpaBot" 🦡**
   - Definizione dell'identità, prompt di sistema, workspace e tool dedicati alla ricerca profonda (in sostituzione di ResearchBot).
-- [ ] **M4.2 — Subagent Delegation Engine**
-  - Tool nativo `delegate_task` per consentire a BradiBot di invocare TalpaBot o altri agenti in contesti isolati.
+- [x] **M4.2 — Subagent Delegation Engine (`delega`) & Lavagna Condivisa**
+  - Tool nativo `delega` (alias `delega_task`) per invocare subagenti specialisti (`TalpaBot`, `RiccBot`) o generici (`general_worker`) in contesti isolati.
+  - Passaggio di contesto efficiente tramite `file_contesto: list[str]` (zero overhead di token per l'orchestratore).
+  - Iniezione direttive esecutive in sola lettura (`subagent_directive.md`).
+  - Lavagna comune per coordinamento trasversale (`main_workspace/_context/minimal/blackboard.md`).
 - [ ] **M4.3 — Background Scheduler (Cron / Loop)**
   - Scheduler asincrono per azioni periodiche, reminder e riepiloghi automatici.
 - [ ] **M4.4 — Flotta Agenti Specialistici**
@@ -112,4 +115,14 @@ Per garantire massima pulizia e zero regressioni:
 - [ ] **M5.4 — Allineamento Documentazione, Config & Setup Finale**
   - Audit e razionalizzazione definitiva dei campi in `config_template.yaml` (rimozione opzioni obsolete, allineamento commenti e valori di default).
   - Aggiornamento di `README.md` e guide architetturali per riflettere lo stato finale del sistema.
+
+---
+
+## 💡 Backlog Tecnico & Idee Future
+Idee e miglioramenti tracciati per le evoluzioni successive:
+1. **Dynamic Privilege Escalation via Gate Interattivo:** Invece di bloccare alla cieca le azioni cross-sandbox o su file sensibili con `SecurityAccessDeniedError`, proporre un gate di approvazione speciale Telegram/CLI (`[✅ Consenti una volta] [❌ Nega]`).
+2. **Auto-Backup Pre-Modifica Gated:** Ogni file modificato a valle dell'approvazione di un gate viene salvato preventivamente in `.backups/` in modo completamente automatico prima di applicare la modifica.
+3. **Cloud Model Query ("Oracolo / Fast Cloud LLM"):** Tool per consultare un modello cloud ad alte prestazioni (es. Gemini 3.1 Flash-Lite) per compiti di ragionamento complessi, con prompt di sistema ottimizzato per bot-to-bot ("non sprecare token, sii conciso, stai rispondendo a un bot AI") e passaggio contesto tramite file/testo sintetico.
+4. **Protezione da Scrittura Prompt di Sistema:** Protezione esplicita in `SecurityGuard` per impedire la sovrascrittura di `identity.md`, `agent.md`, `instructions.md` e `subagent_directive.md` tramite i normali tool `write_file`.
+5. **Promozione Cosciente della Memoria (Cognitive Memory Consolidation):** Nel processo di consolidamento permanente, è l'agente stesso con il suo vero contesto (la sua identità `identity.md` e la sua memoria attuale `## Generale` / `## Lezioni Apprese`) a vagliare le sessioni chiuse, decidendo in prima persona cosa merita di essere promosso stabilmente.
 

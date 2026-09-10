@@ -30,6 +30,11 @@ def _resolve_safe_path(path: Union[str, Path], agent_name: str) -> Path:
         base = allowed[0] if allowed else Paths.root
         return Paths.assert_safe(base, agent_name=agent_name)
 
+    # 0. Protezione direttive di sistema in sola lettura per subagenti
+    if "subagent_directive.md" in Path(raw_str).name.lower() or "subagent_directive.md" in Path(raw_str).as_posix().lower():
+        if not agent_name or agent_name.startswith("sub_") or agent_name.lower() in ("general_worker", "generico", "generic_worker"):
+            raise SecurityAccessDeniedError("Accesso negato: 'subagent_directive.md' è un file di sistema in sola lettura per i subagenti.")
+
     # 1. Verifica sicurezza rispetto a ROOT
     is_safe, resolved, err_msg = SecurityGuard.check_safety(raw_str, agent_name=agent_name)
     if is_safe and resolved:

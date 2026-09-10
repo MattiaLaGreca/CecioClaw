@@ -55,11 +55,11 @@ def test_optional_fallback_agent_fields():
     """Campi omessi negli agenti devono ereditare i valori di default dal template."""
     store = ConfigStore(CONFIG_PATH, TEMPLATE_PATH)
 
-    # In ResearchBot nel config.yaml non è specificato streaming né new_session_on_startup
-    streaming = store.get("agents.ResearchBot.streaming")
+    # In TalpaBot nel config.yaml non è specificato streaming né new_session_on_startup
+    streaming = store.get("agents.TalpaBot.streaming")
     assert streaming is True, f"Atteso True dal template, ottenuto {streaming}"
 
-    new_session = store.get("agents.ResearchBot.new_session_on_startup")
+    new_session = store.get("agents.TalpaBot.new_session_on_startup")
     assert new_session is False, f"Atteso False dal template, ottenuto {new_session}"
 
 

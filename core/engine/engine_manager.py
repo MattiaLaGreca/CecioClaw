@@ -16,6 +16,7 @@ from .context_builder import ContextBuilder
 from .llm_client import LLMClient
 from .executor import EngineExecutor
 from .token_estimator import TokenEstimator
+from .telemetry import GenerationMetrics
 
 logger = getLogger("cecioclaw.engine")
 
@@ -30,6 +31,7 @@ class CecioEngine:
         self.token_estimator = TokenEstimator()
         self.exact_context_tokens = 0
         self.estimated_context_tokens = 0
+        self.last_generation_metrics: Optional[GenerationMetrics] = None
         self._turn_lock = asyncio.Lock()
         self._current_task: Optional[asyncio.Task] = None
         self._abort_requested: bool = False

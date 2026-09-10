@@ -5,6 +5,7 @@ import asyncio
 from typing import Any, Callable, List, Dict, Optional
 import shlex
 from dataclasses import dataclass, field
+from .telemetry import GenerationMetrics
 
 logger = logging.getLogger("cecioclaw.engine.commands")
 
@@ -193,6 +194,20 @@ class CommandRouter:
             f"   Context: {token_status} "
             f"({token_source}), {stats['messages']} messages"
         )
+
+        last_metrics = getattr(self._engine, "last_generation_metrics", None)
+        if isinstance(last_metrics, GenerationMetrics) or (
+            last_metrics and isinstance(getattr(last_metrics, "tokens_per_second", None), (int, float))
+        ):
+            ttft_ms = last_metrics.ttft_seconds * 1000.0
+            msg += (
+                f"\n⚡ Ultima Inferenza:\n"
+                f"   - Velocità: {last_metrics.tokens_per_second:.1f} tok/s\n"
+                f"   - TTFT: {ttft_ms:.0f} ms\n"
+                f"   - Token: {last_metrics.completion_tokens} completamento / {last_metrics.prompt_tokens} prompt\n"
+                f"   - Modello: {last_metrics.model_name} ({last_metrics.total_duration_seconds:.2f}s)"
+            )
+
         await self._send_output(msg, reply_callback=reply_callback)
 
     async def _cmd_restart(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:

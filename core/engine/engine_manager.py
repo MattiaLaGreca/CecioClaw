@@ -339,7 +339,14 @@ class CecioEngine:
             return True
         return False
 
-    async def process_input(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+    async def process_input(
+        self,
+        raw_text: str,
+        dispatcher,
+        memory_mgr,
+        reply_callback=None,
+        gate_callback=None,
+    ) -> None:
         async with self._turn_lock:
             self._current_task = asyncio.current_task()
             self._abort_requested = False
@@ -349,7 +356,13 @@ class CecioEngine:
                     if handled:
                         return
                         
-                await self._executor.process_input(raw_text, dispatcher, memory_mgr, reply_callback)
+                await self._executor.process_input(
+                    raw_text,
+                    dispatcher,
+                    memory_mgr,
+                    reply_callback=reply_callback,
+                    gate_callback=gate_callback,
+                )
             finally:
                 self._current_task = None
                 self._abort_requested = False

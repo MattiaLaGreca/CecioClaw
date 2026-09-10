@@ -5,6 +5,7 @@ import html
 import json
 import logging
 import re
+import uuid
 from typing import Any, Dict, List, Optional, Set
 
 from core.channels.base_channel import BaseChannel
@@ -32,6 +33,9 @@ class TelegramChannel(BaseChannel):
         self._telegram_engines_registry: List[CecioEngine] = []
         self._bound_engines_by_agent: Dict[str, Dict[str, CecioEngine]] = {}
         self._startup_completed_agents: Set[str] = set()
+
+        self.pending_approvals: Dict[str, asyncio.Future[bool]] = {}
+        self._pending_approval_meta: Dict[str, Dict[str, Any]] = {}
 
         self._is_running = False
 
@@ -146,6 +150,119 @@ class TelegramChannel(BaseChannel):
 
         return commands
 
+    async def request_tool_approval(
+        self,
+        message: Any,
+        chat_id: str,
+        tool_name: str,
+        tool_args: dict,
+        timeout: float = 120.0,
+    ) -> bool:
+        """Send inline approval request and await user decision or timeout."""
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+        from telegram.constants import ParseMode
+
+        approval_id = uuid.uuid4().hex[:8]
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[bool] = loop.create_future()
+        self.pending_approvals[approval_id] = future
+
+        try:
+            formatted_args = json.dumps(tool_args, indent=2, ensure_ascii=False) if tool_args else "{}"
+        except Exception:
+            formatted_args = str(tool_args) if tool_args is not None else "{}"
+
+        if len(formatted_args) > 1000:
+            formatted_args = formatted_args[:1000] + "\n... [TRUNCATED] ..."
+
+        safe_tool = html.escape(tool_name)
+        safe_args = html.escape(formatted_args)
+
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ Approva", callback_data=f"gate_approve_{approval_id}"),
+                InlineKeyboardButton("❌ Rifiuta", callback_data=f"gate_deny_{approval_id}"),
+            ]
+        ])
+
+        gate_prompt = (
+            f"⏸️ <b>Richiesta Approvazione Tool</b>\n"
+            f"<b>Tool:</b> <code>{safe_tool}</code>\n"
+            f"<b>Parametri:</b>\n"
+            f"<pre>{safe_args}</pre>"
+        )
+
+        sent_msg = None
+        try:
+            sent_msg = await message.reply_text(
+                gate_prompt,
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as e:
+            logger.warning("Failed to send gate prompt with HTML, retrying plain text: %s", e)
+            plain_prompt = (
+                f"⏸️ Richiesta Approvazione Tool\n"
+                f"Tool: {tool_name}\n"
+                f"Parametri:\n{formatted_args}"
+            )
+            try:
+                sent_msg = await message.reply_text(plain_prompt, reply_markup=keyboard)
+            except Exception as e_plain:
+                logger.error("Failed to send plain gate prompt: %s", e_plain)
+
+        self._pending_approval_meta[approval_id] = {
+            "tool_name": tool_name,
+            "chat_id": str(chat_id),
+            "sent_msg": sent_msg,
+        }
+
+        try:
+            approved = await asyncio.wait_for(future, timeout=timeout)
+            return bool(approved)
+        except asyncio.TimeoutError:
+            if not future.done():
+                future.cancel()
+            timeout_text = "⏰ Richiesta scaduta (timeout). Tool non eseguito."
+            if sent_msg:
+                try:
+                    await sent_msg.edit_text(timeout_text)
+                except Exception as e:
+                    logger.debug("Failed to edit timed out gate message: %s", e)
+            return False
+        except asyncio.CancelledError:
+            if not future.done():
+                future.cancel()
+            cancel_text = "🛑 Richiesta annullata (/stop). Tool non eseguito."
+            if sent_msg:
+                try:
+                    await sent_msg.edit_text(cancel_text)
+                except Exception as e:
+                    logger.debug("Failed to edit cancelled gate message: %s", e)
+            raise
+        finally:
+            self.pending_approvals.pop(approval_id, None)
+            self._pending_approval_meta.pop(approval_id, None)
+
+    async def cancel_pending_approvals(self, chat_id: Optional[str] = None) -> int:
+        """Cancel any pending tool approvals, optionally filtered by chat_id."""
+        cancelled_count = 0
+        for app_id, meta in list(self._pending_approval_meta.items()):
+            if chat_id is None or meta.get("chat_id") == str(chat_id):
+                fut = self.pending_approvals.get(app_id)
+                if fut and not fut.done():
+                    fut.cancel()
+                sent_msg = meta.get("sent_msg")
+                if sent_msg:
+                    try:
+                        await sent_msg.edit_text("🛑 Richiesta annullata (/stop). Tool non eseguito.")
+                    except Exception as e:
+                        logger.debug("Failed to edit gate message on cancel: %s", e)
+                self.pending_approvals.pop(app_id, None)
+                self._pending_approval_meta.pop(app_id, None)
+                cancelled_count += 1
+        return cancelled_count
+
     def _create_handlers(self, bound_agent_name: str, bound_engines: Dict[str, CecioEngine]):
         """Create message and callback query handlers for an agent's Telegram bot."""
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -255,8 +372,12 @@ class TelegramChannel(BaseChannel):
                 except Exception as e:
                     logger.error("Failed to send Telegram reply: %s", e)
 
+            async def tg_gate_callback(tool_name: str, tool_args: dict) -> bool:
+                return await self.request_tool_approval(message, chat_id, tool_name, tool_args)
+
             cmd_word = text.strip().split()[0].split("@")[0].lower()
             if cmd_word in ("/stop", "/abort", "/annulla"):
+                await self.cancel_pending_approvals(chat_id)
                 was_aborted = await tg_eng.abort_current_turn()
                 reply_text = (
                     "🛑 <b>Generazione o operazione interrotta.</b>"
@@ -295,6 +416,7 @@ class TelegramChannel(BaseChannel):
                     self._dispatcher,
                     self._memory_mgr,
                     reply_callback=tg_reply,
+                    gate_callback=tg_gate_callback,
                 )
             except asyncio.CancelledError:
                 logger.info("Telegram message processing cancelled for chat %s", chat_id)
@@ -308,7 +430,47 @@ class TelegramChannel(BaseChannel):
                 return
             await query.answer()
 
-            if query.data.startswith("restart_confirm_"):
+            if query.data.startswith("gate_approve_"):
+                approval_id = query.data.split("gate_approve_")[1]
+                meta = self._pending_approval_meta.get(approval_id, {})
+                tool_name = meta.get("tool_name", "tool")
+                fut = self.pending_approvals.get(approval_id)
+                if fut and not fut.done():
+                    fut.set_result(True)
+                safe_name = html.escape(tool_name)
+                try:
+                    await query.edit_message_text(
+                        f"✅ <b>Tool '{safe_name}' approvato dall'utente.</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.debug("Failed to edit approved gate message with HTML: %s", e)
+                    try:
+                        await query.edit_message_text(f"✅ Tool '{tool_name}' approvato dall'utente.")
+                    except Exception:
+                        pass
+
+            elif query.data.startswith("gate_deny_"):
+                approval_id = query.data.split("gate_deny_")[1]
+                meta = self._pending_approval_meta.get(approval_id, {})
+                tool_name = meta.get("tool_name", "tool")
+                fut = self.pending_approvals.get(approval_id)
+                if fut and not fut.done():
+                    fut.set_result(False)
+                safe_name = html.escape(tool_name)
+                try:
+                    await query.edit_message_text(
+                        f"❌ <b>Tool '{safe_name}' rifiutato dall'utente.</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.debug("Failed to edit denied gate message with HTML: %s", e)
+                    try:
+                        await query.edit_message_text(f"❌ Tool '{tool_name}' rifiutato dall'utente.")
+                    except Exception:
+                        pass
+
+            elif query.data.startswith("restart_confirm_"):
                 target_chat_id = query.data.split("restart_confirm_")[1]
                 try:
                     await query.edit_message_text(
@@ -468,6 +630,8 @@ class TelegramChannel(BaseChannel):
         """Stop all Telegram bot applications and clean up engine instances."""
         self._is_running = False
         logger.info("Stopping Telegram channel...")
+
+        await self.cancel_pending_approvals()
 
         for app in self._telegram_apps:
             try:

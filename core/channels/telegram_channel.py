@@ -256,6 +256,25 @@ class TelegramChannel(BaseChannel):
                     logger.error("Failed to send Telegram reply: %s", e)
 
             cmd_word = text.strip().split()[0].split("@")[0].lower()
+            if cmd_word in ("/stop", "/abort", "/annulla"):
+                was_aborted = await tg_eng.abort_current_turn()
+                reply_text = (
+                    "🛑 <b>Generazione o operazione interrotta.</b>"
+                    if was_aborted
+                    else "ℹ️ <i>Nessuna operazione in corso da interrompere.</i>"
+                )
+                try:
+                    await message.reply_text(reply_text, parse_mode=ParseMode.HTML)
+                except Exception as e:
+                    logger.debug("Failed to send HTML stop reply, retrying plain text: %s", e)
+                    plain_text = (
+                        "🛑 Generazione o operazione interrotta."
+                        if was_aborted
+                        else "ℹ️ Nessuna operazione in corso da interrompere."
+                    )
+                    await message.reply_text(plain_text)
+                return
+
             if cmd_word == "/restart":
                 keyboard = InlineKeyboardMarkup([
                     [
@@ -277,6 +296,8 @@ class TelegramChannel(BaseChannel):
                     self._memory_mgr,
                     reply_callback=tg_reply,
                 )
+            except asyncio.CancelledError:
+                logger.info("Telegram message processing cancelled for chat %s", chat_id)
             except Exception as e:
                 logger.error("Telegram process error: %s", e)
                 await message.reply_text(f"❌ Error: {e}")

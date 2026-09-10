@@ -57,6 +57,7 @@ class LLMClient:
     def __init__(self, engine):
         self._engine = engine
         self._client: Optional[httpx.AsyncClient] = None
+        self.partial_text: str = ""
 
     def _get_client(self) -> httpx.AsyncClient:
         """Get or lazily create a persistent AsyncClient for connection pooling."""
@@ -328,6 +329,7 @@ class LLMClient:
         live_display = None
         console = None
         streaming_buffer = ""
+        self.partial_text = ""
 
         if is_streaming and self._engine.client_id == "cli" and not suppress_output:
             try:
@@ -412,6 +414,7 @@ class LLMClient:
                                 
                             chunk = delta["content"]
                             full_text += chunk
+                            self.partial_text = full_text
                             display_chunk = chunk
                             
                             if is_streaming:
@@ -478,7 +481,20 @@ class LLMClient:
                     except json.JSONDecodeError:
                         logger.debug(f"Invalid JSON chunk: {data_str}")
 
+        except asyncio.CancelledError:
+            logger.info("API call %s cancelled by user abort", api_call_id)
+            if live_display:
+                try:
+                    live_display.stop()
+                except Exception:
+                    pass
+            raise
         except httpx.RequestError as e:
+            if live_display:
+                try:
+                    live_display.stop()
+                except Exception:
+                    pass
             logger.error(
                 "API call %s connection failed after %.2fs: %s",
                 api_call_id,
@@ -487,8 +503,18 @@ class LLMClient:
             )
             raise e
         except LMStudioError as e:
+            if live_display:
+                try:
+                    live_display.stop()
+                except Exception:
+                    pass
             raise e
         except Exception as e:
+            if live_display:
+                try:
+                    live_display.stop()
+                except Exception:
+                    pass
             logger.error(
                 "API call %s unexpected error after %.2fs: %s",
                 api_call_id,

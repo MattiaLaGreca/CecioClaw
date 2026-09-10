@@ -31,6 +31,8 @@ class CecioEngine:
         self.exact_context_tokens = 0
         self.estimated_context_tokens = 0
         self._turn_lock = asyncio.Lock()
+        self._current_task: Optional[asyncio.Task] = None
+        self._abort_requested: bool = False
 
         self.fixed_agent = agent_name
         self.current_agent = agent_name or self.config.get("global.default_agent")
@@ -317,14 +319,38 @@ class CecioEngine:
             return True
         return False
 
+    async def abort_current_turn(self) -> bool:
+        """Abort the currently executing turn if active.
+        
+        Returns:
+            bool: True if an active turn was cancelled, False otherwise.
+        """
+        task = self._current_task
+        if task is not None and not task.done():
+            self._abort_requested = True
+            task.cancel()
+            if task != asyncio.current_task():
+                try:
+                    await asyncio.sleep(0)
+                except asyncio.CancelledError:
+                    pass
+            return True
+        return False
+
     async def process_input(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         async with self._turn_lock:
-            if raw_text.startswith("/"):
-                handled = await self._router.route(raw_text, dispatcher, memory_mgr, reply_callback)
-                if handled:
-                    return
-                    
-            await self._executor.process_input(raw_text, dispatcher, memory_mgr, reply_callback)
+            self._current_task = asyncio.current_task()
+            self._abort_requested = False
+            try:
+                if raw_text.startswith("/"):
+                    handled = await self._router.route(raw_text, dispatcher, memory_mgr, reply_callback)
+                    if handled:
+                        return
+                        
+                await self._executor.process_input(raw_text, dispatcher, memory_mgr, reply_callback)
+            finally:
+                self._current_task = None
+                self._abort_requested = False
 
     async def _auto_roll_session(self, dispatcher, memory_mgr) -> None:
         try:

@@ -34,6 +34,7 @@ class CLIChannel(BaseChannel):
 
         self._is_running = False
         self._read_task: Optional[asyncio.Task] = None
+        self._turn_task: Optional[asyncio.Task] = None
 
     @property
     def name(self) -> str:
@@ -94,6 +95,10 @@ class CLIChannel(BaseChannel):
             try:
                 self._read_task = asyncio.create_task(self._read_line(loop))
                 raw_input = await self._read_task
+            except KeyboardInterrupt:
+                logger.info("CLI received KeyboardInterrupt at prompt, exiting")
+                print("\n👋 Goodbye!")
+                break
             except asyncio.CancelledError:
                 logger.debug("CLIChannel input reading task cancelled")
                 break
@@ -131,17 +136,39 @@ class CLIChannel(BaseChannel):
                         logger.error("Error executing restart callback: %s", e)
                 continue
 
+            if cmd.lower() in ("/stop", "/abort", "/annulla"):
+                was_aborted = await self._engine.abort_current_turn()
+                if was_aborted:
+                    print("\n🛑 Elaborazione interrotta.")
+                else:
+                    print("ℹ️ Nessuna operazione in corso da interrompere.")
+                continue
+
+            self._turn_task = asyncio.create_task(
+                self._engine.process_input(cmd, self._dispatcher, self._memory_mgr)
+            )
             try:
-                await self._engine.process_input(cmd, self._dispatcher, self._memory_mgr)
+                await self._turn_task
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                logger.info("Turn interrupted in CLI by user")
+                await self._engine.abort_current_turn()
+                try:
+                    if self._turn_task and not self._turn_task.done():
+                        await self._turn_task
+                except (asyncio.CancelledError, Exception, KeyboardInterrupt):
+                    pass
+                print("\n🛑 Elaborazione interrotta.")
             except Exception as e:
                 logger.error("CLI process error: %s", e)
                 print(f"❌ Error: {e}")
+            finally:
+                self._turn_task = None
 
         self._is_running = False
 
     async def stop(self) -> None:
         """Stop the CLI channel cleanly, cancelling any pending input task."""
-        if not self._is_running and self._read_task is None:
+        if not self._is_running and self._read_task is None and self._turn_task is None:
             # Still make sure engine is closed if it was opened
             if self._engine:
                 try:
@@ -151,6 +178,15 @@ class CLIChannel(BaseChannel):
             return
 
         self._is_running = False
+
+        if self._turn_task and not self._turn_task.done():
+            if self._engine:
+                await self._engine.abort_current_turn()
+            try:
+                await self._turn_task
+            except (asyncio.CancelledError, Exception, KeyboardInterrupt):
+                pass
+            self._turn_task = None
 
         if self._read_task and not self._read_task.done():
             self._read_task.cancel()

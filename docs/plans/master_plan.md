@@ -74,7 +74,7 @@ Per garantire massima pulizia e zero regressioni:
   - Estrazione degli handler Telegram in `core/channels/telegram_channel.py`.
   - Estrazione del loop CLI in `core/channels/cli_channel.py`.
   - Riduzione di `main.py` a puro entrypoint orchestratore (< 100 righe).
-- [ ] **M3.2 — Comando `/stop` (Abort Asincrono)**
+- [x] **M3.2 — Comando `/stop` (Abort Asincrono)**
   - Segnale di cancellazione pulita dell'inferenza in volo senza crash o riavvii di sistema.
 - [ ] **M3.3 — Telemetria Locale & Speed Metrics**
   - Stampa discreta delle metriche prestazionali (tok/s, TTFT, token prompt/completamento).

@@ -78,7 +78,7 @@ Per garantire massima pulizia e zero regressioni:
   - Segnale di cancellazione pulita dell'inferenza in volo senza crash o riavvii di sistema.
 - [x] **M3.3 — Telemetria Locale & Speed Metrics**
   - Stampa discreta delle metriche prestazionali (tok/s, TTFT, token prompt/completamento).
-- [ ] **M3.4 — Bottoni Interattivi Telegram**
+- [x] **M3.4 — Bottoni Interattivi Telegram**
   - Gating interattivo dei tool con pulsanti inline di approvazione e opzioni di follow-up.
 
 ---
@@ -103,6 +103,7 @@ Per garantire massima pulizia e zero regressioni:
 - [ ] **M5.1 — Audit di Coerenza & Rimozione Codice Dead/Legacy**
   - Identificazione ed eliminazione sistematica di fallback temporanei, shims di retrocompatibilità superati (es. unificazione canonica `shared_dirs` vs `shared_directories`), funzioni e moduli non più referenziati.
   - Bonifica di `sys.path.insert(0, str(_finanza_dir))` in `tools/finanza/tool.py` convertendolo in import relativo/canonico per evitare collisioni su namespace globali.
+  - Raffinamento RBAC per bottoni Telegram (vincolo allo `user_id` del richiedente in gruppi) e bonifica all'avvio di pulsanti approvazione orfani da shutdown imprevisto.
   - Bonifica di log ridondanti, residui di debug e file temporanei nel repository.
 - [ ] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
   - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` e script di supporto.

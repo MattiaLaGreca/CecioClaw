@@ -64,7 +64,7 @@ class ToolDispatcher:
             return self.tools_registry[canonical_name]
         return None
 
-    def get_tools_schema(self, agent_name: str) -> List[Dict[str, Any]]:
+    def get_tools_schema(self, agent_name: str, depth: int = 0) -> List[Dict[str, Any]]:
         """Return the list of tool schemas allowed for the given agent."""
         agent_tools = self._config.get_dict(f"agents.{agent_name}.tools")
         if not agent_tools:
@@ -74,6 +74,10 @@ class ToolDispatcher:
         for t_name in agent_tools.keys():
             t_config = self.get_tool_config(t_name)
             if not t_config:
+                continue
+
+            # Anti-recursion guard: subagents (depth >= 1 or sub_ prefix) cannot delegate
+            if (depth >= 1 or agent_name.startswith("sub_")) and t_config.name in ("delega", "delega_task"):
                 continue
 
             # System tools and restricted tools are never exposed to LLM function calling

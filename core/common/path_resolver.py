@@ -69,10 +69,18 @@ def _get_configured_forbidden_paths() -> list[str]:
 def _get_agent_allowed_dirs(agent_name: str) -> list[Path]:
     """Recupera la lista di directory consentite per un determinato agente (working_dir + shared_dirs)."""
     allowed: list[Path] = []
+    lookup_agent = agent_name
+    if agent_name and str(agent_name).startswith("sub_"):
+        parts = str(agent_name).split("_")
+        if len(parts) >= 3:
+            lookup_agent = "_".join(parts[1:-1])
+        elif len(parts) == 2:
+            lookup_agent = parts[1]
+
     try:
         from core.config import get_store
         store = get_store()
-        agent_cfg = store.get_default(f"agents.{agent_name}", default=None)
+        agent_cfg = store.get_default(f"agents.{lookup_agent}", default=None)
         if isinstance(agent_cfg, dict):
             w_dir = agent_cfg.get("working_dir")
             if w_dir and isinstance(w_dir, str):
@@ -85,9 +93,15 @@ def _get_agent_allowed_dirs(agent_name: str) -> list[Path]:
     except Exception:
         pass
 
+    # Supporto per worker generici / subagenti effimeri
+    if lookup_agent and str(lookup_agent).lower() in ("general_worker", "generico", "generic_worker"):
+        mw = (ROOT / "main_workspace").resolve()
+        if mw not in allowed:
+            allowed.append(mw)
+
     # Fallback default working directory se non definita o non caricata
     if not allowed:
-        allowed.append((ROOT / "agents" / agent_name).resolve())
+        allowed.append((ROOT / "agents" / lookup_agent).resolve())
 
     return allowed
 

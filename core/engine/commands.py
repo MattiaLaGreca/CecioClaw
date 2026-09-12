@@ -87,6 +87,13 @@ class CommandRouter:
                 handler=self._cmd_timer
             ),
             SystemCommand(
+                name="pianifica",
+                description="Gestisce le routine programmate (/pianifica, /pianifica run <id>, /pianifica toggle <id>)",
+                usage="/pianifica [run <id> | toggle <id>]",
+                aliases=["schedule", "routine", "routines"],
+                handler=self._cmd_pianifica
+            ),
+            SystemCommand(
                 name="help",
                 description="Mostra questo messaggio di aiuto",
                 usage="/help",
@@ -384,6 +391,108 @@ class CommandRouter:
             )
         except Exception as e:
             await self._send_output(f"❌ Errore schedulazione promemoria: {e}", reply_callback=reply_callback)
+
+    async def _cmd_pianifica(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /pianifica and /schedule (list, run <id>, toggle <id>)."""
+        from datetime import datetime
+        from core.scheduler import BackgroundScheduler
+
+        scheduler = getattr(CommandRouter, "scheduler", None) or BackgroundScheduler.get_instance()
+        if not scheduler:
+            await self._send_output("⚠️ Scheduler non attivo o non disponibile.", reply_callback=reply_callback)
+            return
+
+        clean_args = args.strip()
+
+        # 1. /pianifica (list all routines)
+        if not clean_args or clean_args.lower() in ("list", "ls"):
+            routines = scheduler.get_routines()
+            if not routines:
+                await self._send_output("ℹ️ Nessuna routine pianificata configurata in `main_workspace/routines.yaml`.", reply_callback=reply_callback, markdown=True)
+                return
+
+            lines = ["📅 **ROUTINE PIANIFICATE:**\n"]
+            keyboard = []
+            try:
+                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+                has_tg = True
+            except ImportError:
+                has_tg = False
+
+            for r in routines:
+                state_icon = "🟢 Attiva" if r.enabled else "⏸️ Disattivata"
+                next_str = "N/D"
+                if r.next_run:
+                    try:
+                        next_dt = datetime.fromisoformat(r.next_run)
+                        next_str = next_dt.strftime("%d/%m %H:%M:%S")
+                    except Exception:
+                        next_str = r.next_run
+
+                rec_desc = "ricorrente" if r.ripeti else "singola (one-shot)"
+                lines.append(
+                    f"- `[{r.id}]` **{r.nome}** ({state_icon})\n"
+                    f"  ⏰ *Pianificazione:* `{r.quando}` ({rec_desc}) | ⏭️ *Prossima:* {next_str}\n"
+                    f"  ⚙️ *Tipo:* `{r.tipo}` | 👤 *Agente:* `{r.agente}` | 📡 *Canale:* `{r.canale}`\n"
+                )
+
+                if has_tg:
+                    toggle_label = "⏸️ Disattiva" if r.enabled else "▶️ Attiva"
+                    keyboard.append([
+                        InlineKeyboardButton(f"▶️ Esegui {r.id}", callback_data=f"routine_run_{r.id}"),
+                        InlineKeyboardButton(f"{toggle_label} {r.id}", callback_data=f"routine_toggle_{r.id}"),
+                    ])
+
+            lines.append("Comandi disponibili:\n- `/pianifica run <id>`\n- `/pianifica toggle <id>`")
+            reply_markup = InlineKeyboardMarkup(keyboard) if (has_tg and keyboard) else None
+            await self._send_output("\n".join(lines), reply_callback=reply_callback, markdown=True, reply_markup=reply_markup)
+            return
+
+        # 2. /pianifica run <id>
+        if clean_args.lower().startswith("run"):
+            parts = clean_args.split()
+            if len(parts) < 2:
+                await self._send_output("❌ Uso: `/pianifica run <id>`", reply_callback=reply_callback, markdown=True)
+                return
+            routine_id = parts[1].strip()
+            routine = scheduler.get_routine(routine_id)
+            if not routine:
+                await self._send_output(f"❌ Routine `{routine_id}` non trovata.", reply_callback=reply_callback, markdown=True)
+                return
+
+            await self._send_output(f"⏳ Avvio forzato della routine `{routine_id}` in corso...", reply_callback=reply_callback, markdown=True)
+            try:
+                res = await scheduler.execute_routine(routine_id, manual_force=True)
+                await self._send_output(f"✅ Routine `{routine_id}` completata con successo:\n\n{res}", reply_callback=reply_callback, markdown=True)
+            except Exception as e:
+                logger.error("Failed forced routine execution: %s", e)
+                await self._send_output(f"❌ Errore esecuzione routine `{routine_id}`: {e}", reply_callback=reply_callback, markdown=True)
+            return
+
+        # 3. /pianifica toggle <id>
+        if clean_args.lower().startswith("toggle"):
+            parts = clean_args.split()
+            if len(parts) < 2:
+                await self._send_output("❌ Uso: `/pianifica toggle <id>`", reply_callback=reply_callback, markdown=True)
+                return
+            routine_id = parts[1].strip()
+            try:
+                new_state = scheduler.toggle_routine(routine_id)
+                status_str = "🟢 abilitata" if new_state else "⏸️ disabilitata"
+                await self._send_output(f"✅ Routine `{routine_id}` {status_str}.", reply_callback=reply_callback, markdown=True)
+            except ValueError as e:
+                await self._send_output(f"❌ {e}", reply_callback=reply_callback, markdown=True)
+            return
+
+        await self._send_output(
+            "❌ Sintassi non valida.\n"
+            "Uso corretto:\n"
+            "- `/pianifica` (mostra l'elenco delle routine)\n"
+            "- `/pianifica run <id>` (forza esecuzione immediata)\n"
+            "- `/pianifica toggle <id>` (attiva o disattiva la routine)",
+            reply_callback=reply_callback,
+            markdown=True,
+        )
 
     async def _cmd_help(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /help — show available commands."""

@@ -1,0 +1,55 @@
+routines:
+- id: controllo_bacheca
+  nome: Controllo Bacheca Giornaliero
+  quando: 0 9 * * *
+  ripeti: true
+  tipo: tool
+  tool: read_file
+  tool_args:
+    path: main_workspace/_context/minimal/blackboard.md
+  prompt: null
+  agente: BradiBot
+  canale: auto
+  ask_before_execute: false
+  misfire_policy: run_once
+  session_policy: ephemeral
+  enabled: false
+  last_run: null
+  next_run: null
+  status: pending
+- id: ricerca_novita_ai
+  nome: Rassegna Settimanale Novità AI
+  quando: 0 10 * * 1
+  ripeti: true
+  tipo: agentico
+  tool: null
+  tool_args: null
+  prompt: Effettua una breve rassegna delle 3 notizie più rilevanti dell'ultima settimana
+    nel mondo dell'AI open-source.
+  agente: TalpaBot
+  canale: telegram
+  ask_before_execute: true
+  misfire_policy: skip
+  session_policy: ephemeral
+  enabled: false
+  last_run: null
+  next_run: null
+  status: pending
+- id: digest_finanziario
+  nome: Digest Andamento Mercati
+  quando: 30 18 * * 1-5
+  ripeti: true
+  tipo: ibrido
+  tool: finanza
+  tool_args: overview
+  prompt: Ecco i dati aggiornati sui mercati finanziari. Fornisci un sommario esecutivo
+    di massimo 5 punti evidenziando variazioni significative.
+  agente: RiccBot
+  canale: auto
+  ask_before_execute: false
+  misfire_policy: run_once
+  session_policy: ephemeral
+  enabled: false
+  last_run: null
+  next_run: null
+  status: pending

@@ -7,6 +7,7 @@ from core.config import get_store
 from core.dispatcher import ToolDispatcher
 from core.engine import CommandRouter
 from core.memory import MemoryManager
+from core.scheduler import BackgroundScheduler
 
 logger = LoggerManager.setup(Paths.logs, level=20)
 
@@ -53,10 +54,17 @@ async def main() -> int:
     await dispatcher.load_tools()
     memory_mgr = MemoryManager()
 
+    telegram_channel = TelegramChannel(config, dispatcher, memory_mgr)
+    cli_channel = CLIChannel(config, dispatcher, memory_mgr)
+
     channel_mgr = ChannelManager([
-        TelegramChannel(config, dispatcher, memory_mgr),
-        CLIChannel(config, dispatcher, memory_mgr),
+        telegram_channel,
+        cli_channel,
     ])
+
+    scheduler = BackgroundScheduler(config=config, channel_manager=channel_mgr)
+    telegram_channel.set_scheduler(scheduler)
+    CommandRouter.scheduler = scheduler
 
     loop = asyncio.get_running_loop()
     config.on_config_reload(lambda _: (
@@ -68,6 +76,7 @@ async def main() -> int:
     async def do_restart():
         logger.info("Restarting application...")
         print("🔄 Restarting CecioClaw...")
+        await scheduler.stop()
         await channel_mgr.stop_all()
         config.stop_watching()
         await asyncio.sleep(0.5)
@@ -76,6 +85,7 @@ async def main() -> int:
     CommandRouter.restart_callback = do_restart
 
     try:
+        await scheduler.start()
         await channel_mgr.start_all()
     except (KeyboardInterrupt, asyncio.CancelledError):
         logger.info("Interrupted by user")
@@ -85,6 +95,7 @@ async def main() -> int:
         print(f"❌ {e}")
         return 1
     finally:
+        await scheduler.stop()
         await channel_mgr.stop_all()
         config.stop_watching()
     return 0

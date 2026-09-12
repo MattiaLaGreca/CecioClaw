@@ -20,6 +20,7 @@ class SystemCommand:
 class CommandRouter:
     """Routes global commands (/agent, /new-session, /status) and direct tool calls."""
     restart_callback: Optional[Callable] = None
+    scheduler: Optional[Any] = None
 
     def __init__(self, engine):
         """
@@ -79,6 +80,13 @@ class CommandRouter:
                 handler=self._cmd_stop
             ),
             SystemCommand(
+                name="timer",
+                description="Gestisce promemoria e timer deterministici (/timer, /timer cancel <id>, /timer in <tempo> <messaggio>)",
+                usage="/timer [cancel <id> | in <tempo> <messaggio>]",
+                aliases=["timers", "promemoria"],
+                handler=self._cmd_timer
+            ),
+            SystemCommand(
                 name="help",
                 description="Mostra questo messaggio di aiuto",
                 usage="/help",
@@ -101,14 +109,16 @@ class CommandRouter:
                 seen.add(cmd.name)
         return unique_cmds
 
-    async def _send_output(self, text: str, reply_callback=None, markdown=False):
+    async def _send_output(self, text: str, reply_callback=None, markdown=False, reply_markup=None):
         if reply_callback:
-            if asyncio.iscoroutinefunction(reply_callback):
-                await reply_callback(text)
+            import inspect
+            sig = inspect.signature(reply_callback)
+            if "reply_markup" in sig.parameters:
+                res = reply_callback(text, reply_markup=reply_markup)
             else:
                 res = reply_callback(text)
-                if asyncio.iscoroutine(res):
-                    await res
+            if inspect.isawaitable(res):
+                await res
         elif markdown:
             self._engine._print_markdown(text)
         else:
@@ -250,6 +260,130 @@ class CommandRouter:
     async def _cmd_stop(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /stop, /abort, /annulla."""
         await self._send_output("ℹ️ Nessuna operazione in corso da interrompere.", reply_callback=reply_callback)
+
+    async def _cmd_timer(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /timer command (list, cancel, and fast in-registration)."""
+        from datetime import datetime
+        import re
+        from core.scheduler import BackgroundScheduler
+
+        scheduler = getattr(CommandRouter, "scheduler", None) or BackgroundScheduler.get_instance()
+        if not scheduler:
+            await self._send_output("⚠️ Scheduler non attivo o non disponibile.", reply_callback=reply_callback)
+            return
+
+        clean_args = args.strip()
+
+        # 1. /timer (list active timers)
+        if not clean_args or clean_args.lower() in ("list", "ls"):
+            timers = scheduler.get_active_timers()
+            if not timers:
+                await self._send_output("ℹ️ Nessun promemoria attivo.", reply_callback=reply_callback)
+                return
+
+            lines = ["⏱️ **PROMEMORIA ATTIVI:**"]
+            keyboard = []
+            try:
+                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+                has_tg = True
+            except ImportError:
+                has_tg = False
+
+            for t in timers:
+                try:
+                    due_dt = datetime.fromisoformat(t.due_at)
+                    due_str = due_dt.strftime("%d/%m %H:%M:%S")
+                except Exception:
+                    due_str = t.due_at
+                lines.append(f"- `[{t.id}]` ⏰ **{due_str}**: {t.messaggio} *(agente: {t.agente}, canale: {t.canale})*")
+                if has_tg:
+                    keyboard.append([
+                        InlineKeyboardButton(f"❌ Elimina {t.id}", callback_data=f"timer_done_{t.id}"),
+                        InlineKeyboardButton(f"💤 +5m {t.id}", callback_data=f"timer_snooze_{t.id}_5"),
+                    ])
+
+            lines.append("\nPer cancellare: `/timer cancel <id>`")
+            reply_markup = InlineKeyboardMarkup(keyboard) if (has_tg and keyboard) else None
+            await self._send_output("\n".join(lines), reply_callback=reply_callback, markdown=True, reply_markup=reply_markup)
+            return
+
+        # 2. /timer cancel <id>
+        if clean_args.lower().startswith("cancel") or clean_args.lower().startswith("delete") or clean_args.lower().startswith("rm"):
+            parts = clean_args.split()
+            if len(parts) < 2:
+                await self._send_output("❌ Uso: `/timer cancel <id>`", reply_callback=reply_callback, markdown=True)
+                return
+            timer_id = parts[1].strip()
+            success = scheduler.cancel_timer(timer_id)
+            if success:
+                await self._send_output(f"✅ Promemoria `{timer_id}` annullato con successo.", reply_callback=reply_callback, markdown=True)
+            else:
+                await self._send_output(f"❌ Promemoria `{timer_id}` non trovato o già completato.", reply_callback=reply_callback, markdown=True)
+            return
+
+        # 3. /timer in <tempo> <messaggio>
+        time_part = ""
+        msg_part = ""
+
+        in_match = re.match(r'^in\s+((?:\d+\s*(?:d|gg|giorn[oi]|h|ore|ora|m|min|minut[oi]|s|sec|second[oi])\s*)+)\s+(.*)$', clean_args, flags=re.IGNORECASE)
+        if in_match:
+            time_part = in_match.group(1).strip()
+            msg_part = in_match.group(2).strip()
+        elif clean_args.lower().startswith("in "):
+            tokens = clean_args.split(None, 2)
+            if len(tokens) >= 3:
+                time_part = tokens[1]
+                msg_part = tokens[2]
+            elif len(tokens) == 2:
+                time_part = tokens[1]
+                msg_part = "Promemoria"
+        else:
+            abs_match = re.match(r'^(domani\s+(?:alle\s+)?\d{1,2}[:.]\d{2}(?:[:.]\d{2})?|\d{1,2}[:.]\d{2}(?:[:.]\d{2})?)\s+(.*)$', clean_args, flags=re.IGNORECASE)
+            if abs_match:
+                time_part = abs_match.group(1).strip()
+                msg_part = abs_match.group(2).strip()
+            else:
+                tokens = clean_args.split(None, 1)
+                if len(tokens) == 2:
+                    time_part = tokens[0]
+                    msg_part = tokens[1]
+
+        if not time_part or not msg_part:
+            await self._send_output(
+                "❌ Sintassi non valida.\n"
+                "Uso corretto:\n"
+                "- `/timer` (mostra la lista)\n"
+                "- `/timer cancel <id>` (annulla promemoria)\n"
+                "- `/timer in <tempo> <messaggio>` (es. `/timer in 10m controllare la pasta`)",
+                reply_callback=reply_callback,
+                markdown=True,
+            )
+            return
+
+        chat_id = None
+        canale = "auto"
+        is_telegram = self._engine.client_id != "cli" or getattr(self._engine, "fixed_agent", None)
+        if is_telegram and self._engine.client_id.startswith("tg_"):
+            chat_id = self._engine.client_id.replace("tg_", "")
+            canale = "telegram"
+
+        try:
+            timer = scheduler.schedule_timer(
+                quando=time_part,
+                messaggio=msg_part,
+                agente=self._engine.current_agent,
+                canale=canale,
+                chat_id=chat_id,
+            )
+            due_dt = datetime.fromisoformat(timer.due_at)
+            due_str = due_dt.strftime("%H:%M:%S") if due_dt.date() == datetime.now().date() else due_dt.strftime("%d/%m %H:%M")
+            await self._send_output(
+                f"✅ Promemoria impostato per le <b>{due_str}</b> (ID: <code>{timer.id}</code>):\n<i>{timer.messaggio}</i>",
+                reply_callback=reply_callback,
+                markdown=True,
+            )
+        except Exception as e:
+            await self._send_output(f"❌ Errore schedulazione promemoria: {e}", reply_callback=reply_callback)
 
     async def _cmd_help(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /help — show available commands."""

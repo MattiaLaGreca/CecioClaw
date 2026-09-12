@@ -1,0 +1,34 @@
+enabled: false
+interval_minutes: 30
+active_hours: 00:00-23:59
+skip_on_overlap: true
+silence_token: HEARTBEAT_OK
+default_channel: telegram
+agents:
+- agente: BradiBot
+  enabled: false
+  forced_tools: []
+  checklist: 'Ispeziona lo stato attuale della lavagna condivisa (blackboard.md).
+
+    1. Ci sono task marcati come [COMPLETED] da notificare all''utente? Se sì, sintetizzali.
+
+    2. Ci sono task bloccati o che richiedono attenzione immediata?'
+  canale: telegram
+- agente: RiccBot
+  enabled: false
+  forced_tools:
+  - tool: finanza
+    args: report
+  checklist: 'Controlla le posizioni e le soglie di allarme finanziarie dai dati appena
+    raccolti.
+
+    Se vi sono anomalie gravi o violazioni di soglia, genera un alert dettagliato
+    per l''utente.'
+  canale: telegram
+- agente: TalpaBot
+  enabled: false
+  forced_tools: []
+  checklist: 'Verifica lo stato delle ricerche asincrone in corso nella cartella ResearchResults/.
+
+    Se una ricerca è stata completata, genera un estratto esecutivo per l''utente.'
+  canale: telegram

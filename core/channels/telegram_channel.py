@@ -648,6 +648,37 @@ class TelegramChannel(BaseChannel):
                 except Exception:
                     pass
 
+            elif query.data == "hb_trigger":
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                if scheduler:
+                    asyncio.create_task(scheduler.trigger_heartbeat(manual_force=True))
+                    try:
+                        await query.answer("💓 Battito cardiaco avviato!")
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        await query.answer("⚠️ Scheduler non disponibile.")
+                    except Exception:
+                        pass
+
+            elif query.data == "hb_toggle":
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                if scheduler:
+                    new_state = scheduler.toggle_heartbeat()
+                    state_desc = "🟢 Abilitato" if new_state else "⏸️ Disabilitato"
+                    try:
+                        await query.answer(f"Heartbeat: {state_desc}")
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        await query.answer("⚠️ Scheduler non disponibile.")
+                    except Exception:
+                        pass
+
         return tg_message_handler, button_callback_handler
 
     async def _send_restart_notification_if_needed(self) -> None:

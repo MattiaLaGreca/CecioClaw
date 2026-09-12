@@ -87,6 +87,13 @@ class CommandRouter:
                 handler=self._cmd_timer
             ),
             SystemCommand(
+                name="heartbeat",
+                description="Gestisce il risveglio periodico autonomo (/heartbeat, /heartbeat trigger, /heartbeat toggle)",
+                usage="/heartbeat [status | trigger | toggle]",
+                aliases=["hb"],
+                handler=self._cmd_heartbeat
+            ),
+            SystemCommand(
                 name="pianifica",
                 description="Gestisce le routine programmate (/pianifica, /pianifica run <id>, /pianifica toggle <id>)",
                 usage="/pianifica [run <id> | toggle <id>]",
@@ -490,6 +497,127 @@ class CommandRouter:
             "- `/pianifica` (mostra l'elenco delle routine)\n"
             "- `/pianifica run <id>` (forza esecuzione immediata)\n"
             "- `/pianifica toggle <id>` (attiva o disattiva la routine)",
+            reply_callback=reply_callback,
+            markdown=True,
+        )
+
+    async def _cmd_heartbeat(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /heartbeat (or /hb) command: status, trigger/run, toggle."""
+        from core.scheduler import BackgroundScheduler
+        scheduler = getattr(self, "scheduler", None) or getattr(CommandRouter, "scheduler", None) or BackgroundScheduler.get_instance()
+        if not scheduler:
+            await self._send_output("⚠️ Scheduler non attivo o non disponibile.", reply_callback=reply_callback)
+            return
+
+        clean_args = args.strip().lower()
+
+        # 1. /heartbeat trigger or /heartbeat run
+        if clean_args in ("trigger", "run"):
+            await self._send_output("⏳ Avvio manuale del battito cardiaco autonomo in corso...", reply_callback=reply_callback, markdown=True)
+            try:
+                res = await scheduler.trigger_heartbeat(manual_force=True)
+                agents_res = res.get("agents", {})
+                if not agents_res:
+                    await self._send_output("ℹ️ Nessun agente abilitato o esecuzione terminata senza azioni.", reply_callback=reply_callback, markdown=True)
+                    return
+
+                lines = ["💓 **ESITO BATTITO CARDIACO:**\n"]
+                for ag_name, ag_info in agents_res.items():
+                    st = ag_info.get("status", "UNKNOWN")
+                    if st == "SILENT_OK":
+                        lines.append(f"- 👤 **{ag_name}**: 🤫 Nessuna anomalia (`SILENT_OK`)")
+                    elif st == "NOTIFIED":
+                        msg_preview = ag_info.get("message", "")
+                        lines.append(f"- 👤 **{ag_name}**: 📢 Notifica inviata:\n> {msg_preview}")
+                    else:
+                        lines.append(f"- 👤 **{ag_name}**: `{st}`")
+                await self._send_output("\n".join(lines), reply_callback=reply_callback, markdown=True)
+            except Exception as e:
+                logger.error("Failed manual heartbeat trigger: %s", e)
+                await self._send_output(f"❌ Errore esecuzione battito cardiaco: {e}", reply_callback=reply_callback, markdown=True)
+            return
+
+        # 2. /heartbeat toggle
+        if clean_args == "toggle":
+            try:
+                new_state = scheduler.toggle_heartbeat()
+                status_str = "🟢 abilitato" if new_state else "⏸️ disabilitato"
+                await self._send_output(f"✅ Heartbeat autonomo {status_str}.", reply_callback=reply_callback, markdown=True)
+            except Exception as e:
+                logger.error("Failed toggling heartbeat: %s", e)
+                await self._send_output(f"❌ Errore modifica stato heartbeat: {e}", reply_callback=reply_callback, markdown=True)
+            return
+
+        # 3. /heartbeat or /heartbeat status (Default)
+        if not clean_args or clean_args == "status":
+            hb_stat = scheduler.get_heartbeat_status()
+            is_enabled = hb_stat.get("enabled", False)
+            state_icon = "🟢 Attivo" if is_enabled else "⏸️ Disattivato"
+            interval = hb_stat.get("interval_minutes", 30)
+            active_hours = hb_stat.get("active_hours", "08:00-22:00")
+
+            next_str = "N/D"
+            if hb_stat.get("next_heartbeat"):
+                try:
+                    next_dt = datetime.fromisoformat(hb_stat["next_heartbeat"])
+                    next_str = next_dt.strftime("%d/%m %H:%M:%S")
+                except Exception:
+                    next_str = hb_stat["next_heartbeat"]
+
+            last_state = hb_stat.get("last_state") or {}
+            last_ts = "Mai"
+            last_outcome = "N/D"
+            if last_state.get("timestamp"):
+                try:
+                    l_dt = datetime.fromisoformat(last_state["timestamp"])
+                    last_ts = l_dt.strftime("%d/%m %H:%M:%S")
+                except Exception:
+                    last_ts = last_state["timestamp"]
+                last_outcome = last_state.get("status", "completed")
+
+            agents_list = hb_stat.get("agents", [])
+            lines = [
+                "💓 **STATO HEARTBEAT AUTONOMO:**\n",
+                f"- **Stato:** {state_icon}",
+                f"- **Intervallo:** ogni `{interval}m` (sincronizzato all'orologio)",
+                f"- **Finestra attiva:** `{active_hours}`",
+                f"- **Prossimo battito:** `{next_str}`",
+                f"- **Ultimo battito:** `{last_ts}` ({last_outcome})\n",
+                "👥 **AGENTI CONFIGURATI:**",
+            ]
+
+            for a in agents_list:
+                a_name = a.get("agente", "sconosciuto")
+                a_en = "🟢" if a.get("enabled", True) else "⏸️"
+                a_ch = a.get("canale") or hb_stat.get("default_channel") or "auto"
+                lines.append(f"  {a_en} **{a_name}** (canale: `{a_ch}`)")
+
+            lines.append("\nComandi disponibili:\n- `/heartbeat trigger` (forza battito manuale)\n- `/heartbeat toggle` (attiva/disattiva)")
+
+            keyboard = []
+            try:
+                from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+                has_tg = True
+            except ImportError:
+                has_tg = False
+
+            if has_tg:
+                toggle_btn_label = "⏸️ Disattiva" if is_enabled else "▶️ Attiva"
+                keyboard.append([
+                    InlineKeyboardButton("💓 Forza Battito", callback_data="hb_trigger"),
+                    InlineKeyboardButton(toggle_btn_label, callback_data="hb_toggle"),
+                ])
+
+            reply_markup = InlineKeyboardMarkup(keyboard) if (has_tg and keyboard) else None
+            await self._send_output("\n".join(lines), reply_callback=reply_callback, markdown=True, reply_markup=reply_markup)
+            return
+
+        await self._send_output(
+            "❌ Sintassi non valida.\n"
+            "Uso corretto:\n"
+            "- `/heartbeat` (mostra stato corrente)\n"
+            "- `/heartbeat trigger` (forza battito immediato)\n"
+            "- `/heartbeat toggle` (attiva o disattiva)",
             reply_callback=reply_callback,
             markdown=True,
         )

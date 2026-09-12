@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from core.channels.base_channel import BaseChannel
 
@@ -87,3 +87,62 @@ class ChannelManager:
                 await channel.on_config_reload()
             except Exception as e:
                 logger.error("Error propagating config reload to channel %s: %s", name, e)
+
+    async def send_proactive_message(
+        self,
+        channel_name: str,
+        agent_name: str,
+        text: str,
+        chat_id: Optional[str] = None,
+        reply_markup: Optional[Any] = None,
+    ) -> None:
+        """Send a proactive message directly through the specified channel or auto-select channel."""
+        if channel_name == "auto":
+            tg_channel = self.get_channel("telegram")
+            if tg_channel and getattr(tg_channel, "is_running", False):
+                await tg_channel.send_proactive_message(
+                    agent_name=agent_name,
+                    text=text,
+                    chat_id=chat_id,
+                    reply_markup=reply_markup,
+                )
+                return
+
+            cli_channel = self.get_channel("cli")
+            if cli_channel and getattr(cli_channel, "is_running", False) and hasattr(cli_channel, "send_proactive_message"):
+                await cli_channel.send_proactive_message(agent_name=agent_name, text=text)
+                return
+
+            if tg_channel and hasattr(tg_channel, "send_proactive_message"):
+                await tg_channel.send_proactive_message(
+                    agent_name=agent_name,
+                    text=text,
+                    chat_id=chat_id,
+                    reply_markup=reply_markup,
+                )
+                return
+
+            if cli_channel and hasattr(cli_channel, "send_proactive_message"):
+                await cli_channel.send_proactive_message(agent_name=agent_name, text=text)
+                return
+
+            logger.info("[Auto Channel Proactive] %s: %s", agent_name, text)
+            return
+
+        target_ch = self.get_channel(channel_name)
+        if target_ch:
+            if hasattr(target_ch, "send_proactive_message"):
+                if target_ch.name == "telegram":
+                    await target_ch.send_proactive_message(
+                        agent_name=agent_name,
+                        text=text,
+                        chat_id=chat_id,
+                        reply_markup=reply_markup,
+                    )
+                else:
+                    await target_ch.send_proactive_message(agent_name=agent_name, text=text)
+            else:
+                logger.warning("Channel '%s' does not implement send_proactive_message", channel_name)
+        else:
+            logger.warning("Target channel '%s' not registered in ChannelManager", channel_name)
+

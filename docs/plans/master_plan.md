@@ -93,8 +93,24 @@ Per garantire massima pulizia e zero regressioni:
   - Passaggio di contesto efficiente tramite `file_contesto: list[str]` (zero overhead di token per l'orchestratore).
   - Iniezione direttive esecutive in sola lettura (`subagent_directive.md`).
   - Lavagna comune per coordinamento trasversale (`main_workspace/_context/minimal/blackboard.md`).
-- [ ] **M4.3 — Background Scheduler (Cron / Loop)**
-  - Scheduler asincrono per azioni periodiche, reminder e riepiloghi automatici.
+- [ ] **M4.3 — Background Scheduler, Routine & Heartbeat**
+  - [x] **M4.3a — Core Scheduler, Timer Deterministici & Comando `/timer`**
+    - Motore asincrono scheduler in background (`core/scheduler/`).
+    - Timer one-shot deterministici (senza LLM a runtime per zero latenza) salvati in `sessions/timers.json`.
+    - Comando `/timer` (list, cancel, impostazione veloce) e tool `timer` per gli agenti.
+    - Notifiche push con pulsanti Telegram Snooze matematici `[💤 +5m]` `[💤 +15m]` `[💤 +1h]` `[✅ Fatto]` (zero token).
+    - Catch-up al boot per timer scaduti a PC spento.
+  - [ ] **M4.3b — Engine Unificato `routine` & Comando `/pianifica` (Azioni One-Shot & Periodiche)**
+    - Configurazione unica con template commentato (`main_workspace/routines.yaml` e `routines_template.yaml`).
+    - Supporto ad azioni sia One-Shot che Periodiche/Cron, sia Deterministiche (`tipo: "tool"`) che Agentiche (`tipo: "agentico"`).
+    - Flag `ask_before_execute` (conferma interattiva), `misfire_policy` (max 1 run al boot per catch-up) e selezione canale.
+    - Comando `/pianifica` (alias `/schedule`) e tool `routine` per gli agenti.
+  - [ ] **M4.3c — Risveglio Periodico Autonomo (Heartbeat Multi-Agente)**
+    - Battito cardiaco sincronizzato agli orari esatti `:00` e `:30` (default ogni 30m, 24/7 o finestra oraria configurabile).
+    - Regola anti-sovrapposizione (*Skip on overlap*): se il lavoro delle :00 dura oltre 30m, il battito delle :30 viene saltato.
+    - Supporto multi-agente (BradiBot per bacheca, RiccBot per finanze, TalpaBot per ricerche).
+    - Checklist esplicita e tool forzati di ispezione.
+    - Regola del silenzio (*Quiet by default*): token `HEARTBEAT_OK` per notificare l'utente solo al compimento di un lavoro reale o urgenze.
 - [ ] **M4.4 — Flotta Agenti Specialistici**
   - Configurazione progressiva degli agenti: Architetto, Archivista, Coding, Tracker.
 

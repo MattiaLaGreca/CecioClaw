@@ -213,3 +213,10 @@ class CLIChannel(BaseChannel):
                     logger.warning("Agent changed: %s -> %s", old_agent, self._engine.current_agent)
             except Exception as e:
                 logger.error("Failed to refresh CLI engine config: %s", e)
+
+    async def send_proactive_message(self, agent_name: str, text: str) -> None:
+        """Display a proactive reminder notification on the CLI."""
+        import re
+        clean_text = re.sub(r'<[^>]+>', '', text)
+        print(f"\n{clean_text}\n> ", end="", flush=True)
+

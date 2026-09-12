@@ -37,7 +37,12 @@ class TelegramChannel(BaseChannel):
         self.pending_approvals: Dict[str, asyncio.Future[bool]] = {}
         self._pending_approval_meta: Dict[str, Dict[str, Any]] = {}
 
+        self._scheduler: Optional[Any] = None
         self._is_running = False
+
+    def set_scheduler(self, scheduler: Any) -> None:
+        """Set the scheduler instance for timer callbacks."""
+        self._scheduler = scheduler
 
     @property
     def name(self) -> str:
@@ -351,24 +356,25 @@ class TelegramChannel(BaseChannel):
 
             tg_eng = bound_engines[engine_key]
 
-            async def tg_reply(response_text: str):
+            async def tg_reply(response_text: str, reply_markup: Optional[Any] = None):
                 try:
                     clean_text = re.sub(r'\x1b\[[0-9;]*m', '', response_text)
 
-                    async def safe_send(text_chunk: str):
+                    async def safe_send(text_chunk: str, markup=None):
                         try:
                             html_text = self.format_html_message(text_chunk)
-                            await message.reply_text(html_text, parse_mode=ParseMode.HTML)
+                            await message.reply_text(html_text, parse_mode=ParseMode.HTML, reply_markup=markup)
                         except Exception as e:
                             logger.debug("Failed to send with HTML, retrying plain text: %s", e)
-                            await message.reply_text(text_chunk)
+                            await message.reply_text(text_chunk, reply_markup=markup)
 
                     if len(clean_text) > 4000:
                         chunks = [clean_text[i : i + 4000] for i in range(0, len(clean_text), 4000)]
-                        for chunk in chunks:
-                            await safe_send(chunk)
+                        for idx, chunk in enumerate(chunks):
+                            m = reply_markup if idx == len(chunks) - 1 else None
+                            await safe_send(chunk, markup=m)
                     else:
-                        await safe_send(clean_text)
+                        await safe_send(clean_text, markup=reply_markup)
                 except Exception as e:
                     logger.error("Failed to send Telegram reply: %s", e)
 
@@ -509,6 +515,63 @@ class TelegramChannel(BaseChannel):
                     )
                 except Exception as e:
                     logger.error("Error editing message: %s", e)
+
+            elif query.data.startswith("timer_snooze_"):
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                remainder = query.data.split("timer_snooze_")[1]
+                if "_" in remainder and scheduler:
+                    timer_id, minutes_str = remainder.rsplit("_", 1)
+                    try:
+                        minutes = int(minutes_str)
+                    except ValueError:
+                        minutes = 5
+                    snoozed = scheduler.snooze_timer(timer_id, minutes)
+                    if snoozed:
+                        try:
+                            from datetime import datetime
+                            due_dt = datetime.fromisoformat(snoozed.due_at)
+                            due_str = due_dt.strftime("%H:%M")
+                            safe_msg = html.escape(snoozed.messaggio)
+                            new_text = (
+                                f"💤 <b>Promemoria posticipato di {minutes}m!</b>\n"
+                                f"⏰ Nuova scadenza: {due_str}\n\n"
+                                f"<i>{safe_msg}</i>"
+                            )
+                            keyboard = [
+                                [
+                                    InlineKeyboardButton("💤 +5m", callback_data=f"timer_snooze_{snoozed.id}_5"),
+                                    InlineKeyboardButton("💤 +15m", callback_data=f"timer_snooze_{snoozed.id}_15"),
+                                    InlineKeyboardButton("💤 +1h", callback_data=f"timer_snooze_{snoozed.id}_60"),
+                                    InlineKeyboardButton("✅ Fatto", callback_data=f"timer_done_{snoozed.id}"),
+                                ]
+                            ]
+                            await query.edit_message_text(
+                                new_text,
+                                parse_mode=ParseMode.HTML,
+                                reply_markup=InlineKeyboardMarkup(keyboard),
+                            )
+                        except Exception as e:
+                            logger.error("Error editing snoozed timer message: %s", e)
+
+            elif query.data.startswith("timer_done_"):
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                timer_id = query.data.split("timer_done_")[1]
+                msg_text = "Promemoria"
+                if scheduler:
+                    t = scheduler.get_timer(timer_id)
+                    if t:
+                        msg_text = t.messaggio
+                    scheduler.cancel_timer(timer_id)
+                safe_msg = html.escape(msg_text)
+                try:
+                    await query.edit_message_text(
+                        f"✅ <b>Promemoria completato!</b>\n<s>{safe_msg}</s>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.error("Error editing completed timer message: %s", e)
 
         return tg_message_handler, button_callback_handler
 
@@ -664,3 +727,69 @@ class TelegramChannel(BaseChannel):
                 await tg_eng.async_refresh_config()
             except Exception as e:
                 logger.error("Failed to refresh telegram engine %s: %s", getattr(tg_eng, "client_id", "unknown"), e)
+
+    async def send_proactive_message(
+        self,
+        agent_name: str,
+        text: str,
+        chat_id: Optional[str] = None,
+        reply_markup: Optional[Any] = None,
+    ) -> None:
+        """Send a spontaneous proactive message via the agent's bot."""
+        try:
+            from telegram.constants import ParseMode
+        except ImportError:
+            logger.error("python-telegram-bot is not installed. Proactive message failed.")
+            return
+
+        target_app = self._telegram_apps_dict.get(agent_name)
+        if not target_app:
+            if self._telegram_apps:
+                target_app = self._telegram_apps[0]
+            else:
+                logger.warning("No active Telegram application found for agent '%s'", agent_name)
+                return
+
+        target_chats: Set[str] = set()
+        if chat_id:
+            target_chats.add(str(chat_id))
+        else:
+            agent_cfg = (
+                self._config_store.get_dict(f"agents.{agent_name}")
+                if self._config_store
+                else {}
+            ) or {}
+            allowed_chats = agent_cfg.get("telegram_allowed_chats", [])
+            allowed_users = agent_cfg.get("telegram_allowed_users", [])
+            for c in allowed_chats:
+                target_chats.add(str(c))
+            for u in allowed_users:
+                target_chats.add(str(u))
+
+        if not target_chats:
+            logger.warning("No target chats configured for agent '%s' proactive delivery", agent_name)
+            return
+
+        html_text = self.format_html_message(text)
+
+        for cid in target_chats:
+            try:
+                await target_app.bot.send_message(
+                    chat_id=cid,
+                    text=html_text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=reply_markup,
+                )
+                logger.info("Sent proactive message to chat %s via agent %s", cid, agent_name)
+            except Exception as e:
+                logger.debug("Failed sending HTML proactive message to %s, retrying plain text: %s", cid, e)
+                try:
+                    clean_text = re.sub(r'<[^>]+>', '', text)
+                    await target_app.bot.send_message(
+                        chat_id=cid,
+                        text=clean_text,
+                        reply_markup=reply_markup,
+                    )
+                except Exception as e_plain:
+                    logger.error("Failed to send proactive message to chat %s: %s", cid, e_plain)
+

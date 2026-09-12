@@ -1,0 +1,72 @@
+# ==============================================================================
+# CONFIGURAZIONE HEARTBEAT AUTONOMO - CECIOCLAW (TEMPLATE)
+# ==============================================================================
+# Il meccanismo di Heartbeat risveglia periodicamente CecioClaw in background
+# per effettuare controlli proattivi, monitorare la lavagna condivisa e vigilare
+# su eventi asincroni senza richiedere l'intervento dell'utente.
+#
+# NOTA SUL CONTESTO: Tutti i file in main_workspace/_context/minimal/ (inclusa
+# blackboard.md) vengono già caricati automaticamente a ogni risveglio nel
+# system prompt dell'agente. I 'forced_tools' servono esclusivamente per dati
+# freschi estratti da tool operativi (es. quotazioni, ricerche, comandi).
+#
+# NOTA SUL TOKEN DI CHIUSURA: Non serve indicare nella checklist di rispondere
+# con HEARTBEAT_OK: il motore inietta automaticamente la direttiva di protocollo
+# nel messaggio del turno di risveglio (senza toccare il System Prompt per
+# garantire il 100% di KV Cache Hit).
+
+# Abilitazione globale dell'heartbeat (true / false) - Default: false (disattivato)
+enabled: false
+
+# Intervallo in minuti tra un battito e il successivo.
+# Default: 30 (sincronizzato agli orari fissi :00 e :30 dell'orologio locale)
+interval_minutes: 30
+
+# Finestra oraria attiva (formato HH:MM-HH:MM in fuso locale).
+# Impostare a "00:00-23:59" oppure null per esecuzione 24/7 continua.
+active_hours: "00:00-23:59"
+
+# Politica di anti-sovrapposizione:
+# Se true, se un ciclo è ancora in esecuzione allo scoccare del successivo,
+# il nuovo battito viene saltato per evitare accumuli su GPU/CPU.
+skip_on_overlap: true
+
+# Token speciale di silenzio:
+# Se la risposta dell'agente contiene questo token (o consiste unicamente in esso),
+# CecioClaw NON invierà alcuna notifica all'utente (Quiet by default) e la sessione
+# effimera del battito verrà immediatamente scartata senza accumulo.
+silence_token: "HEARTBEAT_OK"
+
+# Canale di notifica predefinito in caso di avvisi o lavori completati ("telegram" o "cli")
+default_channel: "telegram"
+
+# Lista degli agenti partecipanti all'Heartbeat e relative mansioni
+agents:
+  - agente: "BradiBot"
+    enabled: false
+    # Tool opzionali eseguiti deterministamente prima del prompt (blackboard.md è già nel context)
+    forced_tools: []
+    # Checklist operativa e istruzioni di risveglio (il protocollo di silenzio è automatico)
+    checklist: |
+      Ispeziona lo stato attuale della lavagna condivisa (blackboard.md).
+      1. Ci sono task marcati come [COMPLETED] da notificare all'utente? Se sì, sintetizzali.
+      2. Ci sono task bloccati o che richiedono attenzione immediata?
+    canale: "telegram"
+
+  - agente: "RiccBot"
+    enabled: false
+    # Esempio di tool forzato per raccogliere dati finanziari live prima di passare la parola all'agente
+    forced_tools:
+      - tool: "finanza"
+        args: "report"
+    checklist: |
+      Controlla le posizioni e le soglie di allarme finanziarie dai dati appena raccolti.
+      Se vi sono anomalie gravi o violazioni di soglia, genera un alert dettagliato per l'utente.
+    canale: "telegram"
+
+  - agente: "TalpaBot"
+    enabled: false
+    checklist: |
+      Verifica lo stato delle ricerche asincrone in corso nella cartella ResearchResults/.
+      Se una ricerca è stata completata, genera un estratto esecutivo per l'utente.
+    canale: "telegram"

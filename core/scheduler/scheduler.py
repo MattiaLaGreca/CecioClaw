@@ -1,8 +1,8 @@
-"""Core Background Scheduler, Deterministic Timers and Unified Routines Engine for CecioClaw."""
+"""Core Background Scheduler, Deterministic Timers, Unified Routines and Autonomous Heartbeat Engine for CecioClaw."""
 
 import asyncio
-from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, time as dtime, timedelta
 import html
 import json
 import logging
@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Union
 import uuid
 import yaml
 
@@ -157,8 +157,67 @@ def compute_next_run(quando: str, ripeti: bool = False, base_dt: Optional[dateti
     return target_dt
 
 
+def is_within_active_hours(dt: datetime, active_hours: Optional[str]) -> bool:
+    """Check if the given datetime falls within the configured active_hours window (HH:MM-HH:MM)."""
+    if not active_hours or active_hours.strip().lower() in ("", "00:00-23:59", "null", "none"):
+        return True
+    try:
+        parts = active_hours.strip().split("-")
+        if len(parts) != 2:
+            return True
+        sh, sm = map(int, parts[0].split(":"))
+        eh, em = map(int, parts[1].split(":"))
+        current_time = dt.time()
+        start_t = dtime(hour=sh, minute=sm, second=0)
+        end_t = dtime(hour=eh, minute=em, second=0)
+        if start_t <= end_t:
+            return start_t <= current_time <= end_t
+        else:
+            # Crosses midnight (e.g. 22:00-06:00)
+            return current_time >= start_t or current_time <= end_t
+    except Exception as e:
+        logger.warning("Error evaluating active_hours '%s': %s", active_hours, e)
+        return True
+
+
+def compute_next_heartbeat(
+    interval_minutes: int = 30,
+    active_hours: Optional[str] = "00:00-23:59",
+    base_dt: Optional[datetime] = None,
+) -> datetime:
+    """
+    Compute next synchronized heartbeat datetime (e.g., exactly at :00 and :30 for 30m intervals),
+    respecting the active_hours window.
+    """
+    now = base_dt or datetime.now().astimezone()
+    if interval_minutes <= 0:
+        interval_minutes = 30
+
+    # Start checking from current second zeroed + 1 second forward
+    current = (now + timedelta(seconds=1)).replace(microsecond=0)
+    if current.second != 0:
+        current = (current + timedelta(minutes=1)).replace(second=0)
+
+    # Check forward in 1-minute steps until minute % interval_minutes == 0 and within active hours
+    max_steps = 60 * 24 * 7  # Up to 7 days
+    steps = 0
+    while steps < max_steps:
+        if current.minute % interval_minutes == 0 and current > now:
+            if is_within_active_hours(current, active_hours):
+                return current
+            else:
+                # Advance by interval_minutes to avoid minute-by-minute scanning outside window
+                current += timedelta(minutes=interval_minutes)
+                steps += interval_minutes
+                continue
+        current += timedelta(minutes=1)
+        steps += 1
+
+    return current
+
+
 # =============================================================================
-# Data Models: TimerEntry & RoutineEntry
+# Data Models: TimerEntry, RoutineEntry & HeartbeatConfig
 # =============================================================================
 
 @dataclass
@@ -260,12 +319,82 @@ class RoutineEntry:
         return entry
 
 
+@dataclass
+class HeartbeatAgentConfig:
+    """Configuration for an agent participating in autonomous Heartbeat wakeups."""
+
+    agente: str
+    enabled: bool = False
+    forced_tools: List[Dict[str, Any]] = field(default_factory=list)
+    checklist: str = ""
+    canale: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "HeartbeatAgentConfig":
+        return cls(
+            agente=str(data.get("agente", "")).strip(),
+            enabled=bool(data.get("enabled", False)),
+            forced_tools=list(data.get("forced_tools", []) or []),
+            checklist=str(data.get("checklist", "") or "").strip(),
+            canale=data.get("canale"),
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "agente": self.agente,
+            "enabled": self.enabled,
+            "forced_tools": self.forced_tools,
+            "checklist": self.checklist,
+            "canale": self.canale,
+        }
+
+
+@dataclass
+class HeartbeatConfig:
+    """Global configuration for the autonomous Heartbeat subsystem."""
+
+    enabled: bool = False
+    interval_minutes: int = 30
+    active_hours: Optional[str] = "00:00-23:59"
+    skip_on_overlap: bool = True
+    silence_token: str = "HEARTBEAT_OK"
+    default_channel: str = "telegram"
+    agents: List[HeartbeatAgentConfig] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "HeartbeatConfig":
+        if "heartbeat" in data and isinstance(data["heartbeat"], dict):
+            data = data["heartbeat"]
+        raw_agents = data.get("agents", []) or []
+        agents = [HeartbeatAgentConfig.from_dict(a) for a in raw_agents if isinstance(a, dict)]
+        return cls(
+            enabled=bool(data.get("enabled", False)),
+            interval_minutes=int(data.get("interval_minutes", 30)),
+            active_hours=data.get("active_hours", "00:00-23:59"),
+            skip_on_overlap=bool(data.get("skip_on_overlap", True)),
+            silence_token=str(data.get("silence_token", "HEARTBEAT_OK")).strip(),
+            default_channel=str(data.get("default_channel", "telegram")).strip(),
+            agents=agents,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "interval_minutes": self.interval_minutes,
+            "active_hours": self.active_hours,
+            "skip_on_overlap": self.skip_on_overlap,
+            "silence_token": self.silence_token,
+            "default_channel": self.default_channel,
+            "agents": [a.to_dict() for a in self.agents],
+        }
+
+
 # =============================================================================
 # BackgroundScheduler Engine
 # =============================================================================
 
 class BackgroundScheduler:
-    """Asynchronous background scheduler for deterministic timers and unified routines."""
+    """Asynchronous background scheduler for deterministic timers, unified routines and heartbeat."""
 
     _instance: Optional["BackgroundScheduler"] = None
 
@@ -277,6 +406,8 @@ class BackgroundScheduler:
         dispatcher: Optional[Any] = None,
         memory_mgr: Optional[Any] = None,
         routines_path: Optional[Path] = None,
+        heartbeat_path: Optional[Path] = None,
+        heartbeat_state_path: Optional[Path] = None,
     ):
         self._config = config
         self._channel_manager = channel_manager
@@ -290,13 +421,27 @@ class BackgroundScheduler:
         self.routines_path = Path(routines_path or (Paths.root / "main_workspace" / "routines.yaml"))
         self.routines_path.parent.mkdir(parents=True, exist_ok=True)
 
+        self.heartbeat_path = Path(heartbeat_path or (Paths.root / "main_workspace" / "heartbeat.yaml"))
+        self.heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+
+        self.heartbeat_state_path = Path(heartbeat_state_path or (Paths.sessions / "heartbeat" / "last_state.json"))
+        self.heartbeat_state_path.parent.mkdir(parents=True, exist_ok=True)
+
         # In-memory states
         self.timers: Dict[str, TimerEntry] = {}
         self.routines: Dict[str, RoutineEntry] = {}
+        self.heartbeat_config: HeartbeatConfig = HeartbeatConfig()
+        self.next_heartbeat: Optional[str] = None
+        self._heartbeat_in_progress: bool = False
 
         self._is_running = False
         self._tick_task: Optional[asyncio.Task] = None
         self._active_session_recorder: Optional[Callable[[Dict[str, Any]], Any]] = None
+
+        # Load persisted states and configs
+        self._load_timers()
+        self._load_routines()
+        self._load_heartbeat_config()
 
         BackgroundScheduler._instance = self
 
@@ -418,7 +563,7 @@ class BackgroundScheduler:
         raise ValueError(f"Formato orario non riconosciuto: '{time_str}'")
 
     # -------------------------------------------------------------------------
-    # Persistence: Timers & Routines
+    # Persistence: Timers, Routines & Heartbeat
     # -------------------------------------------------------------------------
 
     def _load_timers(self) -> None:
@@ -514,6 +659,98 @@ class BackgroundScheduler:
         except Exception as e:
             logger.error("Failed to save routines to %s: %s", self.routines_path, e)
 
+    @classmethod
+    def load_heartbeat_config_file(cls, path: Union[str, Path]) -> HeartbeatConfig:
+        """Load and parse Heartbeat configuration from a specific file path."""
+        p = Path(path)
+        if not p.exists():
+            return HeartbeatConfig()
+        try:
+            content = p.read_text(encoding="utf-8")
+            if not content.strip():
+                return HeartbeatConfig()
+            data = yaml.safe_load(content) or {}
+            return HeartbeatConfig.from_dict(data)
+        except Exception as e:
+            logger.error("Failed loading heartbeat config from %s: %s", p, e)
+            return HeartbeatConfig()
+
+    _load_heartbeat_config_file = load_heartbeat_config_file
+
+    def _load_heartbeat_config(self) -> None:
+        """Load Heartbeat configuration from YAML file or set defaults."""
+        now = datetime.now().astimezone()
+        self.heartbeat_config = self.load_heartbeat_config_file(self.heartbeat_path)
+        self.next_heartbeat = compute_next_heartbeat(
+            self.heartbeat_config.interval_minutes,
+            self.heartbeat_config.active_hours,
+            base_dt=now,
+        ).isoformat()
+        logger.info(
+            "Loaded Heartbeat config (enabled=%s, interval=%dm, next=%s)",
+            self.heartbeat_config.enabled,
+            self.heartbeat_config.interval_minutes,
+            self.next_heartbeat,
+        )
+
+    def _save_heartbeat_config(self) -> None:
+        """Save Heartbeat configuration atomically to YAML file."""
+        try:
+            self.heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = self.heartbeat_config.to_dict()
+            encoded = yaml.dump(payload, sort_keys=False, allow_unicode=True)
+
+            with tempfile.NamedTemporaryFile(
+                "w",
+                dir=str(self.heartbeat_path.parent),
+                delete=False,
+                encoding="utf-8",
+                suffix=".tmp",
+            ) as tf:
+                tf.write(encoded)
+                tf.flush()
+                os.fsync(tf.fileno())
+                temp_name = tf.name
+
+            os.replace(temp_name, str(self.heartbeat_path))
+        except Exception as e:
+            logger.error("Failed saving heartbeat config to %s: %s", self.heartbeat_path, e)
+
+    def _load_heartbeat_state(self) -> Optional[Dict[str, Any]]:
+        """Load latest Heartbeat execution state from last_state.json."""
+        if not self.heartbeat_state_path.exists():
+            return None
+        try:
+            content = self.heartbeat_state_path.read_text(encoding="utf-8")
+            if not content.strip():
+                return None
+            return json.loads(content)
+        except Exception as e:
+            logger.error("Failed loading heartbeat state from %s: %s", self.heartbeat_state_path, e)
+            return None
+
+    def _save_heartbeat_state(self, state: Dict[str, Any]) -> None:
+        """Save Heartbeat state atomically to last_state.json."""
+        try:
+            self.heartbeat_state_path.parent.mkdir(parents=True, exist_ok=True)
+            encoded = json.dumps(state, indent=2, ensure_ascii=False)
+
+            with tempfile.NamedTemporaryFile(
+                "w",
+                dir=str(self.heartbeat_state_path.parent),
+                delete=False,
+                encoding="utf-8",
+                suffix=".tmp",
+            ) as tf:
+                tf.write(encoded)
+                tf.flush()
+                os.fsync(tf.fileno())
+                temp_name = tf.name
+
+            os.replace(temp_name, str(self.heartbeat_state_path))
+        except Exception as e:
+            logger.error("Failed saving heartbeat state to %s: %s", self.heartbeat_state_path, e)
+
     # -------------------------------------------------------------------------
     # Lifecycle: start, stop, tick loop, misfire / catch-up policies
     # -------------------------------------------------------------------------
@@ -525,6 +762,7 @@ class BackgroundScheduler:
 
         self._load_timers()
         self._load_routines()
+        self._load_heartbeat_config()
         self._is_running = True
 
         # Run boot Catch-Up & Misfire Policies
@@ -546,6 +784,7 @@ class BackgroundScheduler:
             self._tick_task = None
         self._save_timers()
         self._save_routines()
+        self._save_heartbeat_config()
         logger.info("BackgroundScheduler stopped.")
 
     async def _run_catch_up_policy(self) -> None:
@@ -620,7 +859,7 @@ class BackgroundScheduler:
             self._save_routines()
 
     async def _tick_loop(self) -> None:
-        """Periodic high-precision tick loop (1 second interval) checking timers and routines."""
+        """Periodic high-precision tick loop (1 second interval) checking timers, routines and heartbeat."""
         while self._is_running:
             try:
                 await asyncio.sleep(1)
@@ -682,6 +921,33 @@ class BackgroundScheduler:
 
                 if routines_changed:
                     self._save_routines()
+
+                # 3. Process Heartbeat
+                if self.heartbeat_config.enabled and self.next_heartbeat:
+                    try:
+                        hb_due = datetime.fromisoformat(self.next_heartbeat)
+                        if hb_due.tzinfo is None:
+                            hb_due = hb_due.replace(tzinfo=now.tzinfo)
+                    except Exception as e:
+                        logger.error("Invalid next_heartbeat '%s': %s", self.next_heartbeat, e)
+                        hb_due = None
+
+                    if hb_due and hb_due <= now:
+                        if self._heartbeat_in_progress:
+                            if self.heartbeat_config.skip_on_overlap:
+                                logger.warning("Heartbeat tick skipped on overlap: previous cycle still in progress.")
+                                self.next_heartbeat = compute_next_heartbeat(
+                                    interval_minutes=self.heartbeat_config.interval_minutes,
+                                    active_hours=self.heartbeat_config.active_hours,
+                                    base_dt=now,
+                                ).isoformat()
+                        else:
+                            self.next_heartbeat = compute_next_heartbeat(
+                                interval_minutes=self.heartbeat_config.interval_minutes,
+                                active_hours=self.heartbeat_config.active_hours,
+                                base_dt=now,
+                            ).isoformat()
+                            asyncio.create_task(self.trigger_heartbeat(manual_force=False))
 
             except asyncio.CancelledError:
                 break
@@ -838,6 +1104,34 @@ class BackgroundScheduler:
                         await eng._append_session(entry)
                     except Exception as e:
                         logger.error("Failed appending causal trace to TG session: %s", e)
+
+    async def _record_heartbeat_trace(self, trace_text: str) -> None:
+        """Deposit synthetic Heartbeat notification trace into active user session history."""
+        entry = {"role": "system", "content": trace_text}
+        if self._active_session_recorder:
+            try:
+                res = self._active_session_recorder(entry)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as e:
+                logger.error("Failed recording heartbeat trace via custom recorder: %s", e)
+            return
+
+        if self._channel_manager:
+            cli_ch = self._channel_manager.get_channel("cli")
+            if cli_ch and hasattr(cli_ch, "engine") and cli_ch.engine:
+                try:
+                    await cli_ch.engine._append_session(entry)
+                except Exception as e:
+                    logger.error("Failed appending heartbeat trace to CLI session: %s", e)
+
+            tg_ch = self._channel_manager.get_channel("telegram")
+            if tg_ch and hasattr(tg_ch, "engines") and tg_ch.engines:
+                for eng in tg_ch.engines.values():
+                    try:
+                        await eng._append_session(entry)
+                    except Exception as e:
+                        logger.error("Failed appending heartbeat trace to TG session: %s", e)
 
     # -------------------------------------------------------------------------
     # Execution Engine for Routines: tool, agentico, ibrido
@@ -1056,6 +1350,184 @@ class BackgroundScheduler:
     def get_routines(self) -> List[RoutineEntry]:
         """Return list of all registered routines sorted by name."""
         return sorted(list(self.routines.values()), key=lambda r: r.nome)
+
+    # -------------------------------------------------------------------------
+    # Autonomous Heartbeat Engine (Multi-Agent & Quiet-by-Default)
+    # -------------------------------------------------------------------------
+
+    async def trigger_heartbeat(self, manual_force: bool = False) -> Dict[str, Any]:
+        """
+        Execute an autonomous heartbeat turn for all enabled agents.
+        Applies anti-overlap, forced tools pre-fetch, silence token check,
+        and selective causal tracing.
+        """
+        if self._heartbeat_in_progress:
+            logger.warning("Heartbeat cycle skipped: previous heartbeat turn is still in progress.")
+            return {"status": "skipped", "reason": "already_in_progress"}
+
+        if not manual_force and not self.heartbeat_config.enabled:
+            return {"status": "disabled"}
+
+        self._heartbeat_in_progress = True
+        now = datetime.now().astimezone()
+        now_iso = now.isoformat()
+        now_hhmm = now.strftime("%H:%M")
+
+        results: Dict[str, Any] = {}
+
+        try:
+            logger.info("Starting Heartbeat cycle (manual_force=%s)...", manual_force)
+            enabled_agents = [a for a in self.heartbeat_config.agents if a.enabled]
+            if not enabled_agents:
+                logger.info("No enabled agents configured for Heartbeat.")
+                state_payload = {
+                    "timestamp": now_iso,
+                    "status": "completed",
+                    "agents": {},
+                    "message": "Nessun agente abilitato configurato.",
+                }
+                self._save_heartbeat_state(state_payload)
+                return state_payload
+
+            from core.subagents.runner import SubagentRunner
+
+            hb_sess_dir = Paths.sessions / "heartbeat"
+            hb_sess_dir.mkdir(parents=True, exist_ok=True)
+
+            for agent_cfg in enabled_agents:
+                agent_name = agent_cfg.agente
+                logger.info("Executing Heartbeat for agent '%s'...", agent_name)
+
+                # 1. Pre-fetch forced_tools if configured
+                forced_outputs: List[str] = []
+                for ft in agent_cfg.forced_tools:
+                    if not isinstance(ft, dict):
+                        continue
+                    t_name = ft.get("tool") or ft.get("name")
+                    t_args = ft.get("args") or ft.get("tool_args")
+                    if t_name:
+                        try:
+                            t_res = await self._execute_tool_deterministic(t_name, t_args, agent_name)
+                            forced_outputs.append(f"--- Output Tool '{t_name}' ---\n{t_res}")
+                        except Exception as e:
+                            logger.error("Error executing forced tool '%s' for agent '%s': %s", t_name, agent_name, e)
+                            forced_outputs.append(f"--- Output Tool '{t_name}' ---\n[Errore esecuzione: {e}]")
+
+                # 2. Build user turn message (leaving System Prompt untouched to preserve KV Cache hits)
+                prompt_parts: List[str] = []
+                if forced_outputs:
+                    prompt_parts.append("### DATI PRE-FETCHATI DAI TOOL\n" + "\n\n".join(forced_outputs))
+                if agent_cfg.checklist:
+                    prompt_parts.append(f"### CHECKLIST OPERATIVA HEARTBEAT\n{agent_cfg.checklist.strip()}")
+
+                silence_token = self.heartbeat_config.silence_token
+                directive = (
+                    f"[DIRETTIVA DI PROTOCOLLO HEARTBEAT]\n"
+                    f"Se hai completato tutte le verifiche e non ci sono azioni richieste, anomalie o novità/task completati da segnalare all'utente, rispondi ESCLUSIVAMENTE con il token: {silence_token}\n"
+                    f"Non aggiungere convenevoli, preamboli o altro testo se non vi sono comunicazioni urgenti o utili per l'utente."
+                )
+                prompt_parts.append(directive)
+                user_turn_prompt = "\n\n".join(prompt_parts)
+
+                # 3. Execute in isolated ephemeral session
+                session_id = f"sess_hb_{agent_name}_{uuid.uuid4().hex[:6]}"
+                session_file = hb_sess_dir / f"{session_id}.json"
+
+                runner = SubagentRunner(
+                    agente=agent_name,
+                    compito=user_turn_prompt,
+                    config=self._config,
+                    dispatcher=self._dispatcher,
+                    memory_mgr=self._memory_mgr,
+                )
+
+                try:
+                    response = await runner.run()
+                except Exception as e:
+                    logger.error("Heartbeat execution failed for agent '%s': %s", agent_name, e)
+                    response = f"[Errore durante l'esecuzione dell'heartbeat: {e}]"
+
+                # 4. Check Silence Protocol
+                is_silent = (silence_token in response)
+
+                if is_silent:
+                    logger.info("Heartbeat for agent '%s' completed silently (%s).", agent_name, silence_token)
+                    if session_file.exists():
+                        session_file.unlink(missing_ok=True)
+                    results[agent_name] = {
+                        "status": "SILENT_OK",
+                        "timestamp": now_iso,
+                    }
+                else:
+                    logger.info("Heartbeat for agent '%s' produced operational notification!", agent_name)
+                    target_ch = agent_cfg.canale or self.heartbeat_config.default_channel or "telegram"
+                    notif_text = f"💓 [Heartbeat - {agent_name}]\n{response}"
+
+                    if self._channel_manager:
+                        try:
+                            await self._channel_manager.send_proactive_message(
+                                channel_name=target_ch,
+                                agent_name=agent_name,
+                                text=notif_text,
+                            )
+                        except Exception as e:
+                            logger.error("Failed sending proactive heartbeat notification for %s: %s", agent_name, e)
+                    else:
+                        print(f"\n{notif_text}\n")
+
+                    # Record compact causal trace in active user session
+                    trace_text = (
+                        f"[💓 Heartbeat {agent_name} alle {now_hhmm}]\n"
+                        f"Notifica: {response}"
+                    )
+                    await self._record_heartbeat_trace(trace_text)
+
+                    results[agent_name] = {
+                        "status": "NOTIFIED",
+                        "timestamp": now_iso,
+                        "message": response,
+                    }
+
+            state_payload = {
+                "timestamp": now_iso,
+                "status": "completed",
+                "agents": results,
+            }
+            self._save_heartbeat_state(state_payload)
+            return state_payload
+
+        finally:
+            self._heartbeat_in_progress = False
+
+    def toggle_heartbeat(self) -> bool:
+        """Toggle global heartbeat enabled state at runtime."""
+        self.heartbeat_config.enabled = not self.heartbeat_config.enabled
+        now = datetime.now().astimezone()
+        if self.heartbeat_config.enabled:
+            self.next_heartbeat = compute_next_heartbeat(
+                self.heartbeat_config.interval_minutes,
+                self.heartbeat_config.active_hours,
+                base_dt=now,
+            ).isoformat()
+        self._save_heartbeat_config()
+        logger.info("Heartbeat toggled: enabled=%s", self.heartbeat_config.enabled)
+        return self.heartbeat_config.enabled
+
+    def get_heartbeat_status(self) -> Dict[str, Any]:
+        """Return comprehensive status dictionary of the Heartbeat system."""
+        last_state = self._load_heartbeat_state()
+        return {
+            "enabled": self.heartbeat_config.enabled,
+            "interval_minutes": self.heartbeat_config.interval_minutes,
+            "active_hours": self.heartbeat_config.active_hours,
+            "skip_on_overlap": self.heartbeat_config.skip_on_overlap,
+            "silence_token": self.heartbeat_config.silence_token,
+            "default_channel": self.heartbeat_config.default_channel,
+            "next_heartbeat": self.next_heartbeat,
+            "in_progress": self._heartbeat_in_progress,
+            "agents": [a.to_dict() for a in self.heartbeat_config.agents],
+            "last_state": last_state,
+        }
 
     # -------------------------------------------------------------------------
     # Public Management API: Timers

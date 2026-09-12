@@ -105,7 +105,7 @@ Per garantire massima pulizia e zero regressioni:
     - Supporto ad azioni sia One-Shot che Periodiche/Cron, sia Deterministiche (`tipo: "tool"`) che Agentiche (`tipo: "agentico"`).
     - Flag `ask_before_execute` (conferma interattiva), `misfire_policy` (max 1 run al boot per catch-up) e selezione canale.
     - Comando `/pianifica` (alias `/schedule`) e tool `routine` per gli agenti.
-  - [ ] **M4.3c — Risveglio Periodico Autonomo (Heartbeat Multi-Agente)**
+  - [x] **M4.3c — Risveglio Periodico Autonomo (Heartbeat Multi-Agente)**
     - Battito cardiaco sincronizzato agli orari esatti `:00` e `:30` (default ogni 30m, 24/7 o finestra oraria configurabile).
     - Regola anti-sovrapposizione (*Skip on overlap*): se il lavoro delle :00 dura oltre 30m, il battito delle :30 viene saltato.
     - Supporto multi-agente (BradiBot per bacheca, RiccBot per finanze, TalpaBot per ricerche).

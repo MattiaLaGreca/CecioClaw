@@ -100,7 +100,7 @@ Per garantire massima pulizia e zero regressioni:
     - Comando `/timer` (list, cancel, impostazione veloce) e tool `timer` per gli agenti.
     - Notifiche push con pulsanti Telegram Snooze matematici `[💤 +5m]` `[💤 +15m]` `[💤 +1h]` `[✅ Fatto]` (zero token).
     - Catch-up al boot per timer scaduti a PC spento.
-  - [ ] **M4.3b — Engine Unificato `routine` & Comando `/pianifica` (Azioni One-Shot & Periodiche)**
+  - [x] **M4.3b — Engine Unificato `routine` & Comando `/pianifica` (Azioni One-Shot & Periodiche)**
     - Configurazione unica con template commentato (`main_workspace/routines.yaml` e `routines_template.yaml`).
     - Supporto ad azioni sia One-Shot che Periodiche/Cron, sia Deterministiche (`tipo: "tool"`) che Agentiche (`tipo: "agentico"`).
     - Flag `ask_before_execute` (conferma interattiva), `misfire_policy` (max 1 run al boot per catch-up) e selezione canale.

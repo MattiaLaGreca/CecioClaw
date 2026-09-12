@@ -573,6 +573,81 @@ class TelegramChannel(BaseChannel):
                 except Exception as e:
                     logger.error("Error editing completed timer message: %s", e)
 
+            elif query.data.startswith("routine_approve_"):
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                routine_id = query.data.split("routine_approve_")[1]
+                routine_name = routine_id
+                if scheduler:
+                    r = scheduler.get_routine(routine_id)
+                    if r:
+                        routine_name = r.nome
+                    asyncio.create_task(scheduler.execute_routine(routine_id, manual_force=True))
+                safe_name = html.escape(routine_name)
+                try:
+                    await query.edit_message_text(
+                        f"✅ <b>Routine '{safe_name}' approvata ed avviata!</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.error("Error editing approved routine message: %s", e)
+
+            elif query.data.startswith("routine_skip_"):
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                routine_id = query.data.split("routine_skip_")[1]
+                routine_name = routine_id
+                if scheduler:
+                    r = scheduler.get_routine(routine_id)
+                    if r:
+                        routine_name = r.nome
+                    scheduler.skip_routine(routine_id)
+                safe_name = html.escape(routine_name)
+                try:
+                    await query.edit_message_text(
+                        f"🚫 <b>Esecuzione routine '{safe_name}' saltata.</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.error("Error editing skipped routine message: %s", e)
+
+            elif query.data.startswith("routine_run_"):
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                routine_id = query.data.split("routine_run_")[1]
+                routine_name = routine_id
+                if scheduler:
+                    r = scheduler.get_routine(routine_id)
+                    if r:
+                        routine_name = r.nome
+                    asyncio.create_task(scheduler.execute_routine(routine_id, manual_force=True))
+                safe_name = html.escape(routine_name)
+                try:
+                    await query.answer(f"▶️ Avvio routine '{safe_name}'...")
+                except Exception:
+                    pass
+
+            elif query.data.startswith("routine_toggle_"):
+                from core.scheduler import BackgroundScheduler
+                scheduler = self._scheduler or BackgroundScheduler.get_instance()
+                routine_id = query.data.split("routine_toggle_")[1]
+                routine_name = routine_id
+                new_state = False
+                if scheduler:
+                    r = scheduler.get_routine(routine_id)
+                    if r:
+                        routine_name = r.nome
+                    try:
+                        new_state = scheduler.toggle_routine(routine_id)
+                    except Exception as e:
+                        logger.error("Error toggling routine %s: %s", routine_id, e)
+                safe_name = html.escape(routine_name)
+                state_desc = "🟢 Abilitata" if new_state else "⏸️ Disabilitata"
+                try:
+                    await query.answer(f"Routine '{safe_name}': {state_desc}")
+                except Exception:
+                    pass
+
         return tg_message_handler, button_callback_handler
 
     async def _send_restart_notification_if_needed(self) -> None:

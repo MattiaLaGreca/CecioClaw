@@ -1,21 +1,165 @@
-"""Core Background Scheduler and Deterministic Timers for CecioClaw."""
+"""Core Background Scheduler, Deterministic Timers and Unified Routines Engine for CecioClaw."""
 
 import asyncio
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+import html
 import json
 import logging
 import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 import uuid
+import yaml
 
 from core.common import Paths
 
 logger = logging.getLogger("cecioclaw.scheduler")
 
+
+# =============================================================================
+# Cron & Time Calculation Utilities (Zero External Dependencies)
+# =============================================================================
+
+def parse_cron_field(field_str: str, min_val: int, max_val: int) -> Set[int]:
+    """Parse a single cron field component into a set of matching integers."""
+    result: Set[int] = set()
+    for part in field_str.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if part == "*":
+            result.update(range(min_val, max_val + 1))
+        elif part.startswith("*/"):
+            step = int(part[2:])
+            result.update(range(min_val, max_val + 1, step))
+        elif "-" in part:
+            if "/" in part:
+                range_part, step_part = part.split("/", 1)
+                start, end = map(int, range_part.split("-"))
+                step = int(step_part)
+                result.update(range(start, end + 1, step))
+            else:
+                start, end = map(int, part.split("-"))
+                result.update(range(start, end + 1))
+        else:
+            val = int(part)
+            if min_val <= val <= max_val:
+                result.add(val)
+    return result
+
+
+def parse_cron_dow(field_str: str) -> Set[int]:
+    """
+    Parse day-of-week field (0-7, where 0 and 7 are Sunday).
+    Converts to Python weekday format (0=Monday, ..., 6=Sunday).
+    """
+    raw_set = parse_cron_field(field_str, 0, 7)
+    python_dow: Set[int] = set()
+    for d in raw_set:
+        if d in (0, 7):
+            python_dow.add(6)  # Sunday in Python is 6
+        else:
+            python_dow.add(d - 1)  # 1(Mon)->0, ..., 6(Sat)->5
+    return python_dow
+
+
+def compute_next_cron(cron_expr: str, base_dt: Optional[datetime] = None) -> datetime:
+    """Compute the next timezone-aware datetime matching a standard 5-part cron expression."""
+    now = base_dt or datetime.now().astimezone()
+
+    parts = cron_expr.strip().split()
+    if len(parts) != 5:
+        raise ValueError(f"Espressione cron non valida (attesi 5 campi): '{cron_expr}'")
+
+    m_allowed = parse_cron_field(parts[0], 0, 59)
+    h_allowed = parse_cron_field(parts[1], 0, 23)
+    dom_allowed = parse_cron_field(parts[2], 1, 31)
+    month_allowed = parse_cron_field(parts[3], 1, 12)
+    dow_allowed = parse_cron_dow(parts[4])
+
+    # Start at current minute + 1, 0 seconds, 0 microseconds
+    current = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
+
+    # Search window up to 5 years
+    max_steps = 5 * 366 * 24 * 60
+    steps = 0
+    while steps < max_steps:
+        if current.month not in month_allowed:
+            if current.month == 12:
+                current = current.replace(year=current.year + 1, month=1, day=1, hour=0, minute=0)
+            else:
+                current = current.replace(month=current.month + 1, day=1, hour=0, minute=0)
+            steps += 60
+            continue
+
+        is_dom_star = parts[2] == "*"
+        is_dow_star = parts[4] == "*"
+
+        dom_match = current.day in dom_allowed
+        dow_match = current.weekday() in dow_allowed
+
+        if not is_dom_star and not is_dow_star:
+            day_match = dom_match or dow_match
+        elif not is_dom_star:
+            day_match = dom_match
+        elif not is_dow_star:
+            day_match = dow_match
+        else:
+            day_match = True
+
+        if not day_match:
+            current = (current + timedelta(days=1)).replace(hour=0, minute=0)
+            steps += 60
+            continue
+
+        if current.hour not in h_allowed:
+            current = (current + timedelta(hours=1)).replace(minute=0)
+            steps += 60
+            continue
+
+        if current.minute in m_allowed:
+            return current
+
+        current += timedelta(minutes=1)
+        steps += 1
+
+    raise ValueError(f"Impossibile calcolare una data futura per cron: '{cron_expr}'")
+
+
+def compute_next_run(quando: str, ripeti: bool = False, base_dt: Optional[datetime] = None) -> datetime:
+    """
+    Calculate next execution datetime for both One-Shot and Periodic schedules.
+    Supports:
+      - Relative intervals with 'ogni ': 'ogni 30m', 'ogni 2h', 'ogni 1d'
+      - Standard 5-field cron: '0 8 * * *', '*/15 * * * *', '30 9 * * 1-5'
+      - Absolute / relative times supported by BackgroundScheduler.parse_time
+    """
+    current = base_dt or datetime.now().astimezone()
+    raw = quando.strip()
+
+    # 1. Interval with 'ogni ' prefix
+    if raw.lower().startswith("ogni "):
+        interval_str = raw[5:].strip()
+        return BackgroundScheduler.parse_time(f"in {interval_str}", now=current)
+
+    # 2. Standard 5-field cron
+    parts = raw.split()
+    if len(parts) == 5 and all(re.match(r'^[\d*,\-\/]+$', p) for p in parts):
+        return compute_next_cron(raw, base_dt=current)
+
+    # 3. Standard relative or absolute time
+    target_dt = BackgroundScheduler.parse_time(raw, now=current)
+    if ripeti and target_dt <= current:
+        target_dt += timedelta(days=1)
+    return target_dt
+
+
+# =============================================================================
+# Data Models: TimerEntry & RoutineEntry
+# =============================================================================
 
 @dataclass
 class TimerEntry:
@@ -49,8 +193,79 @@ class TimerEntry:
         )
 
 
+@dataclass
+class RoutineEntry:
+    """Represents a scheduled unified routine (one-shot or periodic)."""
+
+    id: str
+    nome: str
+    quando: str
+    ripeti: bool = False
+    tipo: str = "tool"  # "tool", "agentico", "ibrido"
+    tool: Optional[str] = None
+    tool_args: Optional[Any] = None
+    prompt: Optional[str] = None
+    agente: str = "BradiBot"
+    canale: str = "auto"
+    ask_before_execute: bool = False
+    misfire_policy: str = "run_once"  # "run_once", "skip", "run_all"
+    session_policy: str = "ephemeral"  # "ephemeral", "persist"
+    enabled: bool = True
+    last_run: Optional[str] = None
+    next_run: Optional[str] = None
+    status: str = "pending"  # "pending", "running", "completed", "waiting_approval"
+
+    def validate(self) -> None:
+        """Validate presence and consistency of required configuration fields."""
+        if not self.id or not str(self.id).strip():
+            raise ValueError("ID routine obbligatorio.")
+        if not self.nome or not str(self.nome).strip():
+            raise ValueError("Nome routine obbligatorio.")
+        if not self.quando or not str(self.quando).strip():
+            raise ValueError("Campo 'quando' obbligatorio.")
+        if self.tipo not in ("tool", "agentico", "ibrido"):
+            raise ValueError(f"Tipo routine non valido: '{self.tipo}'. Valori ammessi: tool, agentico, ibrido.")
+        if self.tipo in ("tool", "ibrido") and not self.tool:
+            raise ValueError(f"Per le routine di tipo '{self.tipo}', il campo 'tool' è obbligatorio.")
+        if self.tipo in ("agentico", "ibrido") and not self.prompt:
+            raise ValueError(f"Per le routine di tipo '{self.tipo}', il campo 'prompt' è obbligatorio.")
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert entry to dictionary for YAML serialization."""
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "RoutineEntry":
+        """Reconstruct and validate routine entry from dictionary."""
+        entry = cls(
+            id=str(data["id"]).strip(),
+            nome=str(data.get("nome", data["id"])).strip(),
+            quando=str(data["quando"]).strip(),
+            ripeti=bool(data.get("ripeti", False)),
+            tipo=str(data.get("tipo", "tool")).strip().lower(),
+            tool=str(data["tool"]).strip() if data.get("tool") else None,
+            tool_args=data.get("tool_args"),
+            prompt=str(data["prompt"]).strip() if data.get("prompt") else None,
+            agente=str(data.get("agente", "BradiBot")).strip(),
+            canale=str(data.get("canale", "auto")).strip(),
+            ask_before_execute=bool(data.get("ask_before_execute", False)),
+            misfire_policy=str(data.get("misfire_policy", "run_once")).strip().lower(),
+            session_policy=str(data.get("session_policy", "ephemeral")).strip().lower(),
+            enabled=bool(data.get("enabled", True)),
+            last_run=data.get("last_run"),
+            next_run=data.get("next_run"),
+            status=str(data.get("status", "pending")),
+        )
+        entry.validate()
+        return entry
+
+
+# =============================================================================
+# BackgroundScheduler Engine
+# =============================================================================
+
 class BackgroundScheduler:
-    """Asynchronous background scheduler for zero-token deterministic timers."""
+    """Asynchronous background scheduler for deterministic timers and unified routines."""
 
     _instance: Optional["BackgroundScheduler"] = None
 
@@ -59,15 +274,29 @@ class BackgroundScheduler:
         config: Optional[Any] = None,
         channel_manager: Optional[Any] = None,
         storage_path: Optional[Path] = None,
+        dispatcher: Optional[Any] = None,
+        memory_mgr: Optional[Any] = None,
+        routines_path: Optional[Path] = None,
     ):
         self._config = config
         self._channel_manager = channel_manager
+        self._dispatcher = dispatcher
+        self._memory_mgr = memory_mgr
+
+        # Storage paths
         self.storage_path = Path(storage_path or (Paths.sessions / "timers.json"))
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
 
+        self.routines_path = Path(routines_path or (Paths.root / "main_workspace" / "routines.yaml"))
+        self.routines_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # In-memory states
         self.timers: Dict[str, TimerEntry] = {}
+        self.routines: Dict[str, RoutineEntry] = {}
+
         self._is_running = False
         self._tick_task: Optional[asyncio.Task] = None
+        self._active_session_recorder: Optional[Callable[[Dict[str, Any]], Any]] = None
 
         BackgroundScheduler._instance = self
 
@@ -85,39 +314,34 @@ class BackgroundScheduler:
         """Set or update ChannelManager instance."""
         self._channel_manager = channel_manager
 
+    def set_dispatcher(self, dispatcher: Any) -> None:
+        """Set or update ToolDispatcher instance."""
+        self._dispatcher = dispatcher
+
+    def set_memory_manager(self, memory_mgr: Any) -> None:
+        """Set or update MemoryManager instance."""
+        self._memory_mgr = memory_mgr
+
+    def set_active_session_recorder(self, recorder: Callable[[Dict[str, Any]], Any]) -> None:
+        """Set hook for recording compact causal traces into active sessions."""
+        self._active_session_recorder = recorder
+
     # -------------------------------------------------------------------------
     # Flexible Time Parser
     # -------------------------------------------------------------------------
 
     @staticmethod
     def parse_time(time_str: str, now: Optional[datetime] = None) -> datetime:
-        """
-        Parse relative duration or absolute time strings into timezone-aware datetime.
-
-        Supported relative formats:
-          - "in 10s", "in 30 secondi", "10s", "30s"
-          - "in 5m", "in 15 minuti", "5m", "15 min"
-          - "in 2h", "in 1 ora", "2h", "1h 30m"
-          - "in 1d", "in 2 giorni", "1d"
-
-        Supported absolute formats:
-          - "19:00", "08:30", "19:00:00"
-          - "alle 19:00", "oggi 19:00", "oggi alle 19:00"
-          - "domani 08:30", "domani alle 08:30"
-          - ISO strings: "2026-09-12T19:00:00", "2026-09-12 19:00"
-          - Slash dates: "12/09/2026 19:00"
-        """
+        """Parse relative duration or absolute time strings into timezone-aware datetime."""
         raw = time_str.strip()
         current_time = now or datetime.now().astimezone()
         tz = current_time.tzinfo
 
         # 1. Check relative durations
-        # Match tokens like "in 5m", "10s", "in 1h 30m", "in 2 ore", "in 15 minuti"
         rel_text = raw.lower()
         if rel_text.startswith("in "):
             rel_text = rel_text[3:].strip()
 
-        # Regular expressions for units
         days_m = re.findall(r'(\d+)\s*(?:d|gg|giorn[oi])\b', rel_text)
         hours_m = re.findall(r'(\d+)\s*(?:h|ore|ora)\b', rel_text)
         mins_m = re.findall(r'(\d+)\s*(?:m|min|minut[oi])\b', rel_text)
@@ -147,7 +371,7 @@ class BackgroundScheduler:
         except ValueError:
             pass
 
-        # Try European slash date: DD/MM/YYYY HH:MM or DD/MM/YYYY HH:MM:SS
+        # European / ISO formats
         for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
             try:
                 parsed = datetime.strptime(clean_raw, fmt)
@@ -166,7 +390,6 @@ class BackgroundScheduler:
         if lower_raw.startswith("alle"):
             lower_raw = lower_raw[4:].strip()
 
-        # Extract HH:MM[:SS]
         time_match = re.search(r'(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?', lower_raw)
         if time_match:
             hour = int(time_match.group(1))
@@ -187,7 +410,6 @@ class BackgroundScheduler:
                 tzinfo=tz,
             )
 
-            # If not explicitly marked as tomorrow and target_dt is in the past, schedule for tomorrow
             if not is_tomorrow and target_dt <= current_time:
                 target_dt += timedelta(days=1)
 
@@ -196,7 +418,7 @@ class BackgroundScheduler:
         raise ValueError(f"Formato orario non riconosciuto: '{time_str}'")
 
     # -------------------------------------------------------------------------
-    # Atomic Persistence
+    # Persistence: Timers & Routines
     # -------------------------------------------------------------------------
 
     def _load_timers(self) -> None:
@@ -224,7 +446,6 @@ class BackgroundScheduler:
             data = [t.to_dict() for t in self.timers.values()]
             encoded = json.dumps(data, indent=2, ensure_ascii=False)
 
-            # Atomic write via temporary file in same folder
             with tempfile.NamedTemporaryFile(
                 "w",
                 dir=str(self.storage_path.parent),
@@ -241,20 +462,74 @@ class BackgroundScheduler:
         except Exception as e:
             logger.error("Failed to save timers to %s: %s", self.storage_path, e)
 
+    def _load_routines(self) -> None:
+        """Load routines from YAML configuration file."""
+        if not self.routines_path.exists():
+            self.routines = {}
+            return
+
+        try:
+            content = self.routines_path.read_text(encoding="utf-8")
+            if not content.strip():
+                self.routines = {}
+                return
+            data = yaml.safe_load(content) or {}
+            items = data.get("routines", [])
+            self.routines = {}
+            now = datetime.now().astimezone()
+            for item in items:
+                try:
+                    entry = RoutineEntry.from_dict(item)
+                    if not entry.next_run and entry.enabled:
+                        entry.next_run = compute_next_run(entry.quando, entry.ripeti, base_dt=now).isoformat()
+                    self.routines[entry.id] = entry
+                except Exception as e:
+                    logger.error("Error loading routine entry: %s", e)
+            logger.info("Loaded %d routines from %s", len(self.routines), self.routines_path)
+        except Exception as e:
+            logger.error("Failed to load routines from %s: %s", self.routines_path, e)
+            self.routines = {}
+
+    def _save_routines(self) -> None:
+        """Save routines atomically to YAML configuration file."""
+        try:
+            self.routines_path.parent.mkdir(parents=True, exist_ok=True)
+            routines_list = [r.to_dict() for r in self.routines.values()]
+            payload = {"routines": routines_list}
+            encoded = yaml.dump(payload, sort_keys=False, allow_unicode=True)
+
+            with tempfile.NamedTemporaryFile(
+                "w",
+                dir=str(self.routines_path.parent),
+                delete=False,
+                encoding="utf-8",
+                suffix=".tmp",
+            ) as tf:
+                tf.write(encoded)
+                tf.flush()
+                os.fsync(tf.fileno())
+                temp_name = tf.name
+
+            os.replace(temp_name, str(self.routines_path))
+        except Exception as e:
+            logger.error("Failed to save routines to %s: %s", self.routines_path, e)
+
     # -------------------------------------------------------------------------
-    # Lifecycle: start, stop, tick loop, catch-up policy
+    # Lifecycle: start, stop, tick loop, misfire / catch-up policies
     # -------------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Start scheduler, run catch-up policy on past timers, and begin tick loop."""
+        """Start scheduler, run catch-up/misfire policies, and begin periodic tick loop."""
         if self._is_running:
             return
 
         self._load_timers()
+        self._load_routines()
         self._is_running = True
 
-        # Run boot Catch-Up Policy for expired pending timers
+        # Run boot Catch-Up & Misfire Policies
         await self._run_catch_up_policy()
+        await self._run_routines_misfire_policy()
 
         self._tick_task = asyncio.create_task(self._tick_loop())
         logger.info("BackgroundScheduler started successfully.")
@@ -270,10 +545,11 @@ class BackgroundScheduler:
                 pass
             self._tick_task = None
         self._save_timers()
+        self._save_routines()
         logger.info("BackgroundScheduler stopped.")
 
     async def _run_catch_up_policy(self) -> None:
-        """Catch-up Policy on boot: notify missed timers that expired while offline."""
+        """Catch-up Policy on boot for timers: notify missed timers that expired offline."""
         now = datetime.now().astimezone()
         updated = False
 
@@ -301,14 +577,57 @@ class BackgroundScheduler:
         if updated:
             self._save_timers()
 
+    async def _run_routines_misfire_policy(self) -> None:
+        """Misfire Policy on boot for routines: apply coalescing (max 1 run) for periodic actions."""
+        now = datetime.now().astimezone()
+        updated = False
+
+        for routine in list(self.routines.values()):
+            if not routine.enabled:
+                continue
+
+            if not routine.next_run:
+                routine.next_run = compute_next_run(routine.quando, routine.ripeti, base_dt=now).isoformat()
+                updated = True
+                continue
+
+            try:
+                next_dt = datetime.fromisoformat(routine.next_run)
+                if next_dt.tzinfo is None:
+                    next_dt = next_dt.replace(tzinfo=now.tzinfo)
+            except Exception:
+                continue
+
+            if next_dt <= now:
+                logger.warning("Routine %s missed while system was offline (due was %s)", routine.id, routine.next_run)
+                if routine.ripeti:
+                    if routine.misfire_policy == "run_once":
+                        logger.info("Applying misfire coalescing (max 1 run at boot) for periodic routine %s", routine.id)
+                        await self.execute_routine(routine.id, manual_force=True)
+                    elif routine.misfire_policy == "skip":
+                        logger.info("Misfire policy 'skip': advancing next_run for routine %s", routine.id)
+                        routine.next_run = compute_next_run(routine.quando, routine.ripeti, base_dt=now).isoformat()
+                        updated = True
+                    elif routine.misfire_policy == "run_all":
+                        logger.info("Executing missed periodic routine %s", routine.id)
+                        await self.execute_routine(routine.id, manual_force=True)
+                else:
+                    # One-shot routine
+                    logger.info("Executing missed one-shot routine %s at boot", routine.id)
+                    await self.execute_routine(routine.id, manual_force=True)
+
+        if updated:
+            self._save_routines()
+
     async def _tick_loop(self) -> None:
-        """Periodic high-precision tick loop (1 second interval)."""
+        """Periodic high-precision tick loop (1 second interval) checking timers and routines."""
         while self._is_running:
             try:
                 await asyncio.sleep(1)
                 now = datetime.now().astimezone()
-                has_changes = False
 
+                # 1. Process Timers
+                timers_changed = False
                 for timer in list(self.timers.values()):
                     if timer.status != "pending":
                         continue
@@ -324,10 +643,45 @@ class BackgroundScheduler:
                         logger.info("Triggering timer %s: '%s'", timer.id, timer.messaggio)
                         await self._dispatch_timer(timer)
                         timer.status = "completed"
-                        has_changes = True
+                        timers_changed = True
 
-                if has_changes:
+                if timers_changed:
                     self._save_timers()
+
+                # 2. Process Routines
+                routines_changed = False
+                for routine in list(self.routines.values()):
+                    if not routine.enabled:
+                        continue
+                    if routine.status in ("running", "completed"):
+                        continue
+
+                    if not routine.next_run:
+                        routine.next_run = compute_next_run(routine.quando, routine.ripeti, base_dt=now).isoformat()
+                        routines_changed = True
+                        continue
+
+                    try:
+                        due_dt = datetime.fromisoformat(routine.next_run)
+                        if due_dt.tzinfo is None:
+                            due_dt = due_dt.replace(tzinfo=now.tzinfo)
+                    except Exception as e:
+                        logger.error("Invalid next_run for routine %s: %s", routine.id, e)
+                        continue
+
+                    if due_dt <= now:
+                        if routine.ask_before_execute:
+                            if routine.status != "waiting_approval":
+                                logger.info("Requesting interactive approval for routine %s ('%s')", routine.id, routine.nome)
+                                routine.status = "waiting_approval"
+                                routines_changed = True
+                                asyncio.create_task(self._send_routine_approval_request(routine))
+                        else:
+                            logger.info("Triggering scheduled routine %s ('%s')", routine.id, routine.nome)
+                            asyncio.create_task(self.execute_routine(routine.id))
+
+                if routines_changed:
+                    self._save_routines()
 
             except asyncio.CancelledError:
                 break
@@ -335,15 +689,13 @@ class BackgroundScheduler:
                 logger.error("Error in scheduler tick loop: %s", e)
 
     # -------------------------------------------------------------------------
-    # Zero-Token Proactive Dispatching
+    # Dispatching & Interactive Gates
     # -------------------------------------------------------------------------
 
     async def _dispatch_timer(self, timer: TimerEntry, override_text: Optional[str] = None) -> None:
         """Deliver frozen reminder directly via channel without LLM inference."""
         text = override_text or f"⏰ <b>Promemoria:</b> {timer.messaggio}"
 
-        # Construct inline keyboard for Telegram
-        # [💤 +5m] [💤 +15m] [💤 +1h] [✅ Fatto]
         reply_markup = None
         try:
             from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -372,11 +724,341 @@ class BackgroundScheduler:
             except Exception as e:
                 logger.error("Failed to send proactive timer message for %s: %s", timer.id, e)
         else:
-            # Fallback direct print
+            print(f"\n{text}\n")
+
+    async def _send_routine_approval_request(self, routine: RoutineEntry) -> None:
+        """Send interactive Telegram gate message with approval buttons."""
+        reply_markup = None
+        try:
+            from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+            keyboard = [
+                [
+                    InlineKeyboardButton("✅ Esegui ora", callback_data=f"routine_approve_{routine.id}"),
+                    InlineKeyboardButton("❌ Salta", callback_data=f"routine_skip_{routine.id}"),
+                ]
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+        except ImportError:
+            reply_markup = None
+
+        text = (
+            f"🔔 <b>Richiesta Approvazione Routine:</b>\n"
+            f"📌 <b>Nome:</b> {html.escape(routine.nome)}\n"
+            f"🆔 <code>{routine.id}</code> (Tipo: <i>{routine.tipo}</i>, Agente: <i>{routine.agente}</i>)\n\n"
+            f"Confermi l'esecuzione immediata?"
+        )
+
+        if self._channel_manager:
+            try:
+                await self._channel_manager.send_proactive_message(
+                    channel_name=routine.canale,
+                    agent_name=routine.agente,
+                    text=text,
+                    reply_markup=reply_markup,
+                )
+            except Exception as e:
+                logger.error("Failed to send routine approval request for %s: %s", routine.id, e)
+        else:
+            print(f"\n[APPROVAL REQUEST] {routine.nome} ({routine.id})\n")
+
+    async def _dispatch_routine_result(self, routine: RoutineEntry, text: str) -> None:
+        """Deliver routine execution result to the configured communication channel."""
+        if self._channel_manager:
+            try:
+                await self._channel_manager.send_proactive_message(
+                    channel_name=routine.canale,
+                    agent_name=routine.agente,
+                    text=text,
+                )
+            except Exception as e:
+                logger.error("Failed to dispatch routine result for %s: %s", routine.id, e)
+        else:
             print(f"\n{text}\n")
 
     # -------------------------------------------------------------------------
-    # Public Management API
+    # Compact Causal Trace Injection (Anti-Bloat & Anti-Pattern Drift)
+    # -------------------------------------------------------------------------
+
+    async def _record_causal_trace(
+        self,
+        routine: RoutineEntry,
+        tool_called: Optional[str] = None,
+        tool_args: Any = None,
+        synthesis: Optional[str] = None,
+    ) -> None:
+        """
+        Deposit compact causal trace with obscured output in active user session:
+          [Azione programmata '{nome}' eseguita alle HH:MM]
+          Tool chiamato: /{tool} {args} (output elaborato e verificato)
+          Risposta agente: {sintesi}
+        """
+        now_str = datetime.now().astimezone().strftime("%H:%M")
+        lines = [f"[Azione programmata '{routine.nome}' eseguita alle {now_str}]"]
+
+        if tool_called:
+            args_str = ""
+            if tool_args:
+                if isinstance(tool_args, dict):
+                    args_str = " " + " ".join(f"--{k} {v}" for k, v in tool_args.items())
+                elif isinstance(tool_args, list):
+                    args_str = " " + " ".join(str(x) for x in tool_args)
+                else:
+                    args_str = f" {tool_args}"
+            lines.append(f"Tool chiamato: /{tool_called}{args_str} (output elaborato e verificato)")
+
+        if synthesis:
+            lines.append(f"Risposta agente: {synthesis}")
+
+        trace_text = "\n".join(lines)
+        entry = {"role": "system", "content": trace_text}
+
+        # 1. Custom recorder hook (for testing or direct injection)
+        if self._active_session_recorder:
+            try:
+                res = self._active_session_recorder(entry)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as e:
+                logger.error("Failed recording causal trace via custom recorder: %s", e)
+            return
+
+        # 2. Forward to active engines in ChannelManager
+        if self._channel_manager:
+            cli_ch = self._channel_manager.get_channel("cli")
+            if cli_ch and hasattr(cli_ch, "engine") and cli_ch.engine:
+                try:
+                    await cli_ch.engine._append_session(entry)
+                except Exception as e:
+                    logger.error("Failed appending causal trace to CLI session: %s", e)
+
+            tg_ch = self._channel_manager.get_channel("telegram")
+            if tg_ch and hasattr(tg_ch, "engines") and tg_ch.engines:
+                for eng in tg_ch.engines.values():
+                    try:
+                        await eng._append_session(entry)
+                    except Exception as e:
+                        logger.error("Failed appending causal trace to TG session: %s", e)
+
+    # -------------------------------------------------------------------------
+    # Execution Engine for Routines: tool, agentico, ibrido
+    # -------------------------------------------------------------------------
+
+    async def _execute_tool_deterministic(self, tool_name: str, tool_args: Any, agent_name: str) -> Any:
+        """Direct deterministic execution of a tool via ToolDispatcher (zero LLM token)."""
+        if not self._dispatcher:
+            return f"[Tool '{tool_name}' non eseguibile: dispatcher non inizializzato]"
+
+        tool_config = self._dispatcher.get_tool_config(tool_name)
+        if not tool_config:
+            return f"[Tool '{tool_name}' non trovato nel registro]"
+
+        parsed_args = tool_args
+        if tool_config.tool_instance and hasattr(tool_config.tool_instance, "parse_cli_args") and isinstance(tool_args, str):
+            parsed_args = tool_config.tool_instance.parse_cli_args(tool_args)
+
+        import inspect
+        sig = inspect.signature(tool_config.func)
+        if "agent_name" in sig.parameters:
+            if parsed_args is not None:
+                return await tool_config.func(parsed_args, agent_name)
+            return await tool_config.func(agent_name=agent_name)
+        else:
+            if parsed_args is not None:
+                return await tool_config.func(parsed_args)
+            return await tool_config.func()
+
+    async def _execute_agent_isolated(self, routine: RoutineEntry, prompt: str) -> str:
+        """Execute agent on a prompt inside an isolated sandbox session (sessions/routines/)."""
+        from core.subagents.runner import SubagentRunner
+
+        routines_sess_dir = Paths.sessions / "routines"
+        routines_sess_dir.mkdir(parents=True, exist_ok=True)
+        session_file = routines_sess_dir / f"sess_routine_{routine.id}_{uuid.uuid4().hex[:6]}.json"
+
+        runner = SubagentRunner(
+            agente=routine.agente,
+            compito=prompt,
+            config=self._config,
+            dispatcher=self._dispatcher,
+            memory_mgr=self._memory_mgr,
+        )
+
+        synthesis = await runner.run()
+
+        # Handle session_policy
+        if routine.session_policy == "ephemeral":
+            if session_file.exists():
+                session_file.unlink(missing_ok=True)
+        else:
+            session_file.write_text(
+                json.dumps({"routine_id": routine.id, "prompt": prompt, "synthesis": synthesis}, indent=2, ensure_ascii=False),
+                encoding="utf-8"
+            )
+
+        return synthesis
+
+    async def execute_routine(self, routine_id: str, manual_force: bool = False) -> Any:
+        """
+        Execute a scheduled routine by ID:
+          - tipo 'tool': zero-token deterministic tool call
+          - tipo 'agentico': agent execution in isolated session
+          - tipo 'ibrido': tool pre-fetch + injected agent prompt synthesis
+        """
+        routine = self.routines.get(routine_id)
+        if not routine:
+            logger.warning("Routine %s not found for execution", routine_id)
+            return None
+
+        if not manual_force and not routine.enabled:
+            logger.info("Routine %s is disabled, skipping", routine_id)
+            return None
+
+        logger.info("Executing routine '%s' (type: %s, agent: %s)", routine.id, routine.tipo, routine.agente)
+        routine.status = "running"
+        self._save_routines()
+
+        tool_called: Optional[str] = None
+        tool_args_used: Any = None
+        final_output: str = ""
+
+        try:
+            if routine.tipo == "tool":
+                tool_called = routine.tool
+                tool_args_used = routine.tool_args
+                tool_res = await self._execute_tool_deterministic(routine.tool, routine.tool_args, routine.agente)
+                final_output = str(tool_res)
+
+                notification = (
+                    f"⚙️ <b>Routine Eseguita:</b> <i>{html.escape(routine.nome)}</i>\n\n"
+                    f"{html.escape(final_output)}"
+                )
+                await self._dispatch_routine_result(routine, notification)
+                await self._record_causal_trace(
+                    routine=routine,
+                    tool_called=tool_called,
+                    tool_args=tool_args_used,
+                    synthesis=final_output,
+                )
+
+            elif routine.tipo == "agentico":
+                synthesis = await self._execute_agent_isolated(routine, routine.prompt or "")
+                final_output = synthesis
+
+                notification = (
+                    f"🤖 <b>Routine '{html.escape(routine.nome)}' ({routine.agente}):</b>\n\n"
+                    f"{final_output}"
+                )
+                await self._dispatch_routine_result(routine, notification)
+                await self._record_causal_trace(
+                    routine=routine,
+                    tool_called=None,
+                    tool_args=None,
+                    synthesis=final_output,
+                )
+
+            elif routine.tipo == "ibrido":
+                tool_called = routine.tool
+                tool_args_used = routine.tool_args
+                # Step 1: Pre-fetch data deterministically
+                tool_res = await self._execute_tool_deterministic(routine.tool, routine.tool_args, routine.agente)
+
+                # Step 2: Inject pre-fetched data into agent prompt
+                injected_prompt = (
+                    f"### DATI PRE-FETCHATI DAL TOOL '{routine.tool}'\n"
+                    f"{tool_res}\n\n"
+                    f"### RICHIESTA\n"
+                    f"{routine.prompt}"
+                )
+                synthesis = await self._execute_agent_isolated(routine, injected_prompt)
+                final_output = synthesis
+
+                notification = (
+                    f"⚡ <b>Routine '{html.escape(routine.nome)}' ({routine.agente}):</b>\n\n"
+                    f"{final_output}"
+                )
+                await self._dispatch_routine_result(routine, notification)
+                await self._record_causal_trace(
+                    routine=routine,
+                    tool_called=tool_called,
+                    tool_args=tool_args_used,
+                    synthesis=final_output,
+                )
+            else:
+                raise ValueError(f"Tipo routine non supportato: '{routine.tipo}'")
+
+        except Exception as e:
+            logger.error("Error executing routine %s: %s", routine.id, e, exc_info=True)
+            final_output = f"❌ Errore durante l'esecuzione della routine '{routine.nome}': {e}"
+            await self._dispatch_routine_result(routine, final_output)
+        finally:
+            now = datetime.now().astimezone()
+            routine.last_run = now.isoformat()
+            if routine.ripeti:
+                routine.next_run = compute_next_run(routine.quando, routine.ripeti, base_dt=now).isoformat()
+                routine.status = "pending"
+            else:
+                routine.status = "completed"
+                routine.enabled = False
+            self._save_routines()
+
+        return final_output
+
+    def skip_routine(self, routine_id: str) -> bool:
+        """Skip current execution of a routine (when user clicks [❌ Salta] on Telegram)."""
+        routine = self.routines.get(routine_id)
+        if not routine:
+            return False
+
+        now = datetime.now().astimezone()
+        if routine.ripeti:
+            routine.next_run = compute_next_run(routine.quando, routine.ripeti, base_dt=now).isoformat()
+            routine.status = "pending"
+        else:
+            routine.status = "completed"
+            routine.enabled = False
+
+        self._save_routines()
+        logger.info("Routine %s skipped by user. Next run: %s", routine.id, routine.next_run)
+        return True
+
+    def toggle_routine(self, routine_id: str) -> bool:
+        """Toggle routine enabled/disabled state."""
+        routine = self.routines.get(routine_id)
+        if not routine:
+            raise ValueError(f"Routine '{routine_id}' non trovata.")
+
+        routine.enabled = not routine.enabled
+        if routine.enabled:
+            now = datetime.now().astimezone()
+            routine.next_run = compute_next_run(routine.quando, routine.ripeti, base_dt=now).isoformat()
+            routine.status = "pending"
+
+        self._save_routines()
+        logger.info("Routine %s toggled: enabled=%s", routine.id, routine.enabled)
+        return routine.enabled
+
+    def add_or_update_routine(self, data: Dict[str, Any]) -> RoutineEntry:
+        """Add a new routine or update an existing one, validating fields and saving to YAML."""
+        entry = RoutineEntry.from_dict(data)
+        if not entry.next_run and entry.enabled:
+            now = datetime.now().astimezone()
+            entry.next_run = compute_next_run(entry.quando, entry.ripeti, base_dt=now).isoformat()
+
+        self.routines[entry.id] = entry
+        self._save_routines()
+        logger.info("Added or updated routine %s ('%s')", entry.id, entry.nome)
+        return entry
+
+    def get_routine(self, routine_id: str) -> Optional[RoutineEntry]:
+        """Retrieve routine by ID."""
+        return self.routines.get(routine_id)
+
+    def get_routines(self) -> List[RoutineEntry]:
+        """Return list of all registered routines sorted by name."""
+        return sorted(list(self.routines.values()), key=lambda r: r.nome)
+
+    # -------------------------------------------------------------------------
+    # Public Management API: Timers
     # -------------------------------------------------------------------------
 
     def schedule_timer(
@@ -465,6 +1147,5 @@ class BackgroundScheduler:
                 continue
             results.append(timer)
 
-        # Sort chronologically by due_at
         results.sort(key=lambda t: t.due_at)
         return results

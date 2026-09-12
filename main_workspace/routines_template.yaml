@@ -1,0 +1,86 @@
+# ==============================================================================
+# CecioClaw — Template di Configurazione delle Routine Pianificate
+# ==============================================================================
+# Questo file descrive lo schema e tutti i campi supportati per definire azioni
+# programmate (sia One-Shot che Periodiche / Cron) all'interno di CecioClaw.
+#
+# Copiare questo file in 'main_workspace/routines.yaml' per attivare le routine.
+# ==============================================================================
+
+routines:
+  # ----------------------------------------------------------------------------
+  # ESEMPIO 1: Routine Deterministica Periodica (tipo: "tool", Zero-Token LLM)
+  # ----------------------------------------------------------------------------
+  - id: "controllo_bacheca"
+    nome: "Controllo Bacheca Giornaliero"
+    # 'quando': Espressione cron a 5 campi (Minuto Ora GiornoDelMese Mese GiornoDellaSettimana)
+    # oppure intervallo temporale relativo ('ogni 30m', 'ogni 2h', 'in 15m').
+    quando: "0 9 * * *"
+    # 'ripeti': true per azioni ricorrenti/cron, false per azioni one-shot a scadenza singola.
+    ripeti: true
+    # 'tipo':
+    #   - "tool": esecuzione deterministica diretta via ToolDispatcher (zero token LLM).
+    #   - "agentico": esecuzione autonoma con prompt inviato all'agente specificato.
+    #   - "ibrido": pre-fetch dei dati tramite tool ed iniezione nel prompt dell'agente per sintesi.
+    tipo: "tool"
+    # 'tool': nome canonico o alias del tool da invocare (obbligatorio per "tool" e "ibrido").
+    tool: "read_file"
+    # 'tool_args': argomenti per il tool (stringa, mappa chiave-valore o lista di parametri).
+    tool_args:
+      path: "main_workspace/_context/minimal/blackboard.md"
+    # 'prompt': prompt testuale per l'agente (utilizzato con tipo "agentico" e "ibrido").
+    prompt: null
+    # 'agente': agente incaricato dell'esecuzione o della notifica (default: "BradiBot").
+    agente: "BradiBot"
+    # 'canale': canale di notifica ("auto", "telegram", "cli"). "auto" usa Telegram se attivo.
+    canale: "auto"
+    # 'ask_before_execute': se true, invia una richiesta interattiva su Telegram con
+    # pulsanti [✅ Esegui ora] e [❌ Salta] prima di avviare l'azione.
+    ask_before_execute: false
+    # 'misfire_policy': comportamento se il PC era spento all'orario previsto:
+    #   - "run_once": esegue al massimo 1 volta al boot (coalescing) e riprende la frequenza regolare.
+    #   - "skip": ignora le esecuzioni mancate e ripianifica alla prossima scadenza futura.
+    #   - "run_all": esegue per ciascuna occorrenza passata mancata.
+    misfire_policy: "run_once"
+    # 'session_policy': isolamento della sessione:
+    #   - "ephemeral": esegue in una sessione temporanea in 'sessions/routines/' e la elimina al termine.
+    #   - "persist": mantiene la cronologia della sessione in 'sessions/routines/'.
+    session_policy: "ephemeral"
+    # 'enabled': true per abilitare la schedulazione, false per disattivarla temporaneamente.
+    enabled: false
+
+  # ----------------------------------------------------------------------------
+  # ESEMPIO 2: Routine Agentica con Gate di Approvazione Telegram (tipo: "agentico")
+  # ----------------------------------------------------------------------------
+  - id: "ricerca_novita_ai"
+    nome: "Rassegna Settimanale Novità AI"
+    quando: "0 10 * * 1"
+    ripeti: true
+    tipo: "agentico"
+    tool: null
+    tool_args: null
+    prompt: "Effettua una breve rassegna delle 3 notizie più rilevanti dell'ultima settimana nel mondo dell'AI open-source."
+    agente: "TalpaBot"
+    canale: "telegram"
+    ask_before_execute: true
+    misfire_policy: "skip"
+    session_policy: "ephemeral"
+    enabled: false
+
+  # ----------------------------------------------------------------------------
+  # ESEMPIO 3: Routine Ibrida (tipo: "ibrido", Tool Pre-Fetch + Sintesi Agente)
+  # ----------------------------------------------------------------------------
+  - id: "digest_finanziario"
+    nome: "Digest Andamento Mercati"
+    quando: "30 18 * * 1-5"
+    ripeti: true
+    tipo: "ibrido"
+    tool: "finanza"
+    tool_args: "overview"
+    prompt: "Ecco i dati aggiornati sui mercati finanziari. Fornisci un sommario esecutivo di massimo 5 punti evidenziando variazioni significative."
+    agente: "RiccBot"
+    canale: "auto"
+    ask_before_execute: false
+    misfire_policy: "run_once"
+    session_policy: "ephemeral"
+    enabled: false

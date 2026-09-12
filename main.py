@@ -62,7 +62,12 @@ async def main() -> int:
         cli_channel,
     ])
 
-    scheduler = BackgroundScheduler(config=config, channel_manager=channel_mgr)
+    scheduler = BackgroundScheduler(
+        config=config,
+        channel_manager=channel_mgr,
+        dispatcher=dispatcher,
+        memory_mgr=memory_mgr,
+    )
     telegram_channel.set_scheduler(scheduler)
     CommandRouter.scheduler = scheduler
 

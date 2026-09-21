@@ -111,8 +111,8 @@ Per garantire massima pulizia e zero regressioni:
     - Supporto multi-agente (BradiBot per bacheca, RiccBot per finanze, TalpaBot per ricerche).
     - Checklist esplicita e tool forzati di ispezione.
     - Regola del silenzio (*Quiet by default*): token `HEARTBEAT_OK` per notificare l'utente solo al compimento di un lavoro reale o urgenze.
-- [ ] **M4.4 — Flotta Agenti Specialistici**
-  - Configurazione progressiva degli agenti: Architetto, Archivista, Coding, Tracker.
+- [-] **M4.4 — Flotta Agenti Specialistici** *(Posticipato al Backlog Futuro)*
+  - Configurazione progressiva di ulteriori agenti specializzati (Architetto, Archivista, Coding, Tracker) rimandata ad evoluzioni successive per consolidare prima l'infrastruttura esistente.
 
 ---
 
@@ -141,4 +141,6 @@ Idee e miglioramenti tracciati per le evoluzioni successive:
 3. **Cloud Model Query ("Oracolo / Fast Cloud LLM"):** Tool per consultare un modello cloud ad alte prestazioni (es. Gemini 3.1 Flash-Lite) per compiti di ragionamento complessi, con prompt di sistema ottimizzato per bot-to-bot ("non sprecare token, sii conciso, stai rispondendo a un bot AI") e passaggio contesto tramite file/testo sintetico.
 4. **Protezione da Scrittura Prompt di Sistema:** Protezione esplicita in `SecurityGuard` per impedire la sovrascrittura di `identity.md`, `agent.md`, `instructions.md` e `subagent_directive.md` tramite i normali tool `write_file`.
 5. **Promozione Cosciente della Memoria (Cognitive Memory Consolidation):** Nel processo di consolidamento permanente, è l'agente stesso con il suo vero contesto (la sua identità `identity.md` e la sua memoria attuale `## Generale` / `## Lezioni Apprese`) a vagliare le sessioni chiuse, decidendo in prima persona cosa merita di essere promosso stabilmente.
+6. **Flotta Agenti Specialistici Avanzati:** Implementazione graduale di profili verticali dedicati (Architetto per blueprint e RFC, Coding per implementazione e refactoring, Archivista per documentazione e memoria semantica, Tracker per monitoraggio task e deadline).
+
 

@@ -1,10 +1,11 @@
-# Core dependencies
-torch>=2.0.0
-torchvision>=0.15.0
-opencv-python>=4.8.0
-numpy>=1.24.0
-Pillow>=10.0.0
-
-# CLI dependencies
+# CecioClaw — Dipendenze di Produzione e Core
+httpx>=0.27.0
+python-telegram-bot>=21.0
+pyyaml>=6.0
+duckduckgo-search>=6.0
+tiktoken>=0.7.0
 rich>=13.0.0
-typer>=0.9.0
+
+# Dipendenze di Test e CI
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

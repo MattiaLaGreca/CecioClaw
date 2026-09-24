@@ -26,12 +26,12 @@ class BaseTool(ABC):
             self.description = (self.__doc__ or f"{self.name} tool").strip()
 
     @abstractmethod
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
         """Execute the tool receiving structured dictionary arguments and agent context.
         
         Args:
             args: Dictionary containing structured tool arguments matching self.parameters.
-            agent_name: Name of the agent invoking the tool.
+            agent_name: Name of the agent invoking the tool. Defaults to "default".
             
         Returns:
             String output of the tool execution.

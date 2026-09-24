@@ -126,8 +126,8 @@ Per garantire massima pulizia e zero regressioni:
   - Avvio immediato Telegram (< 1s) con polling non bloccante e `startup_tasks` in background asincrono per non perdere mai messaggi.
   - Canale/Chat di debug Telegram (`debug_chat_id`) con notifiche automatiche di sistema (avvio 🚀, avanzamento ⏳, completamento ✅).
   - Raffinamento RBAC per bottoni Telegram (vincolo allo `user_id` del richiedente) e gestione sicura con alert di pulsanti orfani post-riavvio.
-- [ ] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
-  - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` e script di supporto.
+- [x] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
+  - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` (firma canonica `execute(args, agent_name)` per i 12 tool) e script di supporto.
 - [ ] **M5.3 — End-to-End Test Suite & Hardening della CI/Test Runner**
   - Consolidamento della suite di test completa (`pytest`), eliminazione di test orfani o ridondanti, verifica coperture edge-case su tutti i sottosistemi.
 - [ ] **M5.4 — Allineamento Documentazione, Config & Setup Finale**

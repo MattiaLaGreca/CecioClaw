@@ -4,7 +4,7 @@ import time
 import json
 import asyncio
 import logging
-from typing import Optional
+from typing import Optional, Any, Callable, Dict, List
 from core.common import normalize_tool_arguments
 
 logger = logging.getLogger("cecioclaw.engine.executor")
@@ -13,17 +13,31 @@ logger = logging.getLogger("cecioclaw.engine.executor")
 class EngineExecutor:
     """Manages the main REACT loop and tool orchestration flow."""
     
-    def __init__(self, engine):
+    def __init__(self, engine: Any) -> None:
+        """Initialize EngineExecutor.
+
+        Args:
+            engine: The parent CecioEngine instance.
+        """
         self._engine = engine
 
     async def process_input(
         self,
         raw_text: str,
-        dispatcher,
-        memory_mgr,
-        reply_callback=None,
-        gate_callback=None,
+        dispatcher: Any,
+        memory_mgr: Any,
+        reply_callback: Optional[Any] = None,
+        gate_callback: Optional[Any] = None,
     ) -> None:
+        """Process user input through the REACT agent loop.
+
+        Args:
+            raw_text: The user input text.
+            dispatcher: ToolDispatcher instance for tool execution.
+            memory_mgr: MemoryManager for turn and session persistence.
+            reply_callback: Optional async callback for streaming response chunks.
+            gate_callback: Optional approval gate callback for dangerous operations.
+        """
         if not raw_text or not raw_text.strip():
             logger.debug("Ignoring empty input")
             return

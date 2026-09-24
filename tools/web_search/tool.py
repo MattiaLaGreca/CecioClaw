@@ -105,12 +105,12 @@ class WebSearchTool(BaseTool):
             result["max_results"] = max_results
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
         """Execute web search and optionally fetch web page content.
 
         Args:
             args: Dictionary containing query, fetch_content, and max_results.
-            agent_name: Name of the agent executing the tool.
+            agent_name: Name of the agent executing the tool. Defaults to "default".
 
         Returns:
             Formatted search results string.

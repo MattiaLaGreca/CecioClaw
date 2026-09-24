@@ -117,7 +117,15 @@ class SummarizeSessionTool(BaseTool):
         return args
 
     async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
-        """Execute session summarization and archive to disk and memory.md."""
+        """Execute session summarization and archive to disk and memory.md.
+
+        Args:
+            args: Dictionary containing 'session_id', 'mode' ('auto', 'structural', 'llm'), and optional 'model'.
+            agent_name: Name of the agent whose session is summarized. Defaults to "default".
+
+        Returns:
+            Summary result message or error string.
+        """
         mode = str(args.get("mode", "auto")).lower()
         if mode not in ("auto", "structural", "llm"):
             mode = "auto"

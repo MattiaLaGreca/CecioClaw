@@ -65,7 +65,15 @@ class HeartbeatTool(BaseTool):
         return {"azione": "status"}
 
     async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
-        """Execute heartbeat tool action (status or trigger)."""
+        """Execute heartbeat tool action (status or trigger).
+
+        Args:
+            args: Dictionary containing 'azione' ('status' or 'trigger').
+            agent_name: Name of the invoking agent. Defaults to "default".
+
+        Returns:
+            Formatted heartbeat status report or trigger outcome string.
+        """
         scheduler = BackgroundScheduler.get_instance()
         if not scheduler:
             return "❌ Scheduler di sistema non attivo o non disponibile."

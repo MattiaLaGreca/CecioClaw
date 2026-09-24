@@ -42,7 +42,7 @@ class ConfigStore:
         self,
         config_path: str | Path,
         template_path: str | Path,
-    ):
+    ) -> None:
         self._config_path = Path(config_path)
         self._template_path = Path(template_path)
 

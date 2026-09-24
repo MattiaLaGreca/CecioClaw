@@ -210,8 +210,16 @@ class FinanzaTool(BaseTool):
         # Custom or unknown command (e.g. 'main')
         return {"action": tokens[0], "args": tokens[1:]}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
-        """Execute a finanza command received as structured JSON dictionary."""
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+        """Execute a finanza command received as structured JSON dictionary.
+
+        Args:
+            args: Dictionary containing 'action' and optional action parameters.
+            agent_name: Name of the agent invoking the tool. Defaults to "default".
+
+        Returns:
+            String output of the finance operation or help/error text.
+        """
         if not isinstance(args, dict):
             args = self.parse_cli_args(args)
             

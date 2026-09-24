@@ -23,8 +23,21 @@ logger = getLogger("cecioclaw.engine")
 class CecioEngine:
     """Main engine for input processing and context management."""
     
-    def __init__(self, config: Optional[ConfigStore] = None, client_id: str = "cli", agent_name: Optional[str] = None, sessions_dir: Optional[Path] = None):
-        """Initialize the engine."""
+    def __init__(
+        self,
+        config: Optional[ConfigStore] = None,
+        client_id: str = "cli",
+        agent_name: Optional[str] = None,
+        sessions_dir: Optional[Path] = None,
+    ) -> None:
+        """Initialize the CecioEngine.
+
+        Args:
+            config: Optional ConfigStore instance (defaults to global store).
+            client_id: Identifier of the invoking client/channel (e.g. 'cli', 'telegram').
+            agent_name: Optional initial agent name to bind.
+            sessions_dir: Optional custom base directory for session persistence.
+        """
         self.client_id = client_id
         self.config = config or get_store()
         self._sessions_dir = Path(sessions_dir) if sessions_dir is not None else None
@@ -192,8 +205,16 @@ class CecioEngine:
         self.estimated_context_tokens = 0
         logger.debug("Started new session %s", self.session_id)
 
-    async def startup_tasks(self, dispatcher, memory_mgr) -> int:
-        """Run startup background tasks like summarizing old sessions."""
+    async def startup_tasks(self, dispatcher: Any, memory_mgr: Any) -> int:
+        """Run startup background tasks like summarizing old sessions.
+
+        Args:
+            dispatcher: ToolDispatcher instance.
+            memory_mgr: MemoryManager instance.
+
+        Returns:
+            Count of sessions successfully summarized.
+        """
         async with self._turn_lock:
             do_summarize = self.agent_config.get("summarize_sessions_on_startup", False)
             if isinstance(do_summarize, str):
@@ -259,11 +280,22 @@ class CecioEngine:
             raw["working_directory"] = raw.pop("working_dir")
         return raw
 
-    def _print(self, *args, **kwargs):
+    def _print(self, *args: Any, **kwargs: Any) -> None:
+        """Print output only if the active client is CLI.
+
+        Args:
+            *args: Positional arguments forwarded to print().
+            **kwargs: Keyword arguments forwarded to print().
+        """
         if self.client_id == "cli":
             print(*args, **kwargs)
 
-    def _print_markdown(self, text: str):
+    def _print_markdown(self, text: str) -> None:
+        """Render markdown only if the active client is CLI.
+
+        Args:
+            text: Markdown text to display.
+        """
         if self.client_id == "cli":
             try:
                 from rich.console import Console
@@ -348,11 +380,20 @@ class CecioEngine:
     async def process_input(
         self,
         raw_text: str,
-        dispatcher,
-        memory_mgr,
-        reply_callback=None,
-        gate_callback=None,
+        dispatcher: Any,
+        memory_mgr: Any,
+        reply_callback: Optional[Any] = None,
+        gate_callback: Optional[Any] = None,
     ) -> None:
+        """Process user input through command routing or the agentic REACT loop.
+
+        Args:
+            raw_text: Raw input text from the channel or user prompt.
+            dispatcher: ToolDispatcher instance for tool execution.
+            memory_mgr: MemoryManager for turn context and sessions.
+            reply_callback: Optional async callback for streaming response tokens.
+            gate_callback: Optional approval gate callback for dangerous operations.
+        """
         async with self._turn_lock:
             self._current_task = asyncio.current_task()
             self._abort_requested = False

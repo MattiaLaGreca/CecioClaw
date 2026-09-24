@@ -114,8 +114,16 @@ class CercaMemoriaTool(BaseTool):
 
         return {"query": query_str, "limit": limit}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
-        """Esegue la scansione e il ranking istantaneo delle sessioni storiche."""
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+        """Esegue la scansione e il ranking istantaneo delle sessioni storiche.
+
+        Args:
+            args: Argomenti strutturati contenenti 'query' e opzionale 'limit'.
+            agent_name: Nome dell'agente chiamante per l'isolamento delle sessioni.
+
+        Returns:
+            Stringa formattata con i riscontri storici rilevanti trovati.
+        """
         query = str(args.get("query", "")).strip()
         if not query:
             return f"❌ Specificare una query di ricerca per lo storico delle sessioni."

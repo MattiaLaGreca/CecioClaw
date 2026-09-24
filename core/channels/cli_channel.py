@@ -23,7 +23,18 @@ class CLIChannel(BaseChannel):
         input_func: Optional[Callable[..., Any]] = None,
         on_exit_callback: Optional[Callable[..., Any]] = None,
         print_banner: bool = True,
-    ):
+    ) -> None:
+        """Initialize the CLIChannel.
+
+        Args:
+            config_store: Optional configuration store.
+            dispatcher: Optional ToolDispatcher for tool invocation.
+            memory_mgr: Optional MemoryManager for turn history.
+            engine: Optional pre-configured CecioEngine instance.
+            input_func: Optional custom input callable (e.g. for testing or piping).
+            on_exit_callback: Optional callback invoked on /exit.
+            print_banner: Whether to print startup banner upon start.
+        """
         self._config_store = config_store
         self._dispatcher = dispatcher
         self._memory_mgr = memory_mgr

@@ -20,7 +20,12 @@ class TokenEstimator:
     MESSAGE_OVERHEAD_TOKENS = 4
     SYSTEM_PROMPT_EXTRA_TOKENS = 3
 
-    def __init__(self, use_tiktoken: bool = True):
+    def __init__(self, use_tiktoken: bool = True) -> None:
+        """Initialize TokenEstimator with optional tiktoken backend.
+
+        Args:
+            use_tiktoken: Whether to attempt loading tiktoken cl100k_base encoding.
+        """
         self._tiktoken_encoding = None
         if use_tiktoken:
             try:
@@ -33,7 +38,14 @@ class TokenEstimator:
                 self._tiktoken_encoding = None
 
     def estimate_text(self, text: Optional[str]) -> int:
-        """Estimate token count for a raw string."""
+        """Estimate token count for a raw string.
+
+        Args:
+            text: Text to estimate token count for.
+
+        Returns:
+            Estimated number of tokens.
+        """
         if not text:
             return 0
             
@@ -47,7 +59,14 @@ class TokenEstimator:
         return math.ceil(len(text_str) / self.CHARS_PER_TOKEN)
 
     def estimate_message(self, msg: Dict[str, Any]) -> int:
-        """Estimate token count for a single message dictionary including ChatML overhead."""
+        """Estimate token count for a single message dictionary including ChatML overhead.
+
+        Args:
+            msg: Message dictionary with 'role', 'content', and optional 'tool_calls'.
+
+        Returns:
+            Estimated total tokens for the message.
+        """
         if not isinstance(msg, dict):
             return 0
 
@@ -83,7 +102,14 @@ class TokenEstimator:
         return tokens
 
     def estimate_tools_schema(self, tools_schemas: Optional[List[Dict[str, Any]]]) -> int:
-        """Estimate token count overhead for tool schemas injected into the context."""
+        """Estimate token count overhead for tool schemas injected into the context.
+
+        Args:
+            tools_schemas: Optional list of tool schema dictionaries.
+
+        Returns:
+            Estimated tokens consumed by the tool schemas.
+        """
         if not tools_schemas or not isinstance(tools_schemas, list):
             return 0
 
@@ -100,7 +126,15 @@ class TokenEstimator:
         messages: List[Dict[str, Any]],
         tools_schemas: Optional[List[Dict[str, Any]]] = None,
     ) -> int:
-        """Estimate the total token count of the full context payload."""
+        """Estimate the total token count of the full context payload.
+
+        Args:
+            messages: List of message dictionaries in the prompt.
+            tools_schemas: Optional tool schemas exposed to the LLM.
+
+        Returns:
+            Total estimated tokens.
+        """
         total = sum(self.estimate_message(m) for m in messages if isinstance(m, dict))
         if tools_schemas:
             total += self.estimate_tools_schema(tools_schemas)
@@ -112,7 +146,15 @@ class TokenEstimator:
         messages: List[Dict[str, Any]],
         tools_schemas: Optional[List[Dict[str, Any]]] = None,
     ) -> int:
-        """Estimate token count for a list of messages."""
+        """Estimate token count for a list of messages.
+
+        Args:
+            messages: List of message dictionaries.
+            tools_schemas: Optional tool schemas.
+
+        Returns:
+            Total estimated tokens.
+        """
         return self.estimate_context(messages, tools_schemas)
 
     def truncate_tool_output(
@@ -122,9 +164,14 @@ class TokenEstimator:
         chars_per_token: Optional[float] = None,
     ) -> Tuple[str, bool]:
         """Truncate tool output preserving head and tail if it exceeds max_tokens.
-        
+
+        Args:
+            content: Raw output string from tool execution.
+            max_tokens: Maximum allowed token threshold for the output.
+            chars_per_token: Optional heuristic ratio for character conversion.
+
         Returns:
-            Tuple[str, bool]: (resulting_text, was_truncated)
+            Tuple of (resulting_text, was_truncated).
         """
         if not content:
             return "", False

@@ -5,7 +5,7 @@ import sys
 import inspect
 from importlib import util
 from logging import getLogger
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 from core.common import ToolExecutionError, Paths
 from .base_tool import BaseTool
 
@@ -15,7 +15,17 @@ if TYPE_CHECKING:
 logger = getLogger("cecioclaw.tools.loader")
 
 async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
-    """Load and register tools from the tools directory into the dispatcher."""
+    """Load and register tools from the tools directory into the dispatcher.
+
+    Discovers all tool.py modules recursively under tools/, instantiates BaseTool
+    subclasses, wraps execution with CLI argument parsing, and registers schemas and aliases.
+
+    Args:
+        dispatcher: The ToolDispatcher instance to register tools with.
+
+    Raises:
+        ToolExecutionError: If discovery or registration fails unexpectedly.
+    """
     try:
         tools_dir = Paths.root / "tools"
         
@@ -69,8 +79,8 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 })
 
                 # Create a captured scope for the wrapper guaranteeing a dictionary is always passed
-                async def make_wrapper(instance):
-                    async def wrapper(args, agent_name="default"):
+                async def make_wrapper(instance: Any) -> Callable[..., Any]:
+                    async def wrapper(args: Any, agent_name: str = "default") -> str:
                         if not isinstance(args, dict):
                             if hasattr(instance, "parse_cli_args"):
                                 args = instance.parse_cli_args(args)

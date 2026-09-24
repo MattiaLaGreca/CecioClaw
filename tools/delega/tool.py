@@ -116,7 +116,15 @@ class DelegaTool(BaseTool):
         }
 
     async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
-        """Execute delegated task by instantiating and running SubagentRunner."""
+        """Execute delegated task by instantiating and running SubagentRunner.
+
+        Args:
+            args: Dictionary containing 'agente', 'compito', and optional 'file_contesto', 'dettagli'.
+            agent_name: Name of the delegating agent. Defaults to "default".
+
+        Returns:
+            Formatted delegation report string.
+        """
         agente = str(args.get("agente") or "").strip()
         compito = str(args.get("compito") or "").strip()
         file_contesto = args.get("file_contesto") or []

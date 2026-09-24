@@ -10,11 +10,23 @@ logger = logging.getLogger("cecioclaw.engine.context")
 class ContextBuilder:
     """Handles building the system prompt and fetching context files."""
     
-    def __init__(self, engine):
+    def __init__(self, engine: Any) -> None:
+        """Initialize ContextBuilder.
+
+        Args:
+            engine: The parent CecioEngine instance.
+        """
         self._engine = engine
 
-    async def build_system_prompt(self, memory_mgr) -> str:
-        """Construct the system prompt dynamically based on config and directories."""
+    async def build_system_prompt(self, memory_mgr: Any) -> str:
+        """Construct the system prompt dynamically based on config and directories.
+
+        Args:
+            memory_mgr: MemoryManager instance providing access to agent memory files.
+
+        Returns:
+            Formatted full system prompt string.
+        """
         agent_config = self._engine.agent_config
         current_agent = self._engine.current_agent
         work_dir_name = agent_config.get("working_directory") or f"agents/{current_agent}"

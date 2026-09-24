@@ -199,8 +199,16 @@ class ListDirectoryTool(BaseTool):
             "max_depth": max(1, min(5, max_depth))
         }
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
-        """Esegue l'ispezione della cartella con esclusione elementi protetti."""
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+        """Esegue l'ispezione della cartella con esclusione elementi protetti.
+
+        Args:
+            args: Argomenti strutturati contenenti 'path', 'recursive', e 'max_depth'.
+            agent_name: Nome dell'agente chiamante. Defaults to "default".
+
+        Returns:
+            Rappresentazione testuale dell'albero o elenco dei file e cartelle.
+        """
         raw_path = args.get("path", ".")
         path_str = str(raw_path if raw_path is not None else ".").strip()
         if not path_str:

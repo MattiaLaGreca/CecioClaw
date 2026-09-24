@@ -161,8 +161,16 @@ class ReadFileTool(BaseTool):
 
         return {"path": path_str, "offset": offset, "limit": limit}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
-        """Esegue la lettura controllata del file con verifica sandbox."""
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+        """Esegue la lettura controllata del file con verifica sandbox.
+
+        Args:
+            args: Argomenti strutturati contenenti 'path', e opzionali 'offset', 'limit'.
+            agent_name: Nome dell'agente chiamante. Defaults to "default".
+
+        Returns:
+            Contenuto testuale del file (o porzione) con numerazione righe o messaggio di errore.
+        """
         path = str(args.get("path", "")).strip()
         if not path:
             return "❌ Specificare il percorso del file da leggere ('path')."

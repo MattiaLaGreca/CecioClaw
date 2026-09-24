@@ -760,9 +760,6 @@ class BackgroundScheduler:
         if self._is_running:
             return
 
-        self._load_timers()
-        self._load_routines()
-        self._load_heartbeat_config()
         self._is_running = True
 
         # Run boot Catch-Up & Misfire Policies

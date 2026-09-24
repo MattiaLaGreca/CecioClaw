@@ -128,8 +128,8 @@ Per garantire massima pulizia e zero regressioni:
   - Raffinamento RBAC per bottoni Telegram (vincolo allo `user_id` del richiedente) e gestione sicura con alert di pulsanti orfani post-riavvio.
 - [x] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
   - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` (firma canonica `execute(args, agent_name)` per i 12 tool) e script di supporto.
-- [ ] **M5.3 — End-to-End Test Suite & Hardening della CI/Test Runner**
-  - Consolidamento della suite di test completa (`pytest`), eliminazione di test orfani o ridondanti, verifica coperture edge-case su tutti i sottosistemi.
+- [x] **M5.3 — End-to-End Test Suite & Hardening della CI/Test Runner**
+  - Consolidamento della suite di test completa (`pytest`), configurazione deterministica `pytest.ini`, bonifica radicale di `requirements.txt` (via pacchetti inutilizzati, solo dipendenze reali e snelle) e test runner scripts (`run_tests.bat`, `run_tests.sh`).
 - [ ] **M5.4 — Allineamento Documentazione, Config & Setup Finale**
   - Audit e razionalizzazione definitiva dei campi in `config_template.yaml` (rimozione opzioni obsolete, allineamento commenti e valori di default).
   - Aggiornamento di `README.md` e guide architetturali per riflettere lo stato finale del sistema.
@@ -138,11 +138,12 @@ Per garantire massima pulizia e zero regressioni:
 
 ## 💡 Backlog Tecnico & Idee Future
 Idee e miglioramenti tracciati per le evoluzioni successive:
-1. **Dynamic Privilege Escalation via Gate Interattivo:** Invece di bloccare alla cieca le azioni cross-sandbox o su file sensibili con `SecurityAccessDeniedError`, proporre un gate di approvazione speciale Telegram/CLI (`[✅ Consenti una volta] [❌ Nega]`).
-2. **Auto-Backup Pre-Modifica Gated:** Ogni file modificato a valle dell'approvazione di un gate viene salvato preventivamente in `.backups/` in modo completamente automatico prima di applicare la modifica.
-3. **Cloud Model Query ("Oracolo / Fast Cloud LLM"):** Tool per consultare un modello cloud ad alte prestazioni (es. Gemini 3.1 Flash-Lite) per compiti di ragionamento complessi, con prompt di sistema ottimizzato per bot-to-bot ("non sprecare token, sii conciso, stai rispondendo a un bot AI") e passaggio contesto tramite file/testo sintetico.
-4. **Protezione da Scrittura Prompt di Sistema:** Protezione esplicita in `SecurityGuard` per impedire la sovrascrittura di `identity.md`, `agent.md`, `instructions.md` e `subagent_directive.md` tramite i normali tool `write_file`.
-5. **Promozione Cosciente della Memoria (Cognitive Memory Consolidation):** Nel processo di consolidamento permanente, è l'agente stesso con il suo vero contesto (la sua identità `identity.md` e la sua memoria attuale `## Generale` / `## Lezioni Apprese`) a vagliare le sessioni chiuse, decidendo in prima persona cosa merita di essere promosso stabilmente.
+1. **Dual OS Cross-Platform (Windows & Linux Native):** Script `run.sh` con permessi di esecuzione, gestione segnali POSIX (`SIGTERM`/`SIGHUP`) per esecuzione continua come servizio `systemd` 24/7 su server Linux/Raspberry Pi.
+2. **Dynamic Privilege Escalation via Gate Interattivo:** Invece di bloccare alla cieca le azioni cross-sandbox o su file sensibili con `SecurityAccessDeniedError`, proporre un gate di approvazione speciale Telegram/CLI (`[✅ Consenti una volta] [❌ Nega]`).
+3. **Auto-Backup Pre-Modifica Gated:** Ogni file modificato a valle dell'approvazione di un gate viene salvato preventivamente in `.backups/` in modo completamente automatico prima di applicare la modifica.
+4. **Cloud Model Query ("Oracolo / Fast Cloud LLM"):** Tool per consultare un modello cloud ad alte prestazioni (es. Gemini 3.1 Flash-Lite) per compiti di ragionamento complessi, con prompt di sistema ottimizzato per bot-to-bot ("non sprecare token, sii conciso, stai rispondendo a un bot AI") e passaggio contesto tramite file/testo sintetico.
+5. **Protezione da Scrittura Prompt di Sistema:** Protezione esplicita in `SecurityGuard` per impedire la sovrascrittura di `identity.md`, `agent.md`, `instructions.md` e `subagent_directive.md` tramite i normali tool `write_file`.
+6. **Promozione Cosciente della Memoria (Cognitive Memory Consolidation):** Nel processo di consolidamento permanente, è l'agente stesso con il suo vero contesto (la sua identità `identity.md` e la sua memoria attuale `## Generale` / `## Lezioni Apprese`) a vagliare le sessioni chiuse, decidendo in prima persona cosa merita di essere promosso stabilmente.
 6. **Flotta Agenti Specialistici Avanzati:** Implementazione graduale di profili verticali dedicati (Architetto per blueprint e RFC, Coding per implementazione e refactoring, Archivista per documentazione e memoria semantica, Tracker per monitoraggio task e deadline).
 7. **Slot Pinning & Corsie di Inferenza Dedicate (Prefix & KV Cache Optimization):** Possibilità di assegnare a ciascun agente uno `slot_id` statico nel provider LLM locale (es. `llama.cpp` o `LM Studio` con continuous batching), separando la corsia hardware di inferenza dal `session_id` logico della chat. Permette di riciclare la KV cache del prompt di sistema e dei tool (`cache_prompt`) anche a fronte di comandi `/new_session`, abbattendo il TTFT (Time To First Token) a zero ed evitando il *cache thrashing* tra agenti concorrenti.
 

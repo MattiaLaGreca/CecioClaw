@@ -22,10 +22,11 @@ class CommandRouter:
     restart_callback: Optional[Callable] = None
     scheduler: Optional[Any] = None
 
-    def __init__(self, engine):
-        """
+    def __init__(self, engine: Any) -> None:
+        """Initialize CommandRouter bound to the engine.
+
         Args:
-            engine: Reference to the CecioEngine instance (for accessing current_agent, etc.)
+            engine: Reference to the CecioEngine instance.
         """
         self._engine = engine
         self._system_commands: Dict[str, SystemCommand] = {}
@@ -138,8 +139,24 @@ class CommandRouter:
         else:
             self._engine._print(text)
 
-    async def route(self, raw_text: str, dispatcher, memory_mgr, reply_callback=None) -> bool:
-        """Attempt to handle the input as a command or tool. Returns True if handled."""
+    async def route(
+        self,
+        raw_text: str,
+        dispatcher: Any,
+        memory_mgr: Any,
+        reply_callback: Optional[Any] = None,
+    ) -> bool:
+        """Attempt to handle the input as a system command or direct tool call.
+
+        Args:
+            raw_text: Raw input starting with '/' (e.g. '/agent', '/timer').
+            dispatcher: ToolDispatcher instance for tool execution.
+            memory_mgr: MemoryManager for turn context and sessions.
+            reply_callback: Optional async callback for returning responses.
+
+        Returns:
+            True if the input was handled as a command or tool, False otherwise.
+        """
         if not raw_text.startswith("/"):
             return False
 

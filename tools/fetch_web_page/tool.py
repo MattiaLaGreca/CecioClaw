@@ -93,12 +93,12 @@ class FetchWebPageTool(BaseTool):
             result["max_chars"] = max_chars
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
         """Execute web page fetching.
 
         Args:
             args: Dictionary containing 'url' and optional 'max_chars'.
-            agent_name: Name of the agent executing the tool.
+            agent_name: Name of the agent executing the tool. Defaults to "default".
 
         Returns:
             Extracted text content from the target web page or error message.

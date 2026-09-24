@@ -15,7 +15,14 @@ logger = logging.getLogger("cecioclaw.engine.llm")
 
 
 def normalize_endpoint(url: str) -> str:
-    """Ensure the base URL ends with /chat/completions."""
+    """Ensure the base URL ends with /chat/completions.
+
+    Args:
+        url: Raw base or endpoint URL.
+
+    Returns:
+        Normalized chat completions endpoint URL string.
+    """
     clean = url.strip().rstrip("/")
     if not clean.endswith("/chat/completions"):
         clean = f"{clean}/chat/completions"
@@ -24,9 +31,13 @@ def normalize_endpoint(url: str) -> str:
 
 def extract_thinking(text: str, reasoning_delta: str = "") -> Tuple[str, str]:
     """Extract clean content and reasoning content from text and/or reasoning delta.
-    
+
+    Args:
+        text: Raw generated text containing potential <think> tags.
+        reasoning_delta: Separate reasoning delta streamed from the provider.
+
     Returns:
-        Tuple[str, str]: (clean_content, reasoning_content)
+        Tuple of (clean_content, reasoning_content).
     """
     think_blocks = re.findall(r"<think>(.*?)</think>", text, flags=re.DOTALL)
     clean_text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
@@ -56,7 +67,12 @@ class LLMClient:
     
     _SENSITIVE_LOG_KEYS = {"api_key", "token", "password", "secret"}
     
-    def __init__(self, engine):
+    def __init__(self, engine: Any) -> None:
+        """Initialize LLMClient bound to the parent CecioEngine.
+
+        Args:
+            engine: The parent CecioEngine instance.
+        """
         self._engine = engine
         self._client: Optional[httpx.AsyncClient] = None
         self.partial_text: str = ""
@@ -659,11 +675,24 @@ class LLMClient:
     async def call_api(
         self,
         messages: List[Dict[str, Any]],
-        dispatcher,
+        dispatcher: Any,
         suppress_output: bool = False,
-        reply_callback=None,
+        reply_callback: Optional[Any] = None,
     ) -> Tuple[str, List[Dict[str, Any]], str]:
-        """Call the API with automatic failover to fallback_model if primary fails."""
+        """Call the API with automatic failover to fallback_model if primary fails.
+
+        Args:
+            messages: Formatted message payload for the LLM.
+            dispatcher: ToolDispatcher instance to retrieve available tool schemas.
+            suppress_output: Whether to suppress streaming tokens to stdout.
+            reply_callback: Optional async callback to stream or notify replies.
+
+        Returns:
+            Tuple of (clean_text, parsed_tool_calls, reasoning_content).
+
+        Raises:
+            LMStudioError: If primary and fallback models fail.
+        """
         p_cfg = self._engine.provider_config
         m_cfg = self._engine.model_config
         m_key = self._engine.model_key
@@ -745,11 +774,21 @@ class LLMClient:
     async def call_lmstudio(
         self,
         messages: List[Dict[str, Any]],
-        dispatcher,
+        dispatcher: Any,
         suppress_output: bool = False,
-        reply_callback=None,
+        reply_callback: Optional[Any] = None,
     ) -> Tuple[str, List[Dict[str, Any]], str]:
-        """Backward-compatible alias for call_api."""
+        """Backward-compatible alias for call_api.
+
+        Args:
+            messages: Formatted message payload for the LLM.
+            dispatcher: ToolDispatcher instance to retrieve available tool schemas.
+            suppress_output: Whether to suppress streaming tokens to stdout.
+            reply_callback: Optional async callback to stream or notify replies.
+
+        Returns:
+            Tuple of (clean_text, parsed_tool_calls, reasoning_content).
+        """
         return await self.call_api(
             messages,
             dispatcher,

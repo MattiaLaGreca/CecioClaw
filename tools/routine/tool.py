@@ -145,7 +145,15 @@ class RoutineTool(BaseTool):
         return {}
 
     async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
-        """Create or update a scheduled routine via BackgroundScheduler."""
+        """Create or update a scheduled routine via BackgroundScheduler.
+
+        Args:
+            args: Dictionary containing routine parameters ('id', 'nome', 'quando', etc.).
+            agent_name: Name of the agent owning or executing the routine. Defaults to "default".
+
+        Returns:
+            Confirmation or error message string.
+        """
         scheduler = BackgroundScheduler.get_instance()
         if not scheduler:
             return "❌ Scheduler di sistema non attivo o non disponibile."

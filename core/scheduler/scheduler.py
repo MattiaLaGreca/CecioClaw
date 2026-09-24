@@ -408,7 +408,19 @@ class BackgroundScheduler:
         routines_path: Optional[Path] = None,
         heartbeat_path: Optional[Path] = None,
         heartbeat_state_path: Optional[Path] = None,
-    ):
+    ) -> None:
+        """Initialize the BackgroundScheduler instance.
+
+        Args:
+            config: Optional system configuration store.
+            channel_manager: Optional ChannelManager instance for dispatching notifications.
+            storage_path: Optional path for persisting timers.
+            dispatcher: Optional ToolDispatcher for executing routines.
+            memory_mgr: Optional MemoryManager for recording causal traces.
+            routines_path: Optional path to routines.yaml.
+            heartbeat_path: Optional path to heartbeat.yaml.
+            heartbeat_state_path: Optional path to heartbeat state.
+        """
         self._config = config
         self._channel_manager = channel_manager
         self._dispatcher = dispatcher

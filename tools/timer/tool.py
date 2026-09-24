@@ -92,7 +92,15 @@ class TimerTool(BaseTool):
         return {"quando": text, "messaggio": "Promemoria", "canale": "auto"}
 
     async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
-        """Schedule a new deterministic timer via BackgroundScheduler."""
+        """Schedule a new deterministic timer via BackgroundScheduler.
+
+        Args:
+            args: Dictionary containing 'quando', 'messaggio', and optional 'canale'.
+            agent_name: Name of the agent creating the timer. Defaults to "default".
+
+        Returns:
+            Confirmation string with timer ID or error message.
+        """
         quando = str(args.get("quando", "")).strip()
         messaggio = str(args.get("messaggio", "")).strip()
         canale = str(args.get("canale", "auto")).strip().lower()

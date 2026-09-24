@@ -12,7 +12,12 @@ logger = logging.getLogger(__name__)
 class ChannelManager:
     """Manages registration, lifecycle and reload notifications for communication channels."""
 
-    def __init__(self, channels: Optional[List[BaseChannel]] = None):
+    def __init__(self, channels: Optional[List[BaseChannel]] = None) -> None:
+        """Initialize the ChannelManager with optional channels list.
+
+        Args:
+            channels: Optional list of BaseChannel instances to register immediately.
+        """
         self._channels: Dict[str, BaseChannel] = {}
         self._is_running = False
         if channels:

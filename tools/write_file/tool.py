@@ -192,8 +192,16 @@ class WriteFileTool(BaseTool):
             result["end_line"] = end_line
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
-        """Esegue la scrittura controllata del file con verifica sandbox e creazione cartelle."""
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+        """Esegue la scrittura controllata del file con verifica sandbox e creazione cartelle.
+
+        Args:
+            args: Argomenti strutturati contenenti 'path', 'content', e opzionali 'mode', 'start_line', 'end_line'.
+            agent_name: Nome dell'agente chiamante. Defaults to "default".
+
+        Returns:
+            Messaggio di conferma avvenuta scrittura o stringa di errore.
+        """
         path = str(args.get("path", "")).strip()
         if not path:
             return "❌ Specificare il percorso del file ('path')."

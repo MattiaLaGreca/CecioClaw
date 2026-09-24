@@ -19,13 +19,24 @@ class SessionWriter:
         "system": "[SYSTEM]",
     }
 
-    def __init__(self, agent: str, session_id: str, base_dir: Optional[Path] = None):
+    def __init__(self, agent: str, session_id: str, base_dir: Optional[Path] = None) -> None:
+        """Initialize SessionWriter for a given agent session.
+
+        Args:
+            agent: Name of the agent.
+            session_id: Unique identifier for the session.
+            base_dir: Optional base directory for sessions (defaults to Paths.sessions).
+        """
         self._agent = agent
         self._session_id = session_id
         self._base_dir = Path(base_dir) if base_dir is not None else Paths.sessions
 
     def append(self, entry: Dict[str, Any]) -> None:
-        """Append a session entry to both JSONL and Markdown files."""
+        """Append a session entry to both JSONL and Markdown files.
+
+        Args:
+            entry: Structured dictionary of the message/event to append.
+        """
         try:
             sess_dir = self._base_dir / self._agent
             sess_dir.mkdir(parents=True, exist_ok=True)

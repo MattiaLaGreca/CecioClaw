@@ -117,14 +117,20 @@ class SecurityGuard:
     @classmethod
     def check_safety(
         cls,
-        path: str | Path,
+        path: str | Path | None,
         *,
         base: Optional[Path] = None,
         agent_name: Optional[str] = None,
     ) -> tuple[bool, Optional[Path], Optional[str]]:
         """Esegue i controlli di sicurezza su un percorso.
-        
-        Ritorna una tupla: (is_safe, resolved_path, error_message).
+
+        Args:
+            path: Percorso da verificare.
+            base: Directory base per la risoluzione dei percorsi relativi (default: ROOT).
+            agent_name: Nome opzionale dell'agente per l'isolamento sandbox.
+
+        Returns:
+            Tupla (is_safe, resolved_path, error_message).
         """
         if path is None:
             return False, None, "Percorso non specificato (None)."
@@ -191,26 +197,47 @@ class SecurityGuard:
     @classmethod
     def is_safe(
         cls,
-        path: str | Path,
+        path: str | Path | None,
         *,
         base: Optional[Path] = None,
         agent_name: Optional[str] = None,
     ) -> bool:
-        """Verifica se il percorso è lecito, all'interno dei confini e non riservato."""
+        """Verifica se il percorso è lecito, all'interno dei confini e non riservato.
+
+        Args:
+            path: Percorso da verificare.
+            base: Directory base per la risoluzione dei percorsi relativi.
+            agent_name: Nome opzionale dell'agente per l'isolamento sandbox.
+
+        Returns:
+            True se il percorso è lecito, False altrimenti.
+        """
         safe, _, _ = cls.check_safety(path, base=base, agent_name=agent_name)
         return safe
 
     @classmethod
     def assert_safe(
         cls,
-        path: str | Path,
+        path: str | Path | None,
         *,
         base: Optional[Path] = None,
         agent_name: Optional[str] = None,
     ) -> Path:
-        """Risolve il percorso canonico se sicuro, altrimenti solleva SecurityAccessDeniedError."""
+        """Risolve il percorso canonico se sicuro, altrimenti solleva SecurityAccessDeniedError.
+
+        Args:
+            path: Percorso da validare.
+            base: Directory base per la risoluzione dei percorsi relativi.
+            agent_name: Nome opzionale dell'agente per l'isolamento sandbox.
+
+        Returns:
+            Path canonico risolto e verificato.
+
+        Raises:
+            SecurityAccessDeniedError: Se il percorso viola le policy di sicurezza.
+        """
         safe, resolved, err_msg = cls.check_safety(path, base=base, agent_name=agent_name)
-        if not safe:
+        if not safe or resolved is None:
             raise SecurityAccessDeniedError(err_msg or f"Accesso negato per il percorso '{path}'.")
         return resolved
 

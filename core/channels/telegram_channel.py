@@ -28,7 +28,15 @@ class TelegramChannel(BaseChannel):
         dispatcher: Optional[Any] = None,
         memory_mgr: Optional[Any] = None,
         debug_chat_id: Optional[str] = None,
-    ):
+    ) -> None:
+        """Initialize the TelegramChannel manager.
+
+        Args:
+            config_store: Optional ConfigStore or dictionary containing application configuration.
+            dispatcher: Optional ToolDispatcher for tool execution.
+            memory_mgr: Optional MemoryManager for session persistence.
+            debug_chat_id: Optional Telegram chat ID for system and debug notifications.
+        """
         self._config_store = config_store
         self._dispatcher = dispatcher
         self._memory_mgr = memory_mgr

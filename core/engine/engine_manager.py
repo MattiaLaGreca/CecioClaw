@@ -23,10 +23,11 @@ logger = getLogger("cecioclaw.engine")
 class CecioEngine:
     """Main engine for input processing and context management."""
     
-    def __init__(self, config: Optional[ConfigStore] = None, client_id: str = "cli", agent_name: Optional[str] = None):
+    def __init__(self, config: Optional[ConfigStore] = None, client_id: str = "cli", agent_name: Optional[str] = None, sessions_dir: Optional[Path] = None):
         """Initialize the engine."""
         self.client_id = client_id
         self.config = config or get_store()
+        self._sessions_dir = Path(sessions_dir) if sessions_dir is not None else None
 
         self.token_estimator = TokenEstimator()
         self.exact_context_tokens = 0
@@ -52,7 +53,7 @@ class CecioEngine:
         self._init_session_state()
 
         self._router = CommandRouter(self)
-        self._session_writer = SessionWriter(self.current_agent, self.session_id)
+        self._session_writer = SessionWriter(self.current_agent, self.session_id, base_dir=self._sessions_dir)
         self._context_builder = ContextBuilder(self)
         self._llm_client = LLMClient(self)
         self._executor = EngineExecutor(self)
@@ -191,55 +192,62 @@ class CecioEngine:
         self.estimated_context_tokens = 0
         logger.debug("Started new session %s", self.session_id)
 
-    async def startup_tasks(self, dispatcher, memory_mgr) -> None:
+    async def startup_tasks(self, dispatcher, memory_mgr) -> int:
         """Run startup background tasks like summarizing old sessions."""
-        do_summarize = self.agent_config.get("summarize_sessions_on_startup", False)
-        if isinstance(do_summarize, str):
-            do_summarize = do_summarize.lower() == "true"
-        else:
-            do_summarize = bool(do_summarize)
-            
-        if not do_summarize:
-            return
-            
-        sess_dir = Path("sessions") / self.current_agent
-        if not sess_dir.exists():
-            return
-            
-        files = list(sess_dir.glob("*.jsonl"))
-        
-        summarized_any = False
-        tool_registry_obj = dispatcher.get_tool_config("summarize_session")
-        
-        for file in files:
-            if file.stem == self.session_id:
-                continue
+        async with self._turn_lock:
+            do_summarize = self.agent_config.get("summarize_sessions_on_startup", False)
+            if isinstance(do_summarize, str):
+                do_summarize = do_summarize.lower() == "true"
+            else:
+                do_summarize = bool(do_summarize)
                 
-            try:
-                if tool_registry_obj:
-                    logger.info(f"Summarizing old session {file.stem} on startup...")
-                    import inspect
-                    if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                        summary_result = await tool_registry_obj.func({"session_id": file.stem}, self.current_agent)
-                    else:
-                        summary_result = await tool_registry_obj.func({"session_id": file.stem})
+            if not do_summarize:
+                return 0
+                
+            sess_dir = (self._sessions_dir / self.current_agent) if self._sessions_dir is not None else (Path("sessions") / self.current_agent)
+            if not sess_dir.exists():
+                return 0
+                
+            files = list(sess_dir.glob("*.jsonl"))
+            
+            summarized_count = 0
+            tool_registry_obj = dispatcher.get_tool_config("summarize_session")
+            
+            for file in files:
+                if file.stem == self.session_id:
+                    continue
+                if file.stem.startswith(("test_", "tmp_")):
+                    continue
+                    
+                try:
+                    if tool_registry_obj:
+                        logger.info(f"Summarizing old session {file.stem} on startup...")
+                        import inspect
+                        if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
+                            summary_result = await tool_registry_obj.func({"session_id": file.stem}, self.current_agent)
+                        else:
+                            summary_result = await tool_registry_obj.func({"session_id": file.stem})
 
-                    memory_mgr.append_session_summary(
-                        self.current_agent,
-                        file.stem,
-                        summary_result,
-                        max_rolling=3
-                    )
-                    file.replace(file.with_suffix(".jsonl.summarized"))
-                    logger.info(f"Summarized session {file.stem}")
-                    summarized_any = True
-                else:
-                    logger.debug(f"Skipping summary for {file.stem}: summarize_session tool not found.")
-            except Exception as e:
-                logger.error(f"Failed to summarize session {file.stem}: {e}")
-                
-        if summarized_any:
-            print()
+                        memory_mgr.append_session_summary(
+                            self.current_agent,
+                            file.stem,
+                            summary_result,
+                            max_rolling=3
+                        )
+                        try:
+                            file.replace(file.with_suffix(".jsonl.summarized"))
+                        except FileNotFoundError:
+                            pass
+                        logger.info(f"Summarized session {file.stem}")
+                        summarized_count += 1
+                    else:
+                        logger.debug(f"Skipping summary for {file.stem}: summarize_session tool not found.")
+                except Exception as e:
+                    logger.error(f"Failed to summarize session {file.stem}: {e}")
+                    
+            if summarized_count > 0:
+                print()
+            return summarized_count
 
     @staticmethod
     def _normalize_agent_config(agent_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -249,8 +257,6 @@ class CecioEngine:
             
         if "working_dir" in raw and "working_directory" not in raw:
             raw["working_directory"] = raw.pop("working_dir")
-        if "shared_dirs" in raw and "shared_directories" not in raw:
-            raw["shared_directories"] = raw.pop("shared_dirs")
         return raw
 
     def _print(self, *args, **kwargs):
@@ -404,7 +410,7 @@ class CecioEngine:
         self._session_writer.append(entry)
 
     def _update_session_writer(self, agent: str, session_id: str) -> None:
-        self._session_writer = SessionWriter(agent, session_id)
+        self._session_writer = SessionWriter(agent, session_id, base_dir=self._sessions_dir)
 
     async def close(self) -> None:
         """Close engine resources including persistent HTTP client."""

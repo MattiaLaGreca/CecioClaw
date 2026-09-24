@@ -2,10 +2,9 @@
 
 import json
 from pathlib import Path
-from typing import Dict, Any
-
-
+from typing import Dict, Any, Optional
 import logging
+from core.common import Paths
 
 logger = logging.getLogger("cecioclaw.engine.session")
 
@@ -20,14 +19,15 @@ class SessionWriter:
         "system": "[SYSTEM]",
     }
 
-    def __init__(self, agent: str, session_id: str):
+    def __init__(self, agent: str, session_id: str, base_dir: Optional[Path] = None):
         self._agent = agent
         self._session_id = session_id
+        self._base_dir = Path(base_dir) if base_dir is not None else Paths.sessions
 
     def append(self, entry: Dict[str, Any]) -> None:
         """Append a session entry to both JSONL and Markdown files."""
         try:
-            sess_dir = Path("sessions") / self._agent
+            sess_dir = self._base_dir / self._agent
             sess_dir.mkdir(parents=True, exist_ok=True)
 
             jsonl_path = sess_dir / f"{self._session_id}.jsonl"

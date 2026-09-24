@@ -10,12 +10,10 @@ import sys
 from pathlib import Path
 import inspect
 
-# Add the finanza directory to path for internal imports
-_finanza_dir = Path(__file__).parent
-if str(_finanza_dir) not in sys.path:
-    sys.path.insert(0, str(_finanza_dir))
-
-from finance_tracker import FinanceTracker
+try:
+    from .finance_tracker import FinanceTracker
+except ImportError:
+    from tools.finanza.finance_tracker import FinanceTracker
 from core.dispatcher.base_tool import BaseTool
 
 logger = getLogger("cecioclaw.tools.finanza")

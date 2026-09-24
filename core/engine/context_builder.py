@@ -26,9 +26,9 @@ class ContextBuilder:
         elif not load_optional_context:
             load_optional_context = []
             
-        shared_directories = agent_config.get("shared_directories", []) or []
-        if isinstance(shared_directories, str):
-            shared_directories = [shared_directories]
+        shared_dirs = agent_config.get("shared_dirs") or agent_config.get("shared_directories") or []
+        if isinstance(shared_dirs, str):
+            shared_dirs = [shared_dirs]
 
         try:
             parts: List[str] = []
@@ -71,7 +71,7 @@ class ContextBuilder:
                         logger.warning(f"Failed to read {filename}: {e}")
                         
             # 5. Shared directories
-            for sd in shared_directories:
+            for sd in shared_dirs:
                 sd_path = Path(sd)
                 if sd_path.exists() and sd_path.is_dir():
                     for file_path in sorted(sd_path.iterdir()):

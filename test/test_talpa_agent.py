@@ -202,7 +202,7 @@ async def test_talpa_cli_agent_switch():
     assert engine.model_name == "Qwen3.6-35b-general"
     assert engine.fallback_model_key == "Google/Gemini"
     assert engine.agent_config.get("working_directory") == "agents/TalpaBot"
-    assert engine.agent_config.get("shared_directories") == ["main_workspace/ResearchResults"]
+    assert (engine.agent_config.get("shared_dirs") or engine.agent_config.get("shared_directories")) == ["main_workspace/ResearchResults"]
 
     # Verifica messaggio di conferma output
     assert any("🎯 Focus on agent: TalpaBot" in out for out in outputs)

@@ -28,9 +28,9 @@ from core.engine.commands import SystemCommand
 # =====================================================================
 
 @pytest.mark.asyncio
-async def test_engine_abort_active_turn():
+async def test_engine_abort_active_turn(tmp_path):
     """Verify that an active turn can be aborted promptly and releases _turn_lock."""
-    engine = CecioEngine()
+    engine = CecioEngine(sessions_dir=tmp_path)
     started_event = asyncio.Event()
 
     async def slow_process(*args, **kwargs):
@@ -73,9 +73,9 @@ async def test_engine_abort_active_turn():
 
 
 @pytest.mark.asyncio
-async def test_engine_abort_idle_returns_false():
+async def test_engine_abort_idle_returns_false(tmp_path):
     """Verify that abort_current_turn on an idle engine returns False without error."""
-    engine = CecioEngine()
+    engine = CecioEngine(sessions_dir=tmp_path)
     assert engine._current_task is None
     assert not engine._turn_lock.locked()
 
@@ -91,7 +91,7 @@ async def test_engine_abort_idle_returns_false():
 # =====================================================================
 
 @pytest.mark.asyncio
-async def test_telegram_channel_stop_active_turn():
+async def test_telegram_channel_stop_active_turn(tmp_path):
     """Verify TelegramChannel intercepts /stop before lock and aborts active turn."""
     mock_store = MagicMock(spec=ConfigStore)
     mock_store.get_dict.return_value = {
@@ -100,7 +100,7 @@ async def test_telegram_channel_stop_active_turn():
     }
 
     tg_channel = TelegramChannel(config_store=mock_store)
-    mock_engine = CecioEngine(config=mock_store, client_id="tg_99999")
+    mock_engine = CecioEngine(config=mock_store, client_id="tg_99999", sessions_dir=tmp_path)
     bound_engines = {"99999": mock_engine}
 
     msg_handler, _ = tg_channel._create_handlers("BradiBot", bound_engines)
@@ -157,7 +157,7 @@ async def test_telegram_channel_stop_active_turn():
 
 
 @pytest.mark.asyncio
-async def test_telegram_channel_stop_idle_chat():
+async def test_telegram_channel_stop_idle_chat(tmp_path):
     """Verify /stop on an idle chat returns informational message."""
     mock_store = MagicMock(spec=ConfigStore)
     mock_store.get_dict.return_value = {
@@ -166,7 +166,7 @@ async def test_telegram_channel_stop_idle_chat():
     }
 
     tg_channel = TelegramChannel(config_store=mock_store)
-    mock_engine = CecioEngine(config=mock_store, client_id="tg_99999")
+    mock_engine = CecioEngine(config=mock_store, client_id="tg_99999", sessions_dir=tmp_path)
     bound_engines = {"99999": mock_engine}
 
     msg_handler, _ = tg_channel._create_handlers("BradiBot", bound_engines)
@@ -193,7 +193,7 @@ async def test_telegram_channel_stop_idle_chat():
 
 
 @pytest.mark.asyncio
-async def test_telegram_channel_stop_aliases_and_mentions():
+async def test_telegram_channel_stop_aliases_and_mentions(tmp_path):
     """Verify /abort, /annulla, and /stop@bot_username work equivalently."""
     mock_store = MagicMock(spec=ConfigStore)
     mock_store.get_dict.return_value = {
@@ -202,7 +202,7 @@ async def test_telegram_channel_stop_aliases_and_mentions():
     }
 
     tg_channel = TelegramChannel(config_store=mock_store)
-    mock_engine = CecioEngine(config=mock_store, client_id="tg_99999")
+    mock_engine = CecioEngine(config=mock_store, client_id="tg_99999", sessions_dir=tmp_path)
     bound_engines = {"99999": mock_engine}
 
     msg_handler, _ = tg_channel._create_handlers("BradiBot", bound_engines)
@@ -234,9 +234,9 @@ async def test_telegram_channel_stop_aliases_and_mentions():
 @pytest.mark.asyncio
 async def test_memory_integrity_with_partial_content(tmp_path):
     """Verify that cancellation during streaming preserves partial output marked with [Interrotto dall'utente]."""
-    engine = CecioEngine()
+    engine = CecioEngine(sessions_dir=tmp_path)
     engine.session_id = f"test_abort_{int(asyncio.get_running_loop().time() * 1000)}"
-    sess_dir = Path("sessions") / engine.current_agent
+    sess_dir = tmp_path / engine.current_agent
     sess_dir.mkdir(parents=True, exist_ok=True)
     engine._update_session_writer(engine.current_agent, engine.session_id)
 
@@ -275,9 +275,9 @@ async def test_memory_integrity_with_partial_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_memory_integrity_without_partial_content():
+async def test_memory_integrity_without_partial_content(tmp_path):
     """Verify that cancellation before any streaming tokens records [Interrotto dall'utente]."""
-    engine = CecioEngine()
+    engine = CecioEngine(sessions_dir=tmp_path)
 
     async def mock_instant_abort(*args, **kwargs):
         engine._llm_client.partial_text = ""
@@ -433,9 +433,9 @@ async def test_cli_channel_stop_between_turns():
 # =====================================================================
 
 @pytest.mark.asyncio
-async def test_command_router_stop_registered():
+async def test_command_router_stop_registered(tmp_path):
     """Verify /stop, /abort, and /annulla are registered system commands."""
-    engine = CecioEngine()
+    engine = CecioEngine(sessions_dir=tmp_path)
     router = engine._router
 
     sys_cmds = {cmd.name: cmd for cmd in router.get_system_commands()}
@@ -459,9 +459,9 @@ async def test_command_router_stop_registered():
     await engine.close()
 
 
-def test_telegram_channel_build_bot_commands_includes_stop():
+def test_telegram_channel_build_bot_commands_includes_stop(tmp_path):
     """Verify TelegramChannel.build_bot_commands includes /stop command."""
-    engine = CecioEngine()
+    engine = CecioEngine(sessions_dir=tmp_path)
     tg_channel = TelegramChannel()
 
     commands = tg_channel.build_bot_commands(engine, engine.current_agent)

@@ -119,11 +119,13 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 5: Consolidamento, Rifinitura & Clean-up Generale
 *Obiettivo: Bonificare il debito tecnico accumulato, rimuovere codice obsoleto e consolidare test e documentazione.*
 
-- [ ] **M5.1 — Audit di Coerenza & Rimozione Codice Dead/Legacy**
-  - Identificazione ed eliminazione sistematica di fallback temporanei, shims di retrocompatibilità superati (es. unificazione canonica `shared_dirs` vs `shared_directories`), funzioni e moduli non più referenziati.
-  - Bonifica di `sys.path.insert(0, str(_finanza_dir))` in `tools/finanza/tool.py` convertendolo in import relativo/canonico per evitare collisioni su namespace globali.
-  - Raffinamento RBAC per bottoni Telegram (vincolo allo `user_id` del richiedente in gruppi) e bonifica all'avvio di pulsanti approvazione orfani da shutdown imprevisto.
-  - Bonifica di log ridondanti, residui di debug e file temporanei nel repository.
+- [x] **M5.1 — Audit di Coerenza & Rimozione Codice Dead/Legacy**
+  - Identificazione ed eliminazione sistematica di fallback temporanei e shims (unificazione canonica `shared_dirs` vs `shared_directories`).
+  - Bonifica di `sys.path.insert(0, str(_finanza_dir))` in `tools/finanza/tool.py` con import relativi e resilience package.
+  - Protezione sessioni di produzione da test (`test_async_abort.py` su `tmp_path`, `SessionWriter(base_dir=...)` e sanitizzazione `startup_tasks`).
+  - Avvio immediato Telegram (< 1s) con polling non bloccante e `startup_tasks` in background asincrono per non perdere mai messaggi.
+  - Canale/Chat di debug Telegram (`debug_chat_id`) con notifiche automatiche di sistema (avvio 🚀, avanzamento ⏳, completamento ✅).
+  - Raffinamento RBAC per bottoni Telegram (vincolo allo `user_id` del richiedente) e gestione sicura con alert di pulsanti orfani post-riavvio.
 - [ ] **M5.2 — Standardizzazione Stile, Type Hinting & Docstring**
   - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` e script di supporto.
 - [ ] **M5.3 — End-to-End Test Suite & Hardening della CI/Test Runner**
@@ -142,5 +144,6 @@ Idee e miglioramenti tracciati per le evoluzioni successive:
 4. **Protezione da Scrittura Prompt di Sistema:** Protezione esplicita in `SecurityGuard` per impedire la sovrascrittura di `identity.md`, `agent.md`, `instructions.md` e `subagent_directive.md` tramite i normali tool `write_file`.
 5. **Promozione Cosciente della Memoria (Cognitive Memory Consolidation):** Nel processo di consolidamento permanente, è l'agente stesso con il suo vero contesto (la sua identità `identity.md` e la sua memoria attuale `## Generale` / `## Lezioni Apprese`) a vagliare le sessioni chiuse, decidendo in prima persona cosa merita di essere promosso stabilmente.
 6. **Flotta Agenti Specialistici Avanzati:** Implementazione graduale di profili verticali dedicati (Architetto per blueprint e RFC, Coding per implementazione e refactoring, Archivista per documentazione e memoria semantica, Tracker per monitoraggio task e deadline).
+7. **Slot Pinning & Corsie di Inferenza Dedicate (Prefix & KV Cache Optimization):** Possibilità di assegnare a ciascun agente uno `slot_id` statico nel provider LLM locale (es. `llama.cpp` o `LM Studio` con continuous batching), separando la corsia hardware di inferenza dal `session_id` logico della chat. Permette di riciclare la KV cache del prompt di sistema e dei tool (`cache_prompt`) anche a fronte di comandi `/new_session`, abbattendo il TTFT (Time To First Token) a zero ed evitando il *cache thrashing* tra agenti concorrenti.
 
 

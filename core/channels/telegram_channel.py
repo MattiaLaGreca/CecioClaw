@@ -1,16 +1,20 @@
-"""Multi-agent Telegram channel integration for CecioClaw."""
-
 import asyncio
 import html
 import json
 import logging
 import re
+import time
 import uuid
 from typing import Any, Dict, List, Optional, Set
 
 from core.channels.base_channel import BaseChannel
 from core.common import Paths
 from core.engine import CecioEngine, CommandRouter
+
+try:
+    from telegram.constants import ParseMode
+except ImportError:
+    ParseMode = None
 
 logger = logging.getLogger(__name__)
 
@@ -23,22 +27,108 @@ class TelegramChannel(BaseChannel):
         config_store: Optional[Any] = None,
         dispatcher: Optional[Any] = None,
         memory_mgr: Optional[Any] = None,
+        debug_chat_id: Optional[str] = None,
     ):
         self._config_store = config_store
         self._dispatcher = dispatcher
         self._memory_mgr = memory_mgr
+        self._debug_chat_id = str(debug_chat_id) if debug_chat_id is not None else None
 
         self._telegram_apps: List[Any] = []
         self._telegram_apps_dict: Dict[str, Any] = {}
         self._telegram_engines_registry: List[CecioEngine] = []
         self._bound_engines_by_agent: Dict[str, Dict[str, CecioEngine]] = {}
         self._startup_completed_agents: Set[str] = set()
+        self._startup_tasks_in_progress: Set[str] = set()
+        self._background_tasks: Set[asyncio.Task] = set()
 
         self.pending_approvals: Dict[str, asyncio.Future[bool]] = {}
         self._pending_approval_meta: Dict[str, Dict[str, Any]] = {}
 
         self._scheduler: Optional[Any] = None
         self._is_running = False
+
+    def get_debug_chat_id(self) -> Optional[str]:
+        """Retrieve configured debug_chat_id from explicit setting or config."""
+        if self._debug_chat_id:
+            return self._debug_chat_id
+        if not self._config_store:
+            return None
+        # 1. Check channels.telegram.debug_chat_id / telegram_debug_chat_id / global
+        cid = (
+            self._config_store.get("channels.telegram.debug_chat_id")
+            or self._config_store.get("channels.telegram.telegram_debug_chat_id")
+            or self._config_store.get("global.debug_chat_id")
+            or self._config_store.get("global.telegram_debug_chat_id")
+        )
+        if cid:
+            return str(cid)
+        # 2. Check each agent in config
+        agents_cfg = self._config_store.get_dict("agents") or {}
+        for agent_name, agent_cfg in agents_cfg.items():
+            cid = agent_cfg.get("debug_chat_id") or agent_cfg.get("telegram_debug_chat_id")
+            if cid:
+                return str(cid)
+        return None
+
+    async def send_debug_notification(self, text: str, parse_mode: Any = None) -> bool:
+        """Send a system/debug notification message to the configured debug_chat_id."""
+        debug_chat_id = self.get_debug_chat_id()
+        if not debug_chat_id:
+            logger.debug("No debug_chat_id configured, skipping debug notification.")
+            return False
+
+        if not self._telegram_apps:
+            logger.debug("No active Telegram apps available to send debug notification.")
+            return False
+
+        if parse_mode is None and ParseMode is not None:
+            parse_mode = ParseMode.HTML
+
+        app = self._telegram_apps[0]
+        try:
+            kwargs = {"chat_id": debug_chat_id, "text": text}
+            if parse_mode is not None:
+                kwargs["parse_mode"] = parse_mode
+            await app.bot.send_message(**kwargs)
+            return True
+        except Exception as e:
+            logger.error("Failed to send debug notification to %s: %s", debug_chat_id, e)
+            return False
+
+    async def _run_startup_tasks_for_agent(self, agent_name: str, engine: CecioEngine) -> None:
+        """Run startup tasks for an agent in background with debug notifications."""
+        try:
+            if not (self._dispatcher and self._memory_mgr):
+                self._startup_completed_agents.add(agent_name)
+                return
+
+            do_summarize = engine.agent_config.get("summarize_sessions_on_startup", False)
+            if isinstance(do_summarize, str):
+                do_summarize = do_summarize.lower() == "true"
+            else:
+                do_summarize = bool(do_summarize)
+
+            if do_summarize:
+                await self.send_debug_notification(
+                    f"⏳ <b>Avvio riassunto sessioni pregresse</b> per l'agente <code>{html.escape(agent_name)}</code>..."
+                )
+
+            count = await engine.startup_tasks(self._dispatcher, self._memory_mgr)
+            self._startup_completed_agents.add(agent_name)
+
+            if do_summarize:
+                await self.send_debug_notification(
+                    f"✅ <b>Riassunto sessioni completato</b> per <code>{html.escape(agent_name)}</code>.\n"
+                    f"Sessioni compattate: <b>{count}</b>"
+                )
+        except Exception as e:
+            logger.error("Error running background startup tasks for %s: %s", agent_name, e)
+            await self.send_debug_notification(
+                f"⚠️ <b>Errore nei task di avvio</b> per <code>{html.escape(agent_name)}</code>: {html.escape(str(e))}"
+            )
+        finally:
+            self._startup_tasks_in_progress.discard(agent_name)
 
     def set_scheduler(self, scheduler: Any) -> None:
         """Set the scheduler instance for timer callbacks."""
@@ -162,10 +252,20 @@ class TelegramChannel(BaseChannel):
         tool_name: str,
         tool_args: dict,
         timeout: float = 120.0,
+        user_id: Optional[str] = None,
     ) -> bool:
         """Send inline approval request and await user decision or timeout."""
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         from telegram.constants import ParseMode
+
+        if user_id is None:
+            raw_uid = None
+            if hasattr(message, "from_user") and message.from_user:
+                raw_uid = getattr(message.from_user, "id", None)
+            elif hasattr(message, "effective_user") and message.effective_user:
+                raw_uid = getattr(message.effective_user, "id", None)
+            if isinstance(raw_uid, (int, str)):
+                user_id = str(raw_uid)
 
         approval_id = uuid.uuid4().hex[:8]
         loop = asyncio.get_running_loop()
@@ -219,6 +319,8 @@ class TelegramChannel(BaseChannel):
         self._pending_approval_meta[approval_id] = {
             "tool_name": tool_name,
             "chat_id": str(chat_id),
+            "user_id": str(user_id) if user_id is not None else None,
+            "timestamp": time.time(),
             "sent_msg": sent_msg,
         }
 
@@ -347,10 +449,13 @@ class TelegramChannel(BaseChannel):
                     client_id=f"tg_{primary_id}",
                     agent_name=bound_agent_name,
                 )
-                if bound_agent_name not in self._startup_completed_agents:
-                    if self._dispatcher and self._memory_mgr:
-                        await tg_eng.startup_tasks(self._dispatcher, self._memory_mgr)
-                    self._startup_completed_agents.add(bound_agent_name)
+                if bound_agent_name not in self._startup_completed_agents and bound_agent_name not in self._startup_tasks_in_progress:
+                    self._startup_tasks_in_progress.add(bound_agent_name)
+                    bg_task = asyncio.create_task(
+                        self._run_startup_tasks_for_agent(bound_agent_name, tg_eng)
+                    )
+                    self._background_tasks.add(bg_task)
+                    bg_task.add_done_callback(self._background_tasks.discard)
                 bound_engines[primary_id] = tg_eng
                 self._telegram_engines_registry.append(tg_eng)
 
@@ -379,7 +484,7 @@ class TelegramChannel(BaseChannel):
                     logger.error("Failed to send Telegram reply: %s", e)
 
             async def tg_gate_callback(tool_name: str, tool_args: dict) -> bool:
-                return await self.request_tool_approval(message, chat_id, tool_name, tool_args)
+                return await self.request_tool_approval(message, chat_id, tool_name, tool_args, user_id=user_id)
 
             cmd_word = text.strip().split()[0].split("@")[0].lower()
             if cmd_word in ("/stop", "/abort", "/annulla"):
@@ -434,49 +539,67 @@ class TelegramChannel(BaseChannel):
             query = update.callback_query
             if not query or not query.data:
                 return
+
+            if query.data.startswith("gate_approve_") or query.data.startswith("gate_deny_"):
+                is_approve = query.data.startswith("gate_approve_")
+                approval_id = query.data.split("gate_approve_" if is_approve else "gate_deny_")[1]
+
+                fut = self.pending_approvals.get(approval_id)
+                if approval_id not in self.pending_approvals or fut is None or fut.done():
+                    await query.answer("⚠️ Richiesta scaduta o non più valida.", show_alert=True)
+                    try:
+                        await query.edit_message_text(
+                            "⚠️ <b>Richiesta scaduta o annullata dal riavvio.</b>",
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        pass
+                    return
+
+                meta = self._pending_approval_meta.get(approval_id, {})
+                requester_id = meta.get("user_id")
+
+                raw_from_uid = getattr(query.from_user, "id", None) if query.from_user else None
+                from_user_id = str(raw_from_uid) if isinstance(raw_from_uid, (int, str)) else None
+                raw_username = getattr(query.from_user, "username", None) if query.from_user else None
+                from_username = str(raw_username) if isinstance(raw_username, str) else None
+
+                current_config = (
+                    self._config_store.get_dict(f"agents.{bound_agent_name}")
+                    if self._config_store
+                    else {}
+                ) or {}
+                allowed_users = [str(u) for u in current_config.get("telegram_allowed_users", [])]
+                is_allowed_user = (from_user_id in allowed_users) or (from_username and from_username in allowed_users)
+
+                if requester_id is not None and from_user_id is not None:
+                    if str(from_user_id) != str(requester_id) and not is_allowed_user:
+                        await query.answer("⛔ Non sei autorizzato ad interagire con questa richiesta.", show_alert=True)
+                        return
+
+                tool_name = meta.get("tool_name", "tool")
+                fut.set_result(is_approve)
+                await query.answer()
+
+                safe_name = html.escape(tool_name)
+                action_text = "approvato" if is_approve else "rifiutato"
+                icon = "✅" if is_approve else "❌"
+                try:
+                    await query.edit_message_text(
+                        f"{icon} <b>Tool '{safe_name}' {action_text} dall'utente.</b>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception as e:
+                    logger.debug("Failed to edit gate message with HTML: %s", e)
+                    try:
+                        await query.edit_message_text(f"{icon} Tool '{tool_name}' {action_text} dall'utente.")
+                    except Exception:
+                        pass
+                return
+
             await query.answer()
 
-            if query.data.startswith("gate_approve_"):
-                approval_id = query.data.split("gate_approve_")[1]
-                meta = self._pending_approval_meta.get(approval_id, {})
-                tool_name = meta.get("tool_name", "tool")
-                fut = self.pending_approvals.get(approval_id)
-                if fut and not fut.done():
-                    fut.set_result(True)
-                safe_name = html.escape(tool_name)
-                try:
-                    await query.edit_message_text(
-                        f"✅ <b>Tool '{safe_name}' approvato dall'utente.</b>",
-                        parse_mode=ParseMode.HTML,
-                    )
-                except Exception as e:
-                    logger.debug("Failed to edit approved gate message with HTML: %s", e)
-                    try:
-                        await query.edit_message_text(f"✅ Tool '{tool_name}' approvato dall'utente.")
-                    except Exception:
-                        pass
-
-            elif query.data.startswith("gate_deny_"):
-                approval_id = query.data.split("gate_deny_")[1]
-                meta = self._pending_approval_meta.get(approval_id, {})
-                tool_name = meta.get("tool_name", "tool")
-                fut = self.pending_approvals.get(approval_id)
-                if fut and not fut.done():
-                    fut.set_result(False)
-                safe_name = html.escape(tool_name)
-                try:
-                    await query.edit_message_text(
-                        f"❌ <b>Tool '{safe_name}' rifiutato dall'utente.</b>",
-                        parse_mode=ParseMode.HTML,
-                    )
-                except Exception as e:
-                    logger.debug("Failed to edit denied gate message with HTML: %s", e)
-                    try:
-                        await query.edit_message_text(f"❌ Tool '{tool_name}' rifiutato dall'utente.")
-                    except Exception:
-                        pass
-
-            elif query.data.startswith("restart_confirm_"):
+            if query.data.startswith("restart_confirm_"):
                 target_chat_id = query.data.split("restart_confirm_")[1]
                 try:
                     await query.edit_message_text(
@@ -752,10 +875,6 @@ class TelegramChannel(BaseChannel):
             for u_str in all_allowed_entities:
                 logger.debug("Pre-initializing engine instance for Telegram entity %s on %s", u_str, agent_name)
                 tg_eng = CecioEngine(config=self._config_store, client_id=f"tg_{u_str}", agent_name=agent_name)
-                if agent_name not in self._startup_completed_agents:
-                    if self._dispatcher and self._memory_mgr:
-                        await tg_eng.startup_tasks(self._dispatcher, self._memory_mgr)
-                    self._startup_completed_agents.add(agent_name)
                 tg_engines[u_str] = tg_eng
                 self._telegram_engines_registry.append(tg_eng)
 
@@ -789,9 +908,25 @@ class TelegramChannel(BaseChannel):
             await telegram_app.updater.start_polling()
             logger.info("Telegram Bot started for agent: %s with %d commands", agent_name, len(commands))
 
+            # Spawn non-blocking background task for agent startup tasks
+            if agent_name not in self._startup_completed_agents and agent_name not in self._startup_tasks_in_progress:
+                self._startup_tasks_in_progress.add(agent_name)
+                bg_task = asyncio.create_task(
+                    self._run_startup_tasks_for_agent(agent_name, primary_eng)
+                )
+                self._background_tasks.add(bg_task)
+                bg_task.add_done_callback(self._background_tasks.discard)
+
         if active_tokens:
             self._is_running = True
             await self._send_restart_notification_if_needed()
+            active_agents = list(self._telegram_apps_dict.keys())
+            names_str = ", ".join(active_agents) if active_agents else "Nessuno"
+            await self.send_debug_notification(
+                f"🚀 <b>CecioClaw Online</b>\n"
+                f"Tutti i bot Telegram sono avviati e pronti.\n"
+                f"<b>Agenti attivi:</b> {html.escape(names_str)}"
+            )
         else:
             logger.info("No active Telegram bots configured")
 
@@ -799,6 +934,12 @@ class TelegramChannel(BaseChannel):
         """Stop all Telegram bot applications and clean up engine instances."""
         self._is_running = False
         logger.info("Stopping Telegram channel...")
+
+        for task in list(self._background_tasks):
+            if not task.done():
+                task.cancel()
+        self._background_tasks.clear()
+        self._startup_tasks_in_progress.clear()
 
         await self.cancel_pending_approvals()
 

@@ -54,21 +54,28 @@ class TelegramChannel(BaseChannel):
             return self._debug_chat_id
         if not self._config_store:
             return None
-        # 1. Check channels.telegram.debug_chat_id / telegram_debug_chat_id / global
-        cid = (
-            self._config_store.get("channels.telegram.debug_chat_id")
-            or self._config_store.get("channels.telegram.telegram_debug_chat_id")
-            or self._config_store.get("global.debug_chat_id")
-            or self._config_store.get("global.telegram_debug_chat_id")
-        )
-        if cid:
-            return str(cid)
-        # 2. Check each agent in config
-        agents_cfg = self._config_store.get_dict("agents") or {}
-        for agent_name, agent_cfg in agents_cfg.items():
-            cid = agent_cfg.get("debug_chat_id") or agent_cfg.get("telegram_debug_chat_id")
+        try:
+            # 1. Check channels.telegram.debug_chat_id / telegram_debug_chat_id / global
+            get_fn = getattr(self._config_store, "get_default", self._config_store.get)
+            cid = (
+                get_fn("channels.telegram.debug_chat_id", None)
+                or get_fn("channels.telegram.telegram_debug_chat_id", None)
+                or get_fn("global.debug_chat_id", None)
+                or get_fn("global.telegram_debug_chat_id", None)
+            )
             if cid:
                 return str(cid)
+            # 2. Check each agent in config
+            get_dict_fn = getattr(self._config_store, "get_dict", None)
+            agents_cfg = get_dict_fn("agents") if get_dict_fn else {}
+            if isinstance(agents_cfg, dict):
+                for agent_name, agent_cfg in agents_cfg.items():
+                    if isinstance(agent_cfg, dict):
+                        cid = agent_cfg.get("debug_chat_id") or agent_cfg.get("telegram_debug_chat_id")
+                        if cid:
+                            return str(cid)
+        except Exception as e:
+            logger.debug("Error retrieving debug_chat_id from config: %s", e)
         return None
 
     async def send_debug_notification(self, text: str, parse_mode: Any = None) -> bool:

@@ -73,12 +73,9 @@ class CLIChannel(BaseChannel):
         if self._engine is None:
             self._engine = CecioEngine(config=self._config_store)
 
-        # Run startup tasks if components are provided
+        # Run startup tasks non-blocking in background
         if self._dispatcher is not None and self._memory_mgr is not None:
-            try:
-                await self._engine.startup_tasks(self._dispatcher, self._memory_mgr)
-            except Exception as e:
-                logger.error("Error during CLI engine startup tasks: %s", e)
+            asyncio.create_task(self._engine.startup_tasks(self._dispatcher, self._memory_mgr))
 
         if self._print_banner:
             print("\n" + "=" * 25)

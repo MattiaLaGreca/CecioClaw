@@ -246,6 +246,7 @@ def test_debug_chat_id_resolution():
     """Verify get_debug_chat_id resolves from channel config, global config, and agent config."""
     # 1. Channel level
     mock_store1 = MagicMock(spec=ConfigStore)
+    mock_store1.get_default.side_effect = lambda k, d=None: "-100200300" if k == "channels.telegram.debug_chat_id" else d
     mock_store1.get.side_effect = lambda k: "-100200300" if k == "channels.telegram.debug_chat_id" else None
     mock_store1.get_dict.return_value = {}
     tg1 = TelegramChannel(config_store=mock_store1)
@@ -253,6 +254,7 @@ def test_debug_chat_id_resolution():
 
     # 2. Global level
     mock_store2 = MagicMock(spec=ConfigStore)
+    mock_store2.get_default.side_effect = lambda k, d=None: "-100999" if k == "global.debug_chat_id" else d
     mock_store2.get.side_effect = lambda k: "-100999" if k == "global.debug_chat_id" else None
     mock_store2.get_dict.return_value = {}
     tg2 = TelegramChannel(config_store=mock_store2)
@@ -260,6 +262,7 @@ def test_debug_chat_id_resolution():
 
     # 3. Agent level
     mock_store3 = MagicMock(spec=ConfigStore)
+    mock_store3.get_default.return_value = None
     mock_store3.get.return_value = None
     mock_store3.get_dict.return_value = {
         "BradiBot": {"debug_chat_id": "-100888"}
@@ -434,3 +437,34 @@ async def test_button_callback_rbac_unauthorized_user_blocked():
     auth_update.callback_query.answer.assert_called_once_with()
     auth_update.callback_query.edit_message_text.assert_called_once()
     assert "approvato dall'utente" in auth_update.callback_query.edit_message_text.call_args[0][0]
+
+
+# =====================================================================
+# 7. Integration: All Tools Loaded & Real ConfigStore Resilience
+# =====================================================================
+
+@pytest.mark.asyncio
+async def test_dispatcher_dynamic_loading_all_12_tools_including_finanza():
+    """Verify tool_loader dynamically loads all 12 tools without circular import errors."""
+    from core.dispatcher.dispatcher import ToolDispatcher
+    d = ToolDispatcher()
+    await d.load_tools()
+
+    expected_tools = [
+        "cerca_memoria", "delega", "fetch_web_page", "finanza", "heartbeat",
+        "list_directory", "read_file", "routine", "summarize_session",
+        "timer", "web_search", "write_file"
+    ]
+    for tool_name in expected_tools:
+        assert tool_name in d.tools_registry, f"Tool '{tool_name}' missing from tools_registry"
+    assert len(d.tools_registry) >= 12
+
+
+def test_debug_chat_id_real_config_store_no_fatal_exception():
+    """Verify get_debug_chat_id with real ConfigStore never raises ConfigKeyError even if keys are absent."""
+    real_store = ConfigStore(Paths.config, Paths.config_template)
+    tg = TelegramChannel(config_store=real_store)
+    # Must return None or configured value without raising ConfigKeyError
+    chat_id = tg.get_debug_chat_id()
+    assert chat_id is None or isinstance(chat_id, str)
+

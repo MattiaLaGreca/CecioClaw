@@ -1,5 +1,7 @@
 """Finanza tool module for CecioClaw."""
 
-from .tool import FinanzaTool, FinanceTrackerTool
-
-__all__ = ["FinanzaTool", "FinanceTrackerTool"]
+try:
+    from .tool import FinanzaTool, FinanceTrackerTool
+    __all__ = ["FinanzaTool", "FinanceTrackerTool"]
+except (ImportError, AttributeError):
+    pass

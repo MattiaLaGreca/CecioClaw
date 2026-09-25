@@ -1,0 +1,19 @@
+[Unit]
+Description=CecioClaw AI Multi-Agent System Daemon
+After=network.target
+
+[Service]
+Type=simple
+User=cecio
+WorkingDirectory=/opt/CecioClaw
+ExecStart=/opt/CecioClaw/.venv/bin/python main.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=25
+KillSignal=SIGTERM
+EnvironmentFile=-/opt/CecioClaw/.env
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

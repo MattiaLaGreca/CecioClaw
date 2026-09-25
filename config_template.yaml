@@ -131,3 +131,32 @@ agents:
         keep_to_context: true
         show_output_chars: 0
         no_agent_response: false
+
+# <DOC:scheduler>
+# ══════════════════════════════════════════════════════════════════════════════
+# GESTIONE TEMPO, ROUTINE & HEARTBEAT (SCHEDULER INFRASTRUCTURE)
+# ══════════════════════════════════════════════════════════════════════════════
+# CecioClaw organizza le attività asincrone e autonome su tre livelli distinti:
+#
+# 1. ROUTINE PERIODICHE E CRON (File: main_workspace/routines.yaml)
+#    - Esecuzioni pianificate deterministiche (es. cron "0 9 * * *").
+#    - Supporta tre modalità operative:
+#        * tipo: "tool"     -> Esegue direttamente un tool (es. read_file) senza chiamare l'LLM.
+#        * tipo: "agentico" -> Esegue un prompt guidato via LLM con tool abilitati.
+#        * tipo: "ibrido"   -> Esegue prima un tool deterministico e passa l'output all'agente.
+#    - Politiche di recupero su riavvio (misfire_policy: run_once / skip / catchup).
+#    - Sessioni isolate o continue (session_policy: ephemeral / persistent).
+#    - Approvazione utente facoltativa su canali interattivi (ask_before_execute: true).
+#
+# 2. HEARTBEAT AUTONOMO MULTI-AGENTE (File: main_workspace/heartbeat.yaml)
+#    - Risveglio periodico di background (es. ogni 30 minuti nelle ore attive).
+#    - Consente a ciascun agente abilitato di valutare checklist proattive (es. stato task,
+#      lavagna blackboard.md, ricerche asincrone, posizioni finanziarie).
+#    - Supporta silence_token (default: "HEARTBEAT_OK") per sopprimere messaggi vuoti
+#      e non disturbare l'utente se non vi sono novità operative.
+#
+# 3. TIMER RAPIDI E PROMEMORIA (Comando: /timer oppure sessions/timers.json)
+#    - Sveglie deterministiche one-shot o ricorrenti a breve termine (es. /timer in 10m Controlla build).
+#    - Gestiti in memoria con persistenza JSON atomica in sessions/timers.json.
+#    - Notificano l'utente direttamente sul canale d'origine (CLI o Telegram).
+# </DOC:scheduler>

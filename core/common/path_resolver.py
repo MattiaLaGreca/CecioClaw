@@ -5,6 +5,7 @@ Importa `Paths` o `SecurityGuard` e accedi a percorsi e controlli di sicurezza.
 from __future__ import annotations
 
 import fnmatch
+import re
 from pathlib import Path
 from typing import List, Optional
 
@@ -25,6 +26,7 @@ DEFAULT_FORBIDDEN_PATTERNS: list[str] = [
     ".env*",
     ".backups",
     "config.yaml",
+    r"(^|[\\/])(instructions|agent|identity|subagent_directive)\.md$",
 ]
 
 
@@ -173,6 +175,26 @@ class SecurityGuard:
             pat = pattern.strip()
             if not pat:
                 continue
+
+            # Pattern regex (es. r"(^|[\\/])(instructions|agent|identity|subagent_directive)\.md$")
+            if any(c in pat for c in ("^", "$", "(", ")", "|", "[")):
+                try:
+                    rel_to_root = ""
+                    try:
+                        rel_to_root = resolved.relative_to(root_resolved).as_posix()
+                    except Exception:
+                        pass
+                    if (rel_to_root and re.search(pat, rel_to_root, re.IGNORECASE)) or \
+                       re.search(pat, resolved.as_posix(), re.IGNORECASE) or \
+                       re.search(pat, str(resolved), re.IGNORECASE):
+                        return (
+                            False,
+                            resolved,
+                            f"Accesso negato: il percorso '{path}' è riservato e protetto da policy di sicurezza ({pattern}).",
+                        )
+                    continue
+                except re.error:
+                    pass
 
             # Se contiene separatori di percorso, verifica come percorso relativo alla root
             if "/" in pat or "\\" in pat:

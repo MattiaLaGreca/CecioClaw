@@ -2,7 +2,7 @@
 
 import asyncio, importlib.metadata, logging, os, subprocess, sys
 from core.channels import ChannelManager, CLIChannel, TelegramChannel
-from core.common import LoggerManager, Paths
+from core.common import LoggerManager, Paths, setup_graceful_shutdown
 from core.config import get_store
 from core.dispatcher import ToolDispatcher
 from core.engine import CommandRouter
@@ -88,6 +88,14 @@ async def main() -> int:
         os.execv(sys.executable, ["python"] + sys.argv)
 
     CommandRouter.restart_callback = do_restart
+
+    async def handle_shutdown():
+        logger.info("Graceful shutdown initiated via signal...")
+        await scheduler.stop()
+        await channel_mgr.stop_all()
+        config.stop_watching()
+
+    setup_graceful_shutdown(loop, handle_shutdown)
 
     try:
         await scheduler.start()

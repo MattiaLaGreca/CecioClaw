@@ -213,14 +213,39 @@ class WriteFileTool(BaseTool):
         content_str = str(content)
 
         raw_mode = str(args.get("mode", "overwrite")).strip().lower()
-        if raw_mode not in ("overwrite", "append", "replace_lines"):
-            raw_mode = "overwrite"
+        # Protezione immutabile dei prompt di sistema e identità
+        target_name = Path(path).name.lower()
+        if target_name in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
+            if target_name == "subagent_directive.md" and (
+                not agent_name or agent_name.startswith("sub_") or agent_name.lower() in ("general_worker", "generico", "generic_worker")
+            ):
+                msg = "❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza ('subagent_directive.md' è in sola lettura per i subagenti)."
+            else:
+                msg = "❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza."
+            return ToolResult(
+                success=False,
+                output=msg,
+                error="SystemPromptImmutable",
+            )
 
         # Validazione di sicurezza Sandbox
         try:
             target_path = _resolve_safe_path(path, agent_name)
         except SecurityAccessDeniedError as e:
+            if Path(path).name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
+                return ToolResult(
+                    success=False,
+                    output="❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
+                    error="SystemPromptImmutable",
+                )
             return ToolResult(success=False, output=f"❌ {e}", error=str(e))
+
+        if target_path.name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
+            return ToolResult(
+                success=False,
+                output="❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
+                error="SystemPromptImmutable",
+            )
 
         if target_path.exists() and target_path.is_dir():
             err = f"Il percorso '{path}' è una cartella esistente, non un file."

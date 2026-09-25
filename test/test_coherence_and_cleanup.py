@@ -51,8 +51,11 @@ async def test_shared_dirs_resolution_list_and_string(tmp_path):
 
     builder = ContextBuilder(mock_engine)
     prompt = await builder.build_system_prompt(MagicMock())
-    assert "Content A" in prompt
-    assert "Content B" in prompt
+    assert "### Cartelle di Lavoro Condivise (shared_dirs)" in prompt
+    assert f"- `{dir_a}`" in prompt
+    assert f"- `{dir_b}`" in prompt
+    assert "Content A" not in prompt
+    assert "Content B" not in prompt
 
     # Test as single string
     mock_engine.agent_config = {
@@ -60,7 +63,9 @@ async def test_shared_dirs_resolution_list_and_string(tmp_path):
         "shared_dirs": str(dir_a),
     }
     prompt_single = await builder.build_system_prompt(MagicMock())
-    assert "Content A" in prompt_single
+    assert "### Cartelle di Lavoro Condivise (shared_dirs)" in prompt_single
+    assert f"- `{dir_a}`" in prompt_single
+    assert "Content A" not in prompt_single
 
 
 @pytest.mark.asyncio
@@ -80,7 +85,9 @@ async def test_shared_dirs_fallback_to_shared_directories(tmp_path):
 
     builder = ContextBuilder(mock_engine)
     prompt = await builder.build_system_prompt(MagicMock())
-    assert "Legacy Content" in prompt
+    assert "### Cartelle di Lavoro Condivise (shared_dirs)" in prompt
+    assert f"- `{dir_c}`" in prompt
+    assert "Legacy Content" not in prompt
 
 
 def test_engine_manager_normalize_agent_config_preserves_shared_dirs():

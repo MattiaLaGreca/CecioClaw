@@ -1,7 +1,7 @@
 """Configuration module for CecioClaw."""
 from .template_transfer import smart_merge, is_placeholder
 from .validate_config import validate_config, run_validation, inject_semantic_docs
-from .read_config import ConfigStore, get_store, reset_store
+from .read_config import ConfigStore, get_store, reset_store, expand_env_vars, load_dotenv_if_present
 from .config_backup import (
     save_backup,
     save_invalid_snapshot,
@@ -14,6 +14,8 @@ __all__ = [
     "ConfigStore",
     "get_store",
     "reset_store",
+    "expand_env_vars",
+    "load_dotenv_if_present",
     "smart_merge",
     "is_placeholder",
     "validate_config",

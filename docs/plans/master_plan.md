@@ -151,58 +151,70 @@ Per garantire massima pulizia e zero regressioni:
 
 ---
 
-### Milestone 6: Sicurezza Proattiva & Cloud Oracle (Kernel Hardening)
-*Obiettivo: Fornire agli agenti un oracolo cloud rapido per compiti complessi e blindare la sicurezza sandboxed.*
+### Milestone 6: Efficienza Contesto, Dual OS (Windows/Linux) & Sicurezza Prompt
+*Obiettivo: Eliminare il context bloat, garantire la piena portabilità 24/7 su Linux e Windows, abilitare le variabili d'ambiente nel config e blindare i prompt di sistema.*
 
-- [ ] **M6.1 — Fast Cloud Oracle (`chiedi_oracolo`)**
-  - Tool bot-to-bot verso provider cloud veloce (es. Google Gemini Flash Lite) con prompt sintetico, zero convenevoli e timeout rigido a 15s.
-- [ ] **M6.2 — Protezione Immutabile dei Prompt di Sistema**
+- [ ] **M6.1 — Resource Tree Indexing (Anti-Context Bloat)**
+  - Sostituzione dell'iniezione integrale dei file in `shared_dirs` con un indice gerarchico compatto (*Resource Tree*: nome file, dimensione, data di modifica).
+  - Abbattimento dell'80%+ dei token sprecati nel system prompt ad ogni turno; l'agente consulta i contenuti con `read_file` solo se e quando necessario.
+- [ ] **M6.2 — Dual OS Cross-Platform (Windows & Linux Native)**
+  - Gestione condizionale dei segnali POSIX (`SIGTERM`, `SIGINT`) su Linux per graceful shutdown asincrono (salvataggio sessioni e stop task scheduler) e `KeyboardInterrupt` su Windows.
+  - Verifica case-sensitivity dei percorsi di directory e file per evitare `FileNotFoundError` su filesystem Linux ext4.
+  - Creazione del systemd service unit file `deploy/cecioclaw.service` con timeout di arresto controllato (`TimeoutStopSec=25`) per esecuzione continua 24/7.
+- [ ] **M6.3 — Supporto Dinamico `${ENV_VAR:-default}` nel Config**
+  - Risoluzione ricorsiva post-load in `read_config.py` delle variabili d'ambiente con sintassi `${VAR}` e fallback `${VAR:-default}` sui soli campi stringa.
+  - Zero rischio di corruzione della struttura YAML e possibilità di non committare API key o token Telegram in chiaro nel repository.
+- [ ] **M6.4 — Protezione Immutabile dei Prompt di Sistema**
   - Inserimento di `instructions.md`, `agent.md`, `identity.md` e `subagent_directive.md` in `DEFAULT_FORBIDDEN_PATTERNS` di `SecurityGuard`.
-- [ ] **M6.3 — Privilege Escalation Tipizzata con Auto-Backup Pre-Edit**
-  - Eccezione `SecurityEscalationRequired` intercettata da gate approvazione Telegram/CLI e auto-snapshot preventivo in `.backups/pre_edit/`.
+  - Blocco assoluto a livello di `write_file` ed `edit_file`: le direttive fondative non possono essere alterate o cancellate dagli agenti.
 
 ---
 
-### Milestone 7: Cognitive Memory 2.0 & Workspace Dinamico (Anti-Bloat)
-*Obiettivo: Ottimizzare l'uso del contesto e rendere istantanea la ricerca nelle memorie storiche.*
+### Milestone 7: Motore di Inferenza Avanzato, Cloud Oracle & Privilege Escalation
+*Obiettivo: Azzerare la latenza TTFT nei modelli locali, fornire una valvola di sfogo cloud ultra-rapida e consentire modifiche controllate con snapshot.*
 
-- [ ] **M7.1 — Consolidamento Cognitivo della Memoria**
-  - Distillazione periodica asincrona affidata all'agente con eliminazione ridondanze ed estrazione di regole stabili in `memory.md`.
-- [ ] **M7.2 — Resource Tree Indexing (Anti-Context Bloat)**
-  - Sostituzione del dump integrale di `shared_dirs` nel system prompt con un indice gerarchico leggero (nome file, dimensione, timestamp).
-- [ ] **M7.3 — Ricerca Ibrida nelle Sessioni Storiche (`cerca_memoria` 2.0)**
-  - Motore di ricerca SQLite FTS5 locale (nativo Python) con ranking BM25 sub-millisecondo per le sessioni passate.
+- [ ] **M7.1 — Config-Driven Slot Pinning & KV Cache Reuse**
+  - Configurazione dichiarativa in `config.yaml` (`inference_slot_id` per ciascun agente, es. BradiBot, RiccBot, e per i subagenti).
+  - Instradamento dei messaggi verso il motore di inferenza locale (LM Studio / llama.cpp) tramite identificativi di corsia fissi decisi dall'utente.
+  - Conservazione e riutilizzo della KV cache dei system prompt e dei tool, azzerando il TTFT (Time To First Token) ed evitando il cache thrashing tra agenti concorrenti.
+- [ ] **M7.2 — Fast Cloud Oracle (`chiedi_oracolo`)**
+  - Tool bot-to-bot verso provider cloud veloce (Google Gemini Flash Lite) con system prompt sintetico deterministico (zero convenevoli, solo output tecnico/JSON).
+  - Timeout rigido HTTP a 12-15s con ritorno strutturato `ToolResult(success=False)` per non congelare il bot in attesa e consentire all'agente di ripiegare autonomamente.
+- [ ] **M7.3 — Privilege Escalation Tipizzata con Auto-Backup Pre-Edit**
+  - Eccezione `SecurityEscalationRequired` intercettata da gate approvazione Telegram/CLI per operazioni fuori sandbox.
+  - Snapshot atomico preventivo in `.backups/pre_edit/<timestamp>_<filename>` prima di ogni scrittura autorizzata.
 
 ---
 
-### Milestone 8: Flotta Agenti Specialistici & Bus Multi-Agente Asincrono
+### Milestone 8: Memoria Cognitiva & Ricerca Ibrida SQLite FTS5
+*Obiettivo: Rendere istantanea la ricerca nelle memorie storiche e distillare automaticamente l'esperienza degli agenti.*
+
+- [ ] **M8.1 — Ricerca Ibrida nelle Sessioni Storiche (`cerca_memoria` 2.0)**
+  - Superamento della scansione lineare sequenziale $O(N)$ dei file `.jsonl` su disco.
+  - Micro-database SQLite FTS5 locale (nativo Python, zero dipendenze esterne) con ranking BM25 sub-millisecondo per le sessioni passate.
+  - Indicizzazione automatica e incrementale al rollover o completamento delle sessioni.
+- [ ] **M8.2 — Consolidamento Cognitivo della Memoria**
+  - Superamento delle regex grezze in `consolidate_memory()`.
+  - Processo di distillazione asincrono affidato all'agente con eliminazione di contraddizioni e ridondanze in `memory.md`.
+
+---
+
+### Milestone 9: Flotta Agenti Specialistici & Bus Multi-Agente Asincrono
 *Obiettivo: Scalare le capacità operative del sistema con ruoli verticali coordinati.*
 
-- [ ] **M8.1 — Profili Agenti Verticali (Architetto, Coding, Tracker, Archivista)**
+- [ ] **M9.1 — Profili Agenti Verticali (Architetto, Coding, Tracker, Archivista)**
   - Configurazione formale di agenti specializzati con directive e toolset dedicati.
-- [ ] **M8.2 — Asynchronous Delegation & Abort Propagation**
+- [ ] **M9.2 — Asynchronous Delegation & Abort Propagation**
   - Esecuzione non bloccante della delega e propagazione automatica del comando `/stop` a tutti i subagenti attivi.
-- [ ] **M8.3 — Workspace Effimeri per Worker Generici**
-  - Cartelle temporanee isolate `main_workspace/_tmp/worker_<uuid>/` per compiti una tantum con auto-cleanup.
-
----
-
-### Milestone 9: Ottimizzazione Avanzata Inferenza Locale
-*Obiettivo: Azzerare i tempi di latenza TTFT nei modelli locali.*
-
-- [ ] **M9.1 — Config-Driven Slot Pinning & KV Cache Reuse**
-  - Configurazione dichiarativa da `config.yaml` (`inference_slot_id` per singolo agente, es. BradiBot, RiccBot, e per i subagenti).
-  - Instradamento controllato dei messaggi verso il motore di inferenza (LM Studio / llama.cpp con continuous batching) tramite identificativi di corsia fissi scelti dall'utente.
-  - Conservazione e riutilizzo della KV cache dei system prompt e dei tool, azzerando il TTFT (Time To First Token) ed evitando il cache thrashing tra agenti concorrenti.
+- [ ] **M9.3 — Workspace Effimeri per Worker Generici**
+  - Cartelle temporanee isolate `main_workspace/_tmp/worker_<uuid>/` per compiti una tantum con auto-cleanup al termine del task.
 
 ---
 
 ## 💡 Backlog Tecnico & Idee Future
 Idee e miglioramenti tracciati per le evoluzioni successive:
-1. **Dual OS Cross-Platform (Windows & Linux Native):** Script `run.sh` con permessi di esecuzione, gestione segnali POSIX (`SIGTERM`/`SIGHUP`) per esecuzione continua come servizio `systemd` 24/7 su server Linux/Raspberry Pi.
-2. **Supporto Dinamico `${ENV_VAR}` nel Config:** Risoluzione automatica delle variabili d'ambiente nei percorsi e nelle API key in `config.yaml`.
-3. **Comando di Sistema `/diagnostica`:** Stato di raggiungibilità provider (LM Studio, Gemini), saturazione token sessione attiva, prossimi job scheduler su CLI e Telegram.
-4. **Micro-Webhook Locale:** Endpoint HTTP asincrono locale (porta configurabile) per ricevere notifiche push da script bash, cron o home automation.
-5. **Backup Automatico `/backup`:** Snapshot compresso (`.zip`) di `sessions/`, `agents/*/memory.md` e `main_workspace/` con retention a 14 giorni.
+1. **Comando di Sistema `/diagnostica`:** Stato di raggiungibilità provider (LM Studio, Gemini), saturazione token sessione attiva, prossimi job scheduler su CLI e Telegram.
+2. **Micro-Webhook Locale:** Endpoint HTTP asincrono locale (porta configurabile) per ricevere notifiche push da script bash, cron o home automation.
+3. **Backup Automatico `/backup`:** Snapshot compresso (`.zip`) di `sessions/`, `agents/*/memory.md` e `main_workspace/` con retention a 14 giorni.
 
 

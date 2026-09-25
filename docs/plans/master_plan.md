@@ -174,8 +174,10 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 9: Ottimizzazione Avanzata Inferenza Locale
 *Obiettivo: Azzerare i tempi di latenza TTFT nei modelli locali.*
 
-- [ ] **M9.1 — Slot Pinning & KV Cache Reuse**
-  - Disaccoppiamento tra chat `session_id` e server `slot_id` su LM Studio / llama.cpp con continuous batching per preservare la KV cache tra rollover.
+- [ ] **M9.1 — Config-Driven Slot Pinning & KV Cache Reuse**
+  - Configurazione dichiarativa da `config.yaml` (`inference_slot_id` per singolo agente, es. BradiBot, RiccBot, e per i subagenti).
+  - Instradamento controllato dei messaggi verso il motore di inferenza (LM Studio / llama.cpp con continuous batching) tramite identificativi di corsia fissi scelti dall'utente.
+  - Conservazione e riutilizzo della KV cache dei system prompt e dei tool, azzerando il TTFT (Time To First Token) ed evitando il cache thrashing tra agenti concorrenti.
 
 ---
 

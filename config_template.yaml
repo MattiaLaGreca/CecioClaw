@@ -88,6 +88,7 @@ providers:
 #   working_dir                    — (opzionale, default: "agents/<agent_name>") Cartella di lavoro dell'agente.
 #   shared_dirs                    — (opzionale, default: []) Lista di cartelle condivise con altri agenti.
 #   load_optional_context          — (opzionale, default: []) File di contesto facoltativi da caricare all'avvio.
+#   inference_slot_id              — (opzionale, default: null) Identificativo numerico o stringa dello slot di inferenza fisso per KV cache reuse e zero TTFT su modelli locali.
 #   telegram_token                 — (opzionale, default: "") Token del bot Telegram associato all'agente.
 #   telegram_allowed_users         — (opzionale, default: []) Username o ID utente Telegram autorizzati.
 #   telegram_allowed_chats         — (opzionale, default: []) ID chat o gruppi Telegram abilitati.
@@ -103,7 +104,7 @@ providers:
 #   keep_to_context    — (opzionale, default: true) Mantiene l'output del tool nel contesto (true, false, "on_failure", "ephemeral").
 #   show_output_chars  — (opzionale, default: 0) Caratteri massimi di output mostrati nei log/UI (0 = nessuno, -1 = tutti).
 #   no_agent_response  — (opzionale, default: false) Se true, l'agente non genera un messaggio testuale dopo il tool.
-#   Tool disponibili: cerca_memoria (recall), delega (delega_task), fetch_web_page (read_web_page, web_fetch), finanza, heartbeat, list_directory (ls, dir), read_file, routine, summarize_session, timer, web_search, write_file.
+#   Tool disponibili: cerca_memoria (recall), chiedi_oracolo (oracolo), delega (delega_task), fetch_web_page (read_web_page, web_fetch), finanza, heartbeat, list_directory (ls, dir), read_file, routine, summarize_session, timer, web_search, write_file.
 # </DOC:agents>
 agents:
   <agent_name>:
@@ -114,6 +115,7 @@ agents:
       - 
     load_optional_context:
       - 
+    inference_slot_id: null
     telegram_token: ""
     telegram_allowed_users:
       - 

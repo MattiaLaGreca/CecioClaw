@@ -5,8 +5,10 @@ import json
 import asyncio
 import logging
 from typing import Optional, Any, Callable, Dict, List
-from core.common import normalize_tool_arguments
+from core.common import normalize_tool_arguments, Paths
+from core.common.async_io import safe_read_text, atomic_write_text
 from core.dispatcher.base_tool import ToolResult
+from core.security.security_guard import SecurityEscalationRequired
 
 logger = logging.getLogger("cecioclaw.engine.executor")
 
@@ -377,10 +379,69 @@ class EngineExecutor:
                             success = tool_res_raw.success
                             tool_result_str = tool_res_raw.output
                             tool_error = tool_res_raw.error
+                            if not success and tool_res_raw.data and tool_res_raw.data.get("escalation_required"):
+                                raise SecurityEscalationRequired(
+                                    path=tool_res_raw.data["path"],
+                                    operation=tool_res_raw.data.get("operation", "write"),
+                                    reason=tool_res_raw.data.get("reason", tool_error or "")
+                                )
                         else:
                             tool_result_str = str(tool_res_raw)
                             # Fallback euristico robusto per stringhe legacy
                             success = self._evaluate_legacy_tool_success(tool_result_str)
+                    except SecurityEscalationRequired as e:
+                        logger.warning(f"Privilege escalation required for tool '{tool_name}' on '{e.path}': {e.reason}")
+                        approved = False
+                        if gate_callback:
+                            try:
+                                approved = await gate_callback(
+                                    f"escalation:{tool_name}",
+                                    {"path": str(e.path), "operation": e.operation, "reason": e.reason}
+                                )
+                            except Exception as g_err:
+                                logger.error("Error in gate_callback during escalation: %s", g_err)
+                                approved = False
+                        elif getattr(self._engine, "client_id", "") == "cli":
+                            self._engine._print(f"\n🔐 RICHIESTA DI PRIVILEGE ESCALATION:")
+                            self._engine._print(f"   Tool: {tool_name} | Operazione: {e.operation}")
+                            self._engine._print(f"   Percorso: {e.path}")
+                            self._engine._print(f"   Motivo: {e.reason}")
+                            loop = asyncio.get_running_loop()
+                            user_resp = await loop.run_in_executor(None, input, "   Autorizzare con backup preventivo? [y/N]: ")
+                            approved = user_resp.strip().lower() in ("y", "yes")
+
+                        if approved:
+                            # Auto-backup pre-edit
+                            if e.operation in ("write", "edit", "append") and e.path.exists() and e.path.is_file():
+                                try:
+                                    backup_dir = Paths.root / ".backups" / "pre_edit"
+                                    backup_dir.mkdir(parents=True, exist_ok=True)
+                                    backup_file = backup_dir / f"{int(time.time())}_{e.path.name}"
+                                    content_prev = await safe_read_text(e.path)
+                                    await atomic_write_text(backup_file, content_prev)
+                                    logger.info(f"Auto-backup pre-edit creato: {backup_file}")
+                                except Exception as bkp_err:
+                                    logger.error(f"Failed to create pre-edit backup: {bkp_err}")
+
+                            # Riesegui con allow_escalation=True
+                            tool_args["allow_escalation"] = True
+                            import inspect
+                            if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
+                                tool_res_raw = await tool_registry_obj.func(tool_args, self._engine.current_agent)
+                            else:
+                                tool_res_raw = await tool_registry_obj.func(tool_args)
+
+                            if isinstance(tool_res_raw, ToolResult):
+                                success = tool_res_raw.success
+                                tool_result_str = tool_res_raw.output
+                                tool_error = tool_res_raw.error
+                            else:
+                                tool_result_str = str(tool_res_raw)
+                                success = self._evaluate_legacy_tool_success(tool_result_str)
+                        else:
+                            success = False
+                            tool_error = "EscalationDenied"
+                            tool_result_str = f"⛔ Operazione '{e.operation}' su '{e.path}' bloccata: privilege escalation negata dall'utente."
                     except asyncio.CancelledError:
                         logger.info(f"Tool execution for '{tool_name}' cancelled by user abort.")
                         tool_cancel_msg = f"[Interrotto dall'utente: tool '{tool_name}' interrotto]"

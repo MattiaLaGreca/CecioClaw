@@ -178,14 +178,14 @@ Per garantire massima pulizia e zero regressioni:
 ### Milestone 7: Motore di Inferenza Avanzato, Cloud Oracle & Privilege Escalation
 *Obiettivo: Azzerare la latenza TTFT nei modelli locali, fornire una valvola di sfogo cloud ultra-rapida e consentire modifiche controllate con snapshot.*
 
-- [ ] **M7.1 — Config-Driven Slot Pinning & KV Cache Reuse**
+- [x] **M7.1 — Config-Driven Slot Pinning & KV Cache Reuse**
   - Configurazione dichiarativa in `config.yaml` (`inference_slot_id` per ciascun agente, es. BradiBot, RiccBot, e per i subagenti).
   - Instradamento dei messaggi verso il motore di inferenza locale (LM Studio / llama.cpp) tramite identificativi di corsia fissi decisi dall'utente.
   - Conservazione e riutilizzo della KV cache dei system prompt e dei tool, azzerando il TTFT (Time To First Token) ed evitando il cache thrashing tra agenti concorrenti.
-- [ ] **M7.2 — Fast Cloud Oracle (`chiedi_oracolo`)**
+- [x] **M7.2 — Fast Cloud Oracle (`chiedi_oracolo`)**
   - Tool bot-to-bot verso provider cloud veloce (Google Gemini Flash Lite) con system prompt sintetico deterministico (zero convenevoli, solo output tecnico/JSON).
   - Timeout rigido HTTP a 12-15s con ritorno strutturato `ToolResult(success=False)` per non congelare il bot in attesa e consentire all'agente di ripiegare autonomamente.
-- [ ] **M7.3 — Privilege Escalation Tipizzata con Auto-Backup Pre-Edit**
+- [x] **M7.3 — Privilege Escalation Tipizzata con Auto-Backup Pre-Edit**
   - Eccezione `SecurityEscalationRequired` intercettata da gate approvazione Telegram/CLI per operazioni fuori sandbox.
   - Snapshot atomico preventivo in `.backups/pre_edit/<timestamp>_<filename>` prima di ogni scrittura autorizzata.
 

@@ -393,12 +393,12 @@ def test_config_template_and_config_yaml_contain_doc_scheduler():
 
     assert "# <DOC:scheduler>" in template_content
     assert "# </DOC:scheduler>" in template_content
-    assert "main_workspace/routines.yaml" in template_content
-    assert "main_workspace/heartbeat.yaml" in template_content
-    assert "sessions/timers.json" in template_content
+    assert "routines.yaml" in template_content
+    assert "heartbeat.yaml" in template_content
+    assert "timers.json" in template_content
 
     assert "# <DOC:scheduler>" in config_content
     assert "# </DOC:scheduler>" in config_content
-    assert "main_workspace/routines.yaml" in config_content
-    assert "main_workspace/heartbeat.yaml" in config_content
-    assert "sessions/timers.json" in config_content
+    assert "routines.yaml" in config_content
+    assert "heartbeat.yaml" in config_content
+    assert "timers.json" in config_content

@@ -4,7 +4,7 @@
 # Questo file descrive lo schema e tutti i campi supportati per definire azioni
 # programmate (sia One-Shot che Periodiche / Cron) all'interno di CecioClaw.
 #
-# Copiare questo file in 'main_workspace/routines.yaml' per attivare le routine.
+# Copiare questo file in 'routines.yaml' alla radice del progetto per personalizzare le routine.
 # ==============================================================================
 
 routines:

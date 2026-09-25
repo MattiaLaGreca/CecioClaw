@@ -293,6 +293,11 @@ class Paths:
     tools = ROOT / "tools"
     config_template = ROOT / "config_template.yaml"
     config = ROOT / "config.yaml"
+    routines = ROOT / "routines.yaml"
+    routines_template = ROOT / "routines_template.yaml"
+    heartbeat = ROOT / "heartbeat.yaml"
+    heartbeat_template = ROOT / "heartbeat_template.yaml"
+    timers = ROOT / "timers.json"
     requirements = ROOT / "requirements.txt"
 
     @staticmethod

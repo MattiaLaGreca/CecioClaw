@@ -484,13 +484,34 @@ class BackgroundScheduler:
         self._memory_mgr = memory_mgr
 
         # Storage paths
-        self.storage_path = Path(storage_path or (Paths.sessions / "timers.json"))
+        if storage_path:
+            self.storage_path = Path(storage_path)
+        elif (Paths.root / "timers.json").exists():
+            self.storage_path = Paths.root / "timers.json"
+        elif (Paths.sessions / "timers.json").exists():
+            self.storage_path = Paths.sessions / "timers.json"
+        else:
+            self.storage_path = Paths.root / "timers.json"
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
 
-        self.routines_path = Path(routines_path or (Paths.root / "main_workspace" / "routines.yaml"))
+        if routines_path:
+            self.routines_path = Path(routines_path)
+        elif (Paths.root / "routines.yaml").exists():
+            self.routines_path = Paths.root / "routines.yaml"
+        elif (Paths.root / "main_workspace" / "routines.yaml").exists():
+            self.routines_path = Paths.root / "main_workspace" / "routines.yaml"
+        else:
+            self.routines_path = Paths.root / "routines.yaml"
         self.routines_path.parent.mkdir(parents=True, exist_ok=True)
 
-        self.heartbeat_path = Path(heartbeat_path or (Paths.root / "main_workspace" / "heartbeat.yaml"))
+        if heartbeat_path:
+            self.heartbeat_path = Path(heartbeat_path)
+        elif (Paths.root / "heartbeat.yaml").exists():
+            self.heartbeat_path = Paths.root / "heartbeat.yaml"
+        elif (Paths.root / "main_workspace" / "heartbeat.yaml").exists():
+            self.heartbeat_path = Paths.root / "main_workspace" / "heartbeat.yaml"
+        else:
+            self.heartbeat_path = Paths.root / "heartbeat.yaml"
         self.heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
 
         self.heartbeat_state_path = Path(heartbeat_state_path or (Paths.sessions / "heartbeat" / "last_state.json"))

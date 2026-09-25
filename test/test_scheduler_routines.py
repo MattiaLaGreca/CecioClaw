@@ -73,11 +73,11 @@ def mock_channel_mgr():
 
 def test_load_and_validate_routines_yaml():
     """Verify that templates and active routines file have valid schemas and required fields."""
-    template_path = Paths.root / "main_workspace" / "routines_template.yaml"
-    active_path = Paths.root / "main_workspace" / "routines.yaml"
+    template_path = Paths.routines_template
+    active_path = Paths.routines
 
-    assert template_path.exists(), "routines_template.yaml deve esistere in main_workspace"
-    assert active_path.exists(), "routines.yaml deve esistere in main_workspace"
+    assert template_path.exists(), "routines_template.yaml deve esistere"
+    assert active_path.exists(), "routines.yaml deve esistere"
 
     # Verify template YAML
     tmpl_data = yaml.safe_load(template_path.read_text(encoding="utf-8"))

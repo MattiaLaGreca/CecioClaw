@@ -432,7 +432,7 @@ class CommandRouter:
         if not clean_args or clean_args.lower() in ("list", "ls"):
             routines = scheduler.get_routines()
             if not routines:
-                await self._send_output("ℹ️ Nessuna routine pianificata configurata in `main_workspace/routines.yaml`.", reply_callback=reply_callback, markdown=True)
+                await self._send_output("ℹ️ Nessuna routine pianificata configurata in `routines.yaml`.", reply_callback=reply_callback, markdown=True)
                 return
 
             lines = ["📅 **ROUTINE PIANIFICATE:**\n"]

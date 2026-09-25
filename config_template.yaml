@@ -140,8 +140,9 @@ agents:
 # ══════════════════════════════════════════════════════════════════════════════
 # CecioClaw organizza le attività asincrone e autonome su tre livelli distinti:
 #
-# 1. ROUTINE PERIODICHE E CRON (File: main_workspace/routines.yaml)
+# 1. ROUTINE PERIODICHE E CRON (File: routines.yaml)
 #    - Esecuzioni pianificate deterministiche (es. cron "0 9 * * *").
+#    - Collocato nella cartella principale del progetto (routines.yaml).
 #    - Supporta tre modalità operative:
 #        * tipo: "tool"     -> Esegue direttamente un tool (es. read_file) senza chiamare l'LLM.
 #        * tipo: "agentico" -> Esegue un prompt guidato via LLM con tool abilitati.
@@ -150,15 +151,16 @@ agents:
 #    - Sessioni isolate o continue (session_policy: ephemeral / persistent).
 #    - Approvazione utente facoltativa su canali interattivi (ask_before_execute: true).
 #
-# 2. HEARTBEAT AUTONOMO MULTI-AGENTE (File: main_workspace/heartbeat.yaml)
+# 2. HEARTBEAT AUTONOMO MULTI-AGENTE (File: heartbeat.yaml)
 #    - Risveglio periodico di background (es. ogni 30 minuti nelle ore attive).
+#    - Collocato nella cartella principale del progetto (heartbeat.yaml).
 #    - Consente a ciascun agente abilitato di valutare checklist proattive (es. stato task,
 #      lavagna blackboard.md, ricerche asincrone, posizioni finanziarie).
 #    - Supporta silence_token (default: "HEARTBEAT_OK") per sopprimere messaggi vuoti
 #      e non disturbare l'utente se non vi sono novità operative.
 #
-# 3. TIMER RAPIDI E PROMEMORIA (Comando: /timer oppure sessions/timers.json)
+# 3. TIMER RAPIDI E PROMEMORIA (Comando: /timer oppure timers.json)
 #    - Sveglie deterministiche one-shot o ricorrenti a breve termine (es. /timer in 10m Controlla build).
-#    - Gestiti in memoria con persistenza JSON atomica in sessions/timers.json.
+#    - Gestiti in memoria con persistenza JSON atomica in timers.json.
 #    - Notificano l'utente direttamente sul canale d'origine (CLI o Telegram).
 # </DOC:scheduler>

@@ -1,7 +1,7 @@
 """Routine Tool for CecioClaw agents.
 
 Enables agents to register, update, or schedule unified routines (One-Shot & Periodic)
-in main_workspace/routines.yaml.
+in routines.yaml.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ class RoutineTool(BaseTool):
     aliases: List[str] = ["pianifica"]
     description = (
         "Crea, aggiorna o programma una routine pianificata (One-Shot o Periodica/Cron) "
-        "nel file di configurazione 'main_workspace/routines.yaml'."
+        "nel file di configurazione 'routines.yaml'."
     )
 
     parameters: Dict[str, Any] = {

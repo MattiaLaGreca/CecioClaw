@@ -122,10 +122,10 @@ def test_heartbeat_config_loading_and_defaults(sample_heartbeat_yaml, tmp_path):
     assert len(fallback_cfg.agents) == 0
 
     # 3. Verify workspace template and active files exist
-    tmpl_path = Paths.root / "main_workspace" / "heartbeat_template.yaml"
-    act_path = Paths.root / "main_workspace" / "heartbeat.yaml"
-    assert tmpl_path.exists(), "heartbeat_template.yaml must exist in main_workspace"
-    assert act_path.exists(), "heartbeat.yaml must exist in main_workspace"
+    tmpl_path = Paths.heartbeat_template
+    act_path = Paths.heartbeat
+    assert tmpl_path.exists(), "heartbeat_template.yaml must exist"
+    assert act_path.exists(), "heartbeat.yaml must exist"
 
     act_data = yaml.safe_load(act_path.read_text(encoding="utf-8"))
     act_enabled = act_data.get("enabled") if "enabled" in act_data else act_data.get("heartbeat", {}).get("enabled")

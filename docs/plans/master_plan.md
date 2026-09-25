@@ -151,12 +151,13 @@ Per garantire massima pulizia e zero regressioni:
 
 ---
 
-### Milestone 6: Efficienza Contesto, Dual OS (Windows/Linux) & Sicurezza Prompt
-*Obiettivo: Eliminare il context bloat, garantire la piena portabilità 24/7 su Linux e Windows, abilitare le variabili d'ambiente nel config e blindare i prompt di sistema.*
+### Milestone 6: Efficienza Contesto, Dual OS (Windows/Linux), Sicurezza & Usabilità Scheduler
+*Obiettivo: Disaccoppiare le cartelle di lavoro dal contesto reale, garantire la piena portabilità 24/7 su Linux e Windows, abilitare le variabili d'ambiente nel config, blindare i prompt di sistema e rendere trasparenti e auto-documentati Timer, Routine e Heartbeat.*
 
-- [ ] **M6.1 — Resource Tree Indexing (Anti-Context Bloat)**
-  - Sostituzione dell'iniezione integrale dei file in `shared_dirs` con un indice gerarchico compatto (*Resource Tree*: nome file, dimensione, data di modifica).
-  - Abbattimento dell'80%+ dei token sprecati nel system prompt ad ogni turno; l'agente consulta i contenuti con `read_file` solo se e quando necessario.
+- [ ] **M6.1 — Disaccoppiamento `shared_dirs` (Workspace) vs `shared_context` (Contesto)**
+  - Correzione in `context_builder.py`: cessazione del dump massivo del contenuto dei file da `shared_dirs`.
+  - Le `shared_dirs` tornano al loro scopo originario (cartelle di lavoro condivise per filesystem e autorizzazioni sandbox); nel system prompt viene solo segnalata all'agente la disponibilità delle cartelle con i percorsi utilizzabili via `list_directory`, `read_file` e `write_file`.
+  - Mantenimento del vero contesto condiviso intenzionale tramite `main_workspace/_context/minimal/`, `load_optional_context` e supporto per file di contesto espliciti.
 - [ ] **M6.2 — Dual OS Cross-Platform (Windows & Linux Native)**
   - Gestione condizionale dei segnali POSIX (`SIGTERM`, `SIGINT`) su Linux per graceful shutdown asincrono (salvataggio sessioni e stop task scheduler) e `KeyboardInterrupt` su Windows.
   - Verifica case-sensitivity dei percorsi di directory e file per evitare `FileNotFoundError` su filesystem Linux ext4.
@@ -167,6 +168,10 @@ Per garantire massima pulizia e zero regressioni:
 - [ ] **M6.4 — Protezione Immutabile dei Prompt di Sistema**
   - Inserimento di `instructions.md`, `agent.md`, `identity.md` e `subagent_directive.md` in `DEFAULT_FORBIDDEN_PATTERNS` di `SecurityGuard`.
   - Blocco assoluto a livello di `write_file` ed `edit_file`: le direttive fondative non possono essere alterate o cancellate dagli agenti.
+- [ ] **M6.5 — Documentazione Inline & Usabilità dello Scheduler (Timer, Routine, Heartbeat)**
+  - Aggiunta in `config.yaml` / `config_template.yaml` della sezione documentata `# <DOC:scheduler>` che mappa chiaramente dove risiedono e come si configurano i tre pilastri temporali (`main_workspace/routines.yaml`, `main_workspace/heartbeat.yaml`, `sessions/timers.json`).
+  - Arricchimento dei file di configurazione `routines.yaml` e `heartbeat.yaml` con commenti esaustivi, sintassi degli esempi, spiegazione di `misfire_policy`, canali, e token `silence_token`.
+  - Protezione della documentazione e dei commenti YAML nei meccanismi di salvataggio dello scheduler affinché non vengano rimossi al cambio di stato runtime.
 
 ---
 

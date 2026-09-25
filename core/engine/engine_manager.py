@@ -448,7 +448,10 @@ class CecioEngine:
             raise SessionError(str(e))
 
     async def _append_session(self, entry: Dict[str, Any]) -> None:
-        self._session_writer.append(entry)
+        if hasattr(self._session_writer, "append_async"):
+            await self._session_writer.append_async(entry)
+        else:
+            await asyncio.to_thread(self._session_writer.append, entry)
 
     def _update_session_writer(self, agent: str, session_id: str) -> None:
         self._session_writer = SessionWriter(agent, session_id, base_dir=self._sessions_dir)

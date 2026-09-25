@@ -1,7 +1,20 @@
 """Abstract base class for CecioClaw tools."""
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Union
+from dataclasses import dataclass
+from typing import Optional, Dict, Any, Union
+
+
+@dataclass
+class ToolResult:
+    """Standardized result returned by CecioClaw tools."""
+    success: bool
+    output: str
+    error: Optional[str] = None
+    data: Optional[Dict[str, Any]] = None
+
+    def __str__(self) -> str:
+        return self.output
 
 
 class BaseTool(ABC):
@@ -26,7 +39,7 @@ class BaseTool(ABC):
             self.description = (self.__doc__ or f"{self.name} tool").strip()
 
     @abstractmethod
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Execute the tool receiving structured dictionary arguments and agent context.
         
         Args:
@@ -34,7 +47,7 @@ class BaseTool(ABC):
             agent_name: Name of the agent invoking the tool. Defaults to "default".
             
         Returns:
-            String output of the tool execution.
+            ToolResult or string output of the tool execution.
         """
         pass
 

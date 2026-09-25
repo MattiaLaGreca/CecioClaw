@@ -3,9 +3,11 @@
 import time
 import logging
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Tuple
+from core.common.async_io import safe_read_text
 
 logger = logging.getLogger("cecioclaw.engine.context")
+
 
 class ContextBuilder:
     """Handles building the system prompt and fetching context files."""
@@ -17,6 +19,19 @@ class ContextBuilder:
             engine: The parent CecioEngine instance.
         """
         self._engine = engine
+        self._file_cache: Dict[Path, Tuple[float, str]] = {}
+
+    async def _read_file_cached(self, file_path: Path) -> str:
+        """Read a file using mtime-based in-memory cache to avoid repeated disk I/O."""
+        file_path = Path(file_path)
+        stat = file_path.stat()
+        mtime = stat.st_mtime
+        cached = self._file_cache.get(file_path)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        content = await safe_read_text(file_path)
+        self._file_cache[file_path] = (mtime, content)
+        return content
 
     async def build_system_prompt(self, memory_mgr: Any) -> str:
         """Construct the system prompt dynamically based on config and directories.
@@ -57,7 +72,8 @@ class ContextBuilder:
                 for file_path in sorted(minimal_dir.iterdir()):
                     if file_path.is_file() and file_path.suffix.lower() in (".md", ".txt"):
                         try:
-                            parts.append(f"### main_workspace/_context/minimal/{file_path.name}\n{file_path.read_text(encoding='utf-8')}")
+                            content = await self._read_file_cached(file_path)
+                            parts.append(f"### main_workspace/_context/minimal/{file_path.name}\n{content}")
                         except Exception as e:
                             logger.warning(f"Failed to read {file_path.name}: {e}")
                             
@@ -65,11 +81,13 @@ class ContextBuilder:
             optional_dir = Path("main_workspace/_context/optional")
             if optional_dir.exists():
                 for filename in load_optional_context:
-                    if not filename: continue
+                    if not filename:
+                        continue
                     file_path = optional_dir / filename
                     if file_path.exists() and file_path.is_file():
                         try:
-                            parts.append(f"### main_workspace/_context/optional/{file_path.name}\n{file_path.read_text(encoding='utf-8')}")
+                            content = await self._read_file_cached(file_path)
+                            parts.append(f"### main_workspace/_context/optional/{file_path.name}\n{content}")
                         except Exception as e:
                             logger.warning(f"Failed to read {filename}: {e}")
 
@@ -78,7 +96,8 @@ class ContextBuilder:
                 file_path = agent_dir / filename
                 if file_path.exists():
                     try:
-                        parts.append(f"### {filename}\n{file_path.read_text(encoding='utf-8')}")
+                        content = await self._read_file_cached(file_path)
+                        parts.append(f"### {filename}\n{content}")
                     except Exception as e:
                         logger.warning(f"Failed to read {filename}: {e}")
                         
@@ -89,7 +108,8 @@ class ContextBuilder:
                     for file_path in sorted(sd_path.iterdir()):
                         if file_path.is_file() and file_path.suffix.lower() in (".md", ".txt"):
                             try:
-                                parts.append(f"### {sd}/{file_path.name}\n{file_path.read_text(encoding='utf-8')}")
+                                content = await self._read_file_cached(file_path)
+                                parts.append(f"### {sd}/{file_path.name}\n{content}")
                             except Exception as e:
                                 logger.warning(f"Failed to read {file_path}: {e}")
 

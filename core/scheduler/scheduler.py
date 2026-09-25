@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Union
 import uuid
 import yaml
 
-from core.common import Paths
+from core.common import Paths, TaskTracker
 
 logger = logging.getLogger("cecioclaw.scheduler")
 
@@ -448,6 +448,7 @@ class BackgroundScheduler:
 
         self._is_running = False
         self._tick_task: Optional[asyncio.Task] = None
+        self._task_tracker = TaskTracker()
         self._active_session_recorder: Optional[Callable[[Dict[str, Any]], Any]] = None
 
         # Load persisted states and configs
@@ -778,7 +779,7 @@ class BackgroundScheduler:
         await self._run_catch_up_policy()
         await self._run_routines_misfire_policy()
 
-        self._tick_task = asyncio.create_task(self._tick_loop())
+        self._tick_task = self._task_tracker.track(asyncio.create_task(self._tick_loop()))
         logger.info("BackgroundScheduler started successfully.")
 
     async def stop(self) -> None:
@@ -791,6 +792,7 @@ class BackgroundScheduler:
             except asyncio.CancelledError:
                 pass
             self._tick_task = None
+        await self._task_tracker.cancel_all(timeout=2.0)
         self._save_timers()
         self._save_routines()
         self._save_heartbeat_config()
@@ -923,10 +925,10 @@ class BackgroundScheduler:
                                 logger.info("Requesting interactive approval for routine %s ('%s')", routine.id, routine.nome)
                                 routine.status = "waiting_approval"
                                 routines_changed = True
-                                asyncio.create_task(self._send_routine_approval_request(routine))
+                                self._task_tracker.track(asyncio.create_task(self._send_routine_approval_request(routine)))
                         else:
                             logger.info("Triggering scheduled routine %s ('%s')", routine.id, routine.nome)
-                            asyncio.create_task(self.execute_routine(routine.id))
+                            self._task_tracker.track(asyncio.create_task(self.execute_routine(routine.id)))
 
                 if routines_changed:
                     self._save_routines()
@@ -956,7 +958,7 @@ class BackgroundScheduler:
                                 active_hours=self.heartbeat_config.active_hours,
                                 base_dt=now,
                             ).isoformat()
-                            asyncio.create_task(self.trigger_heartbeat(manual_force=False))
+                            self._task_tracker.track(asyncio.create_task(self.trigger_heartbeat(manual_force=False)))
 
             except asyncio.CancelledError:
                 break
@@ -1101,18 +1103,21 @@ class BackgroundScheduler:
         if self._channel_manager:
             cli_ch = self._channel_manager.get_channel("cli")
             if cli_ch and hasattr(cli_ch, "engine") and cli_ch.engine:
-                try:
-                    await cli_ch.engine._append_session(entry)
-                except Exception as e:
-                    logger.error("Failed appending causal trace to CLI session: %s", e)
+                if getattr(cli_ch.engine, "current_agent", None) == routine.agente:
+                    try:
+                        await cli_ch.engine._append_session(entry)
+                    except Exception as e:
+                        logger.error("Failed appending causal trace to CLI session: %s", e)
 
             tg_ch = self._channel_manager.get_channel("telegram")
             if tg_ch and hasattr(tg_ch, "engines") and tg_ch.engines:
-                for eng in tg_ch.engines.values():
-                    try:
-                        await eng._append_session(entry)
-                    except Exception as e:
-                        logger.error("Failed appending causal trace to TG session: %s", e)
+                eng_iter = tg_ch.engines.values() if isinstance(tg_ch.engines, dict) else tg_ch.engines
+                for eng in eng_iter:
+                    if getattr(eng, "current_agent", None) == routine.agente:
+                        try:
+                            await eng._append_session(entry)
+                        except Exception as e:
+                            logger.error("Failed appending causal trace to TG session: %s", e)
 
     async def _record_heartbeat_trace(self, trace_text: str) -> None:
         """Deposit synthetic Heartbeat notification trace into active user session history."""
@@ -1136,7 +1141,8 @@ class BackgroundScheduler:
 
             tg_ch = self._channel_manager.get_channel("telegram")
             if tg_ch and hasattr(tg_ch, "engines") and tg_ch.engines:
-                for eng in tg_ch.engines.values():
+                eng_iter = tg_ch.engines.values() if isinstance(tg_ch.engines, dict) else tg_ch.engines
+                for eng in eng_iter:
                     try:
                         await eng._append_session(entry)
                     except Exception as e:

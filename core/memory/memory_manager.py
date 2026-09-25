@@ -1,5 +1,6 @@
 """Agent and user memory management with persistence and validation."""
 
+import asyncio
 import shutil
 import re
 from pathlib import Path
@@ -42,7 +43,21 @@ class MemoryManager:
             MemoryError: If agent directory doesn't exist
         """
         self.config = config or get_store()
+        self._agent_locks: Dict[str, asyncio.Lock] = {}
         logger.info("Memory manager initialized")
+
+    def get_agent_lock(self, agent_name: str) -> asyncio.Lock:
+        """Get or create an asyncio.Lock for the specified agent to serialize memory writes.
+
+        Args:
+            agent_name: Name of the agent.
+
+        Returns:
+            An asyncio.Lock dedicated to the specified agent.
+        """
+        if agent_name not in self._agent_locks:
+            self._agent_locks[agent_name] = asyncio.Lock()
+        return self._agent_locks[agent_name]
 
     def _agent_path(self, agent_name: str) -> Path:
         agent_config = self.config.get_dict(f"agents.{agent_name}")

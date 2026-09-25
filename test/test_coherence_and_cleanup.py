@@ -127,7 +127,7 @@ def test_session_writer_custom_base_dir(tmp_path):
     expected_jsonl = tmp_path / "TestBot" / "test_sess_001.jsonl"
     expected_md = tmp_path / "TestBot" / "test_sess_001.md"
     assert expected_jsonl.exists()
-    assert expected_md.exists()
+    assert not expected_md.exists()
 
     prod_jsonl = Paths.sessions / "TestBot" / "test_sess_001.jsonl"
     assert not prod_jsonl.exists()

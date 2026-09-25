@@ -8,7 +8,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Set
 
 from core.channels.base_channel import BaseChannel
-from core.common import Paths
+from core.common import Paths, TaskTracker
 from core.engine import CecioEngine, CommandRouter
 
 try:
@@ -49,6 +49,7 @@ class TelegramChannel(BaseChannel):
         self._startup_completed_agents: Set[str] = set()
         self._startup_tasks_in_progress: Set[str] = set()
         self._background_tasks: Set[asyncio.Task] = set()
+        self._task_tracker = TaskTracker()
 
         self.pending_approvals: Dict[str, asyncio.Future[bool]] = {}
         self._pending_approval_meta: Dict[str, Dict[str, Any]] = {}
@@ -466,9 +467,9 @@ class TelegramChannel(BaseChannel):
                 )
                 if bound_agent_name not in self._startup_completed_agents and bound_agent_name not in self._startup_tasks_in_progress:
                     self._startup_tasks_in_progress.add(bound_agent_name)
-                    bg_task = asyncio.create_task(
+                    bg_task = self._task_tracker.track(asyncio.create_task(
                         self._run_startup_tasks_for_agent(bound_agent_name, tg_eng)
-                    )
+                    ))
                     self._background_tasks.add(bg_task)
                     bg_task.add_done_callback(self._background_tasks.discard)
                 bound_engines[primary_id] = tg_eng
@@ -567,8 +568,8 @@ class TelegramChannel(BaseChannel):
                             "⚠️ <b>Richiesta scaduta o annullata dal riavvio.</b>",
                             parse_mode=ParseMode.HTML,
                         )
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Failed to edit expired approval message: %s", e)
                     return
 
                 meta = self._pending_approval_meta.get(approval_id, {})
@@ -608,8 +609,8 @@ class TelegramChannel(BaseChannel):
                     logger.debug("Failed to edit gate message with HTML: %s", e)
                     try:
                         await query.edit_message_text(f"{icon} Tool '{tool_name}' {action_text} dall'utente.")
-                    except Exception:
-                        pass
+                    except Exception as fallback_e:
+                        logger.debug("Failed editing fallback gate message: %s", fallback_e)
                 return
 
             await query.answer()
@@ -758,12 +759,12 @@ class TelegramChannel(BaseChannel):
                     r = scheduler.get_routine(routine_id)
                     if r:
                         routine_name = r.nome
-                    asyncio.create_task(scheduler.execute_routine(routine_id, manual_force=True))
+                    self._task_tracker.track(asyncio.create_task(scheduler.execute_routine(routine_id, manual_force=True)))
                 safe_name = html.escape(routine_name)
                 try:
                     await query.answer(f"▶️ Avvio routine '{safe_name}'...")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug("Failed answering routine query: %s", e)
 
             elif query.data.startswith("routine_toggle_"):
                 from core.scheduler import BackgroundScheduler
@@ -783,23 +784,23 @@ class TelegramChannel(BaseChannel):
                 state_desc = "🟢 Abilitata" if new_state else "⏸️ Disabilitata"
                 try:
                     await query.answer(f"Routine '{safe_name}': {state_desc}")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug("Failed answering routine toggle query: %s", e)
 
             elif query.data == "hb_trigger":
                 from core.scheduler import BackgroundScheduler
                 scheduler = self._scheduler or BackgroundScheduler.get_instance()
                 if scheduler:
-                    asyncio.create_task(scheduler.trigger_heartbeat(manual_force=True))
+                    self._task_tracker.track(asyncio.create_task(scheduler.trigger_heartbeat(manual_force=True)))
                     try:
                         await query.answer("💓 Battito cardiaco avviato!")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Failed answering hb_trigger query: %s", e)
                 else:
                     try:
                         await query.answer("⚠️ Scheduler non disponibile.")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Failed answering unavailable scheduler query: %s", e)
 
             elif query.data == "hb_toggle":
                 from core.scheduler import BackgroundScheduler
@@ -809,13 +810,13 @@ class TelegramChannel(BaseChannel):
                     state_desc = "🟢 Abilitato" if new_state else "⏸️ Disabilitato"
                     try:
                         await query.answer(f"Heartbeat: {state_desc}")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Failed answering hb_toggle query: %s", e)
                 else:
                     try:
                         await query.answer("⚠️ Scheduler non disponibile.")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.debug("Failed answering unavailable scheduler query: %s", e)
 
         return tg_message_handler, button_callback_handler
 
@@ -926,9 +927,9 @@ class TelegramChannel(BaseChannel):
             # Spawn non-blocking background task for agent startup tasks
             if agent_name not in self._startup_completed_agents and agent_name not in self._startup_tasks_in_progress:
                 self._startup_tasks_in_progress.add(agent_name)
-                bg_task = asyncio.create_task(
+                bg_task = self._task_tracker.track(asyncio.create_task(
                     self._run_startup_tasks_for_agent(agent_name, primary_eng)
-                )
+                ))
                 self._background_tasks.add(bg_task)
                 bg_task.add_done_callback(self._background_tasks.discard)
 
@@ -950,9 +951,7 @@ class TelegramChannel(BaseChannel):
         self._is_running = False
         logger.info("Stopping Telegram channel...")
 
-        for task in list(self._background_tasks):
-            if not task.done():
-                task.cancel()
+        await self._task_tracker.cancel_all(timeout=2.0)
         self._background_tasks.clear()
         self._startup_tasks_in_progress.clear()
 

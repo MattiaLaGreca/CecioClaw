@@ -130,21 +130,61 @@ Per garantire massima pulizia e zero regressioni:
   - Uniformazione delle firme, type hints (mypy/pyright compliant) e docstring su tutti i moduli di `core/`, `tools/` (firma canonica `execute(args, agent_name)` per i 12 tool) e script di supporto.
 - [x] **M5.3 — End-to-End Test Suite & Hardening della CI/Test Runner**
   - Consolidamento della suite di test completa (`pytest`), configurazione deterministica `pytest.ini`, bonifica radicale di `requirements.txt` (via pacchetti inutilizzati, solo dipendenze reali e snelle) e test runner scripts (`run_tests.bat`, `run_tests.sh`).
-- [ ] **M5.4 — Allineamento Documentazione, Config & Setup Finale**
-  - Audit e razionalizzazione definitiva dei campi in `config_template.yaml` (rimozione opzioni obsolete, allineamento commenti e valori di default).
-  - Aggiornamento di `README.md` e guide architetturali per riflettere lo stato finale del sistema.
+- [x] **M5.4 — Allineamento Documentazione, Config & Setup Finale**
+  - Correzione endpoint failover Google Gemini (`/v1beta/openai`), bonifica tool fantasma in `config.yaml`, allineamento 12 tool nativi e `debug_chat_id` in `config_template.yaml`, script bootstrap Linux `run.sh` e documentazione ufficiale `README.md`.
+
+---
+
+### Milestone 6: Sicurezza Proattiva & Cloud Oracle (Kernel Hardening)
+*Obiettivo: Fornire agli agenti un oracolo cloud rapido per compiti complessi e blindare la sicurezza sandboxed.*
+
+- [ ] **M6.1 — Fast Cloud Oracle (`chiedi_oracolo`)**
+  - Tool bot-to-bot verso provider cloud veloce (es. Google Gemini Flash Lite) con prompt sintetico, zero convenevoli e timeout rigido a 15s.
+- [ ] **M6.2 — Protezione Immutabile dei Prompt di Sistema**
+  - Inserimento di `instructions.md`, `agent.md`, `identity.md` e `subagent_directive.md` in `DEFAULT_FORBIDDEN_PATTERNS` di `SecurityGuard`.
+- [ ] **M6.3 — Privilege Escalation Tipizzata con Auto-Backup Pre-Edit**
+  - Eccezione `SecurityEscalationRequired` intercettata da gate approvazione Telegram/CLI e auto-snapshot preventivo in `.backups/pre_edit/`.
+
+---
+
+### Milestone 7: Cognitive Memory 2.0 & Workspace Dinamico (Anti-Bloat)
+*Obiettivo: Ottimizzare l'uso del contesto e rendere istantanea la ricerca nelle memorie storiche.*
+
+- [ ] **M7.1 — Consolidamento Cognitivo della Memoria**
+  - Distillazione periodica asincrona affidata all'agente con eliminazione ridondanze ed estrazione di regole stabili in `memory.md`.
+- [ ] **M7.2 — Resource Tree Indexing (Anti-Context Bloat)**
+  - Sostituzione del dump integrale di `shared_dirs` nel system prompt con un indice gerarchico leggero (nome file, dimensione, timestamp).
+- [ ] **M7.3 — Ricerca Ibrida nelle Sessioni Storiche (`cerca_memoria` 2.0)**
+  - Motore di ricerca SQLite FTS5 locale (nativo Python) con ranking BM25 sub-millisecondo per le sessioni passate.
+
+---
+
+### Milestone 8: Flotta Agenti Specialistici & Bus Multi-Agente Asincrono
+*Obiettivo: Scalare le capacità operative del sistema con ruoli verticali coordinati.*
+
+- [ ] **M8.1 — Profili Agenti Verticali (Architetto, Coding, Tracker, Archivista)**
+  - Configurazione formale di agenti specializzati con directive e toolset dedicati.
+- [ ] **M8.2 — Asynchronous Delegation & Abort Propagation**
+  - Esecuzione non bloccante della delega e propagazione automatica del comando `/stop` a tutti i subagenti attivi.
+- [ ] **M8.3 — Workspace Effimeri per Worker Generici**
+  - Cartelle temporanee isolate `main_workspace/_tmp/worker_<uuid>/` per compiti una tantum con auto-cleanup.
+
+---
+
+### Milestone 9: Ottimizzazione Avanzata Inferenza Locale
+*Obiettivo: Azzerare i tempi di latenza TTFT nei modelli locali.*
+
+- [ ] **M9.1 — Slot Pinning & KV Cache Reuse**
+  - Disaccoppiamento tra chat `session_id` e server `slot_id` su LM Studio / llama.cpp con continuous batching per preservare la KV cache tra rollover.
 
 ---
 
 ## 💡 Backlog Tecnico & Idee Future
 Idee e miglioramenti tracciati per le evoluzioni successive:
 1. **Dual OS Cross-Platform (Windows & Linux Native):** Script `run.sh` con permessi di esecuzione, gestione segnali POSIX (`SIGTERM`/`SIGHUP`) per esecuzione continua come servizio `systemd` 24/7 su server Linux/Raspberry Pi.
-2. **Dynamic Privilege Escalation via Gate Interattivo:** Invece di bloccare alla cieca le azioni cross-sandbox o su file sensibili con `SecurityAccessDeniedError`, proporre un gate di approvazione speciale Telegram/CLI (`[✅ Consenti una volta] [❌ Nega]`).
-3. **Auto-Backup Pre-Modifica Gated:** Ogni file modificato a valle dell'approvazione di un gate viene salvato preventivamente in `.backups/` in modo completamente automatico prima di applicare la modifica.
-4. **Cloud Model Query ("Oracolo / Fast Cloud LLM"):** Tool per consultare un modello cloud ad alte prestazioni (es. Gemini 3.1 Flash-Lite) per compiti di ragionamento complessi, con prompt di sistema ottimizzato per bot-to-bot ("non sprecare token, sii conciso, stai rispondendo a un bot AI") e passaggio contesto tramite file/testo sintetico.
-5. **Protezione da Scrittura Prompt di Sistema:** Protezione esplicita in `SecurityGuard` per impedire la sovrascrittura di `identity.md`, `agent.md`, `instructions.md` e `subagent_directive.md` tramite i normali tool `write_file`.
-6. **Promozione Cosciente della Memoria (Cognitive Memory Consolidation):** Nel processo di consolidamento permanente, è l'agente stesso con il suo vero contesto (la sua identità `identity.md` e la sua memoria attuale `## Generale` / `## Lezioni Apprese`) a vagliare le sessioni chiuse, decidendo in prima persona cosa merita di essere promosso stabilmente.
-6. **Flotta Agenti Specialistici Avanzati:** Implementazione graduale di profili verticali dedicati (Architetto per blueprint e RFC, Coding per implementazione e refactoring, Archivista per documentazione e memoria semantica, Tracker per monitoraggio task e deadline).
-7. **Slot Pinning & Corsie di Inferenza Dedicate (Prefix & KV Cache Optimization):** Possibilità di assegnare a ciascun agente uno `slot_id` statico nel provider LLM locale (es. `llama.cpp` o `LM Studio` con continuous batching), separando la corsia hardware di inferenza dal `session_id` logico della chat. Permette di riciclare la KV cache del prompt di sistema e dei tool (`cache_prompt`) anche a fronte di comandi `/new_session`, abbattendo il TTFT (Time To First Token) a zero ed evitando il *cache thrashing* tra agenti concorrenti.
+2. **Supporto Dinamico `${ENV_VAR}` nel Config:** Risoluzione automatica delle variabili d'ambiente nei percorsi e nelle API key in `config.yaml`.
+3. **Comando di Sistema `/diagnostica`:** Stato di raggiungibilità provider (LM Studio, Gemini), saturazione token sessione attiva, prossimi job scheduler su CLI e Telegram.
+4. **Micro-Webhook Locale:** Endpoint HTTP asincrono locale (porta configurabile) per ricevere notifiche push da script bash, cron o home automation.
+5. **Backup Automatico `/backup`:** Snapshot compresso (`.zip`) di `sessions/`, `agents/*/memory.md` e `main_workspace/` con retention a 14 giorni.
 
 

@@ -258,6 +258,9 @@ def inject_semantic_docs(config_path: str | Path, template_path: str | Path) -> 
                 section_pattern = re.compile(rf"^({tag}:)", re.MULTILINE)
                 if section_pattern.search(updated_config):
                     updated_config = section_pattern.sub(full_block + "\n\\1", updated_config, count=1)
+                else:
+                    # Se non corrisponde a una chiave di primo livello (es. DOC:scheduler), appendi alla fine
+                    updated_config = updated_config.rstrip() + "\n\n" + full_block + "\n"
 
     # Normalizza eventuali sequenze di più di due newlines consecutive
     updated_config = re.sub(r"\n{3,}", "\n\n", updated_config)

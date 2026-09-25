@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import threading
 import time
 import yaml
@@ -27,6 +29,60 @@ from core.common.exceptions import ConfigKeyError, ConfigTypeMismatch
 logger = logging.getLogger("cecioclaw.config")
 
 _MISSING = object()
+_ENV_VAR_PATTERN = re.compile(r"\$\{([A-Za-z0-9_]+)(?::-([^}]*))?\}")
+
+
+def expand_env_vars(data: Any) -> Any:
+    """Recursively expand ${ENV_VAR} or ${ENV_VAR:-default} in data structures."""
+    if isinstance(data, dict):
+        return {k: expand_env_vars(v) for k, v in data.items()}
+    elif isinstance(data, list):
+        return [expand_env_vars(item) for item in data]
+    elif isinstance(data, str):
+        def _replace_match(match: re.Match) -> str:
+            var_name = match.group(1)
+            default_val = match.group(2)
+            if var_name in os.environ:
+                return os.environ[var_name]
+            elif default_val is not None:
+                return default_val
+            return ""
+
+        return _ENV_VAR_PATTERN.sub(_replace_match, data)
+    return data
+
+
+def load_dotenv_if_present(env_path: Optional[Path] = None) -> bool:
+    """Load key-value pairs from .env file into os.environ if not already defined."""
+    if env_path is not None:
+        target = Path(env_path)
+    else:
+        try:
+            target = Paths.root / ".env"
+        except Exception:
+            target = Path(".env")
+
+    if not target.exists() or not target.is_file():
+        return False
+
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=" in line:
+                    key, val = line.split("=", 1)
+                    key = key.strip()
+                    val = val.strip()
+                    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+                        val = val[1:-1]
+                    if key and key not in os.environ:
+                        os.environ[key] = val
+        return True
+    except Exception as e:
+        logger.warning("Failed to load .env from %s: %s", target, e)
+        return False
 
 
 # ─── ConfigStore ─────────────────────────────────────────────────────
@@ -266,8 +322,10 @@ class ConfigStore:
     def _load_yaml(filepath: Path) -> Dict[str, Any]:
         if not filepath.exists():
             raise FileNotFoundError(f"File non trovato: {filepath}")
+        load_dotenv_if_present()
         with open(filepath, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
+            raw = yaml.safe_load(f) or {}
+        return expand_env_vars(raw)
 
     def _resolve(self, path: str) -> Any:
         """Naviga con dot-notation, fallback al template.

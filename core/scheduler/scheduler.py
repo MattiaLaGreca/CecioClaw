@@ -18,6 +18,63 @@ from core.common import Paths, TaskTracker
 
 logger = logging.getLogger("cecioclaw.scheduler")
 
+ROUTINES_YAML_HEADER = """# ══════════════════════════════════════════════════════════════════════════════
+# CecioClaw — Configurazione Routine Pianificate (routines.yaml)
+# ══════════════════════════════════════════════════════════════════════════════
+# Questo file definisce i task periodici schedulati tramite espressioni cron.
+#
+# GUIDA AI CAMPI PER CIASCUNA ROUTINE:
+#   - id:                  Identificativo univoco testuale (es. controllo_bacheca)
+#   - nome:                Nome descrittivo per visualizzazione e log
+#   - quando:              Espressione cron standard a 5 campi (min ora giorno_mese mese giorno_settimana)
+#   - ripeti:              true per esecuzione ricorrente, false per one-shot (auto-disabilitata dopo l'esecuzione)
+#   - tipo:                Modalità di esecuzione:
+#                            * "tool":     esegue direttamente un tool senza invocare l'LLM (deterministico)
+#                            * "agentico": invoca l'LLM con un prompt strutturato e accesso a tutti i tool dell'agente
+#                            * "ibrido":   esegue prima un tool deterministico e passa l'output all'LLM
+#   - tool:                Nome del tool da eseguire (per tipo 'tool' o 'ibrido', es. read_file, finanza)
+#   - tool_args:           Argomenti per il tool (dizionario o stringa)
+#   - prompt:              Prompt testuale inviato all'agente (per tipo 'agentico' o 'ibrido')
+#   - agente:              Agente assegnatario del task (es. BradiBot, RiccBot, TalpaBot)
+#   - canale:              Canale di notifica output: "cli", "telegram", o "auto" (ultimo canale attivo)
+#   - ask_before_execute:  Se true, invia una richiesta di conferma interattiva prima di eseguire
+#   - misfire_policy:      Comportamento se l'orario di esecuzione è stato superato durante il downtime:
+#                            * "run_once": recupera eseguendo una volta all'avvio
+#                            * "skip":     salta e aspetta la prossima scadenza
+#                            * "catchup":  esegue tutti gli intervalli mancati
+#   - session_policy:      "ephemeral" (crea sessione isolata temporanea) o "persistent" (continua sessione principale)
+#   - enabled:             true per abilitare l'esecuzione automatica, false per disattivare
+#   - last_run:            Timestamp ISO dell'ultima esecuzione completata (gestito dal sistema)
+#   - next_run:            Timestamp ISO della prossima esecuzione pianificata (gestito dal sistema)
+#   - status:              Stato attuale: "pending", "running", "completed", "failed", "waiting_approval"
+# ══════════════════════════════════════════════════════════════════════════════
+
+"""
+
+HEARTBEAT_YAML_HEADER = """# ══════════════════════════════════════════════════════════════════════════════
+# CecioClaw — Configurazione Heartbeat Autonomo Multi-Agente (heartbeat.yaml)
+# ══════════════════════════════════════════════════════════════════════════════
+# Questo file definisce il risveglio autonomo periodico di background degli agenti.
+#
+# GUIDA AI PARAMETRI GLOBALI:
+#   - enabled:             Abilita o disabilita il ciclo di heartbeat globale (true / false)
+#   - interval_minutes:    Intervallo di tempo tra cicli consecutivi (in minuti, es. 30)
+#   - active_hours:        Finestra oraria consentita in formato "HH:MM-HH:MM" (es. "00:00-23:59" o "08:00-22:00")
+#   - skip_on_overlap:     Se true, salta il ciclo se un'interazione utente o un altro heartbeat è ancora in corso
+#   - silence_token:       Stringa sentinella (default: "HEARTBEAT_OK"). Se l'agente restituisce questo token,
+#                          il messaggio è considerato vuoto e non viene inviato all'utente.
+#   - default_channel:     Canale predefinito di emissione ("telegram", "cli", o "auto")
+#
+# GUIDA AI PARAMETRI PER AGENTE (agents):
+#   - agente:              Nome dell'agente risvegliato (es. BradiBot, RiccBot, TalpaBot)
+#   - enabled:             Abilita o esclude questo agente specifico dal ciclo di heartbeat
+#   - checklist:           Istruzioni e prompt operativo per guidare l'ispezione autonoma
+#   - forced_tools:        Elenco di tool deterministici da eseguire prima della valutazione (opzionale)
+#   - canale:              Canale di notifica specifico per questo agente (default: telegram)
+# ══════════════════════════════════════════════════════════════════════════════
+
+"""
+
 
 # =============================================================================
 # Cron & Time Calculation Utilities (Zero External Dependencies)
@@ -654,7 +711,7 @@ class BackgroundScheduler:
             self.routines_path.parent.mkdir(parents=True, exist_ok=True)
             routines_list = [r.to_dict() for r in self.routines.values()]
             payload = {"routines": routines_list}
-            encoded = yaml.dump(payload, sort_keys=False, allow_unicode=True)
+            encoded = ROUTINES_YAML_HEADER + yaml.dump(payload, sort_keys=False, allow_unicode=True)
 
             with tempfile.NamedTemporaryFile(
                 "w",
@@ -711,7 +768,7 @@ class BackgroundScheduler:
         try:
             self.heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
             payload = self.heartbeat_config.to_dict()
-            encoded = yaml.dump(payload, sort_keys=False, allow_unicode=True)
+            encoded = HEARTBEAT_YAML_HEADER + yaml.dump(payload, sort_keys=False, allow_unicode=True)
 
             with tempfile.NamedTemporaryFile(
                 "w",

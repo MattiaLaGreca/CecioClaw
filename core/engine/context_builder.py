@@ -107,17 +107,14 @@ class ContextBuilder:
                     except Exception as e:
                         logger.warning(f"Failed to read {filename}: {e}")
                         
-            # 5. Shared directories
-            for sd in shared_dirs:
-                sd_path = Path(sd)
-                if sd_path.exists() and sd_path.is_dir():
-                    for file_path in sorted(sd_path.iterdir()):
-                        if file_path.is_file() and file_path.suffix.lower() in (".md", ".txt"):
-                            try:
-                                content = await self._read_file_cached(file_path)
-                                parts.append(f"### {sd}/{file_path.name}\n{content}")
-                            except Exception as e:
-                                logger.warning(f"Failed to read {file_path}: {e}")
+            # 5. Shared directories (working directories)
+            if shared_dirs:
+                dirs_list = "\n".join(f"- `{sd}`" for sd in shared_dirs)
+                parts.append(
+                    f"### Cartelle di Lavoro Condivise (shared_dirs)\n"
+                    f"{dirs_list}\n"
+                    f"*(I file in queste cartelle sono accessibili tramite i tool 'list_directory', 'read_file' e 'write_file')*"
+                )
 
             # 6. Memory
             try:

@@ -1,3 +1,25 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# CecioClaw — Configurazione Heartbeat Autonomo Multi-Agente (heartbeat.yaml)
+# ══════════════════════════════════════════════════════════════════════════════
+# Questo file definisce il risveglio autonomo periodico di background degli agenti.
+#
+# GUIDA AI PARAMETRI GLOBALI:
+#   - enabled:             Abilita o disabilita il ciclo di heartbeat globale (true / false)
+#   - interval_minutes:    Intervallo di tempo tra cicli consecutivi (in minuti, es. 30)
+#   - active_hours:        Finestra oraria consentita in formato "HH:MM-HH:MM" (es. "00:00-23:59" o "08:00-22:00")
+#   - skip_on_overlap:     Se true, salta il ciclo se un'interazione utente o un altro heartbeat è ancora in corso
+#   - silence_token:       Stringa sentinella (default: "HEARTBEAT_OK"). Se l'agente restituisce questo token,
+#                          il messaggio è considerato vuoto e non viene inviato all'utente.
+#   - default_channel:     Canale predefinito di emissione ("telegram", "cli", o "auto")
+#
+# GUIDA AI PARAMETRI PER AGENTE (agents):
+#   - agente:              Nome dell'agente risvegliato (es. BradiBot, RiccBot, TalpaBot)
+#   - enabled:             Abilita o esclude questo agente specifico dal ciclo di heartbeat
+#   - checklist:           Istruzioni e prompt operativo per guidare l'ispezione autonoma
+#   - forced_tools:        Elenco di tool deterministici da eseguire prima della valutazione (opzionale)
+#   - canale:              Canale di notifica specifico per questo agente (default: telegram)
+# ══════════════════════════════════════════════════════════════════════════════
+
 enabled: false
 interval_minutes: 30
 active_hours: 00:00-23:59

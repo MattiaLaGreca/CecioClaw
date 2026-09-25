@@ -111,6 +111,19 @@ def _get_agent_allowed_dirs(agent_name: str) -> list[Path]:
 
 
 # ------------------------------------------------------------------
+# 2b. Privilege Escalation Exception
+# ------------------------------------------------------------------
+class SecurityEscalationRequired(Exception):
+    """Sollevata quando un'operazione su file richiede privilegi speciali o esce dalla sandbox."""
+
+    def __init__(self, path: Union[str, Path], operation: str = "write", reason: str = ""):
+        self.path = Path(path)
+        self.operation = operation
+        self.reason = reason or f"Richiesta di privilege escalation per operazione '{operation}' su '{path}'"
+        super().__init__(self.reason)
+
+
+# ------------------------------------------------------------------
 # 3. SecurityGuard — Guardrail di sicurezza e privacy
 # ------------------------------------------------------------------
 class SecurityGuard:

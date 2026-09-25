@@ -148,6 +148,7 @@ async def test_get_context_size_info_hybrid():
             "new_session_on_startup": True,
         }
         engine = CecioEngine(config=mock_config, client_id="cli", agent_name="TestAgent")
+        engine.token_estimator = TokenEstimator(use_tiktoken=False)
 
         # Initial state
         stats = engine._get_context_size_info()

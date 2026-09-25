@@ -7,7 +7,7 @@ import asyncio
 import httpx
 import logging
 from typing import List, Dict, Any, Tuple, Optional
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from core.common import LMStudioError, Paths, LoggerManager, normalize_tool_arguments, repair_json
 from .telemetry import GenerationMetrics
 
@@ -69,6 +69,7 @@ class LLMClient:
     _SENSITIVE_LOG_KEYS = {"api_key", "token", "password", "secret"}
     _local_semaphore: asyncio.Semaphore = asyncio.Semaphore(1)
     _user_turns_active: int = 0
+    _slot_locks: Dict[Any, asyncio.Lock] = {}
 
     @classmethod
     def is_local_endpoint(cls, url: str) -> bool:
@@ -85,47 +86,73 @@ class LLMClient:
         return cls._user_turns_active
 
     @classmethod
+    def get_slot_lock(cls, slot_id: Any) -> asyncio.Lock:
+        """Restituisce il lock dedicato per uno specifico slot di inferenza."""
+        if slot_id not in cls._slot_locks:
+            cls._slot_locks[slot_id] = asyncio.Lock()
+        return cls._slot_locks[slot_id]
+
+    @classmethod
     def reset_inference_state(cls) -> None:
         cls._local_semaphore = asyncio.Semaphore(1)
         cls._user_turns_active = 0
+        cls._slot_locks.clear()
+
+    def get_agent_slot_id(self) -> Optional[Any]:
+        """Recupera l'inference_slot_id per l'agente corrente da config."""
+        try:
+            from core.config import get_store
+            store = get_store()
+            current_agent = getattr(self._engine, "current_agent", None)
+            if current_agent:
+                return store.get_default(f"agents.{current_agent}.inference_slot_id", default=None)
+        except Exception:
+            pass
+        return None
 
     @asynccontextmanager
-    async def inference_lock(self, url: str, is_background: Optional[bool] = None):
-        """Context manager enforcing single-inference on local GPU with user precedence."""
+    async def inference_lock(self, url: str, is_background: Optional[bool] = None, slot_id: Optional[Any] = None):
+        """Context manager enforcing single-inference on local GPU with user precedence and per-slot serialization."""
         is_local = self.is_local_endpoint(url)
         if not is_local:
             yield
             return
 
+        if slot_id is None:
+            slot_id = self.get_agent_slot_id()
+
+        slot_lock = self.get_slot_lock(slot_id) if slot_id is not None else None
+
         if is_background is None:
             is_background = getattr(self._engine, "is_background", False) or getattr(self._engine, "_is_background_turn", False)
 
-        if is_background:
-            has_lock = False
-            try:
-                await LLMClient._local_semaphore.acquire()
-                has_lock = True
-                while LLMClient._user_turns_active > 0:
-                    LLMClient._local_semaphore.release()
-                    has_lock = False
-                    await asyncio.sleep(0.05)
+        async with slot_lock if slot_lock else nullcontext():
+            if is_background:
+                has_lock = False
+                try:
                     await LLMClient._local_semaphore.acquire()
                     has_lock = True
-                yield
-            finally:
-                if has_lock:
-                    LLMClient._local_semaphore.release()
-        else:
-            # Interactive user turn: takes precedence
-            LLMClient._user_turns_active += 1
-            try:
-                await LLMClient._local_semaphore.acquire()
-                try:
+                    while LLMClient._user_turns_active > 0:
+                        LLMClient._local_semaphore.release()
+                        has_lock = False
+                        await asyncio.sleep(0.05)
+                        await LLMClient._local_semaphore.acquire()
+                        has_lock = True
                     yield
                 finally:
-                    LLMClient._local_semaphore.release()
-            finally:
-                LLMClient._user_turns_active = max(0, LLMClient._user_turns_active - 1)
+                    if has_lock:
+                        LLMClient._local_semaphore.release()
+            else:
+                # Interactive user turn: takes precedence
+                LLMClient._user_turns_active += 1
+                try:
+                    await LLMClient._local_semaphore.acquire()
+                    try:
+                        yield
+                    finally:
+                        LLMClient._local_semaphore.release()
+                finally:
+                    LLMClient._user_turns_active = max(0, LLMClient._user_turns_active - 1)
 
     def __init__(self, engine: Any) -> None:
         """Initialize LLMClient bound to the parent CecioEngine.
@@ -313,6 +340,12 @@ class LLMClient:
             payload["tools"] = dispatcher.get_tools_schema(self._engine.current_agent)
         else:
             payload["tools"] = []
+
+        if self.is_local_endpoint(url):
+            slot_id = self.get_agent_slot_id()
+            if slot_id is not None:
+                payload["id_slot"] = slot_id
+                payload["slot_id"] = slot_id
 
         headers = {"Content-Type": "application/json"}
         if p_cfg.get("api_key"):

@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Union
 from core.common import Paths
 from core.common.async_io import atomic_write_text, safe_read_text
 from core.common.exceptions import SecurityAccessDeniedError
-from core.common.path_resolver import SecurityGuard, _get_agent_allowed_dirs
+from core.common.path_resolver import SecurityGuard, SecurityEscalationRequired, _get_agent_allowed_dirs
 from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = logging.getLogger("cecioclaw.tools.write_file")
@@ -228,17 +228,35 @@ class WriteFileTool(BaseTool):
                 error="SystemPromptImmutable",
             )
 
-        # Validazione di sicurezza Sandbox
-        try:
-            target_path = _resolve_safe_path(path, agent_name)
-        except SecurityAccessDeniedError as e:
-            if Path(path).name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
+        # Validazione di sicurezza Sandbox con supporto Privilege Escalation
+        allow_escalation = bool(args.get("allow_escalation", False))
+        if allow_escalation:
+            is_safe, resolved, err_msg = SecurityGuard.check_safety(path, agent_name=None)
+            if not is_safe:
+                return ToolResult(success=False, output=f"❌ {err_msg}", error=err_msg)
+            target_path = resolved
+        else:
+            try:
+                target_path = _resolve_safe_path(path, agent_name)
+            except SecurityAccessDeniedError as e:
+                if Path(path).name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
+                    return ToolResult(
+                        success=False,
+                        output="❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
+                        error="SystemPromptImmutable",
+                    )
+                # Se è fuori sandbox ma all'interno della root di progetto, segnala escalation
+                raw_path = Path(path)
+                resolved = (Paths.root / raw_path).resolve() if not raw_path.is_absolute() else raw_path.resolve()
+                escalation_eligible = Paths.root.resolve() in resolved.parents or resolved == Paths.root.resolve()
+                if args.get("require_escalation") and escalation_eligible:
+                    raise SecurityEscalationRequired(path=resolved, operation="write", reason=str(e))
                 return ToolResult(
                     success=False,
-                    output="❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
-                    error="SystemPromptImmutable",
+                    output=f"❌ {e}",
+                    error=str(e),
+                    data={"escalation_required": escalation_eligible, "path": str(resolved), "operation": "write", "reason": str(e)} if escalation_eligible else None
                 )
-            return ToolResult(success=False, output=f"❌ {e}", error=str(e))
 
         if target_path.name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
             return ToolResult(

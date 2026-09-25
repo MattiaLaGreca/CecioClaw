@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from core.channels.base_channel import BaseChannel
 from core.common import Paths, TaskTracker
+from core.common.async_io import atomic_write_json, safe_read_text
 from core.engine import CecioEngine, CommandRouter
 
 try:
@@ -48,7 +49,6 @@ class TelegramChannel(BaseChannel):
         self._bound_engines_by_agent: Dict[str, Dict[str, CecioEngine]] = {}
         self._startup_completed_agents: Set[str] = set()
         self._startup_tasks_in_progress: Set[str] = set()
-        self._background_tasks: Set[asyncio.Task] = set()
         self._task_tracker = TaskTracker()
 
         self.pending_approvals: Dict[str, asyncio.Future[bool]] = {}
@@ -56,6 +56,11 @@ class TelegramChannel(BaseChannel):
 
         self._scheduler: Optional[Any] = None
         self._is_running = False
+
+    @property
+    def _background_tasks(self) -> Set[asyncio.Task]:
+        """Backward compatibility property proxying active tasks from task tracker."""
+        return self._task_tracker.active_tasks
 
     def get_debug_chat_id(self) -> Optional[str]:
         """Retrieve configured debug_chat_id from explicit setting or config."""
@@ -467,11 +472,9 @@ class TelegramChannel(BaseChannel):
                 )
                 if bound_agent_name not in self._startup_completed_agents and bound_agent_name not in self._startup_tasks_in_progress:
                     self._startup_tasks_in_progress.add(bound_agent_name)
-                    bg_task = self._task_tracker.track(asyncio.create_task(
+                    self._task_tracker.track(asyncio.create_task(
                         self._run_startup_tasks_for_agent(bound_agent_name, tg_eng)
                     ))
-                    self._background_tasks.add(bg_task)
-                    bg_task.add_done_callback(self._background_tasks.discard)
                 bound_engines[primary_id] = tg_eng
                 self._telegram_engines_registry.append(tg_eng)
 
@@ -627,11 +630,12 @@ class TelegramChannel(BaseChannel):
 
                 notify_file = Paths.logs / "restart_notify.json"
                 try:
-                    notify_file.write_text(
-                        json.dumps({
+                    await atomic_write_json(
+                        notify_file,
+                        {
                             "chat_id": target_chat_id,
                             "agent_name": bound_agent_name,
-                        })
+                        }
                     )
                     logger.info(
                         "Saved restart notify target: chat=%s, agent=%s",
@@ -644,7 +648,7 @@ class TelegramChannel(BaseChannel):
                 if CommandRouter.restart_callback:
                     res = CommandRouter.restart_callback()
                     if asyncio.iscoroutine(res):
-                        asyncio.create_task(res)
+                        self._task_tracker.track(asyncio.create_task(res))
 
             elif query.data == "restart_cancel":
                 try:
@@ -721,7 +725,7 @@ class TelegramChannel(BaseChannel):
                     r = scheduler.get_routine(routine_id)
                     if r:
                         routine_name = r.nome
-                    asyncio.create_task(scheduler.execute_routine(routine_id, manual_force=True))
+                    self._task_tracker.track(asyncio.create_task(scheduler.execute_routine(routine_id, manual_force=True)))
                 safe_name = html.escape(routine_name)
                 try:
                     await query.edit_message_text(
@@ -828,7 +832,10 @@ class TelegramChannel(BaseChannel):
         try:
             from telegram.constants import ParseMode
 
-            data = json.loads(notify_file.read_text(encoding="utf-8"))
+            content = await safe_read_text(notify_file)
+            if not content.strip():
+                return
+            data = json.loads(content)
             target_chat_id = data.get("chat_id")
             target_agent = data.get("agent_name")
             if target_chat_id and target_agent:
@@ -927,11 +934,9 @@ class TelegramChannel(BaseChannel):
             # Spawn non-blocking background task for agent startup tasks
             if agent_name not in self._startup_completed_agents and agent_name not in self._startup_tasks_in_progress:
                 self._startup_tasks_in_progress.add(agent_name)
-                bg_task = self._task_tracker.track(asyncio.create_task(
+                self._task_tracker.track(asyncio.create_task(
                     self._run_startup_tasks_for_agent(agent_name, primary_eng)
                 ))
-                self._background_tasks.add(bg_task)
-                bg_task.add_done_callback(self._background_tasks.discard)
 
         if active_tokens:
             self._is_running = True
@@ -952,7 +957,6 @@ class TelegramChannel(BaseChannel):
         logger.info("Stopping Telegram channel...")
 
         await self._task_tracker.cancel_all(timeout=2.0)
-        self._background_tasks.clear()
         self._startup_tasks_in_progress.clear()
 
         await self.cancel_pending_approvals()

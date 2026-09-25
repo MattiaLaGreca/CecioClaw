@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Union
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from core.scheduler import BackgroundScheduler
 
 logger = logging.getLogger("cecioclaw.tools.routine")
@@ -144,7 +144,7 @@ class RoutineTool(BaseTool):
             }
         return {}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Create or update a scheduled routine via BackgroundScheduler.
 
         Args:
@@ -152,25 +152,41 @@ class RoutineTool(BaseTool):
             agent_name: Name of the agent owning or executing the routine. Defaults to "default".
 
         Returns:
-            Confirmation or error message string.
+            ToolResult containing confirmation or error message.
         """
         scheduler = BackgroundScheduler.get_instance()
         if not scheduler:
-            return "❌ Scheduler di sistema non attivo o non disponibile."
+            return ToolResult(
+                success=False,
+                output="❌ Scheduler di sistema non attivo o non disponibile.",
+                error="Scheduler unavailable"
+            )
 
         if not isinstance(args, dict):
-            return "❌ Argomenti del tool routine non validi (atteso dizionario)."
+            return ToolResult(
+                success=False,
+                output="❌ Argomenti del tool routine non validi (atteso dizionario).",
+                error="Invalid arguments"
+            )
 
         routine_id = str(args.get("id", "")).strip()
         nome = str(args.get("nome", "")).strip()
         quando = str(args.get("quando", "")).strip()
 
         if not routine_id:
-            return "❌ Parametro 'id' mancante per la routine."
+            return ToolResult(
+                success=False,
+                output="❌ Parametro 'id' mancante per la routine.",
+                error="Missing routine id"
+            )
         if not nome:
             args["nome"] = routine_id
         if not quando:
-            return "❌ Parametro 'quando' mancante (es. '0 9 * * *' o 'ogni 1h')."
+            return ToolResult(
+                success=False,
+                output="❌ Parametro 'quando' mancante (es. '0 9 * * *' o 'ogni 1h').",
+                error="Missing 'quando'"
+            )
 
         # Apply default agent if omitted
         if "agente" not in args or not args["agente"]:
@@ -182,7 +198,7 @@ class RoutineTool(BaseTool):
             gate_desc = "✅ Richiesta approvazione Telegram" if entry.ask_before_execute else "Diretta"
             state_desc = "🟢 Abilitata" if entry.enabled else "⏸️ Disabilitata"
 
-            return (
+            output_text = (
                 f"✅ Routine '{entry.nome}' configurata con successo!\n"
                 f"• 🆔 ID: {entry.id}\n"
                 f"• ⏰ Pianificazione: {entry.quando} ({rec_desc})\n"
@@ -191,6 +207,11 @@ class RoutineTool(BaseTool):
                 f"• 🛡️ Gate: {gate_desc}\n"
                 f"• 📊 Stato: {state_desc}"
             )
+            return ToolResult(success=True, output=output_text, data={"id": entry.id})
         except Exception as e:
             logger.error("Errore configurazione routine: %s", e)
-            return f"❌ Errore durante la configurazione della routine: {e}"
+            return ToolResult(
+                success=False,
+                output=f"❌ Errore durante la configurazione della routine: {e}",
+                error=str(e)
+            )

@@ -22,6 +22,21 @@ class EngineExecutor:
         """
         self._engine = engine
 
+    @staticmethod
+    def _evaluate_legacy_tool_success(tool_result_str: str) -> bool:
+        """Robust heuristic to evaluate success of legacy string tool outputs."""
+        lower_res = tool_result_str.lower()
+        has_error_word = any(w in lower_res for w in ("errore", "error", "failed"))
+        is_negated_error = any(
+            phrase in lower_res
+            for phrase in (
+                "nessun errore", "senza errore", "zero errori", "0 errori",
+                "zero errors", "0 errors", "zero error", "0 error",
+                "no error", "no errors", "nessun error"
+            )
+        )
+        return not (lower_res.startswith("❌") or (has_error_word and not is_negated_error))
+
     async def process_input(
         self,
         raw_text: str,
@@ -365,8 +380,7 @@ class EngineExecutor:
                         else:
                             tool_result_str = str(tool_res_raw)
                             # Fallback euristico robusto per stringhe legacy
-                            lower_res = tool_result_str.lower()
-                            success = not (lower_res.startswith("❌") or "errore" in lower_res or "error" in lower_res or "failed" in lower_res)
+                            success = self._evaluate_legacy_tool_success(tool_result_str)
                     except asyncio.CancelledError:
                         logger.info(f"Tool execution for '{tool_name}' cancelled by user abort.")
                         tool_cancel_msg = f"[Interrotto dall'utente: tool '{tool_name}' interrotto]"

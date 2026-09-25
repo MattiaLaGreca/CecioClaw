@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from core.common import Paths
+from core.common.async_io import safe_read_text
 from core.common.exceptions import SecurityAccessDeniedError
 from core.common.path_resolver import SecurityGuard, _get_agent_allowed_dirs
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = logging.getLogger("cecioclaw.tools.read_file")
 
@@ -161,7 +162,7 @@ class ReadFileTool(BaseTool):
 
         return {"path": path_str, "offset": offset, "limit": limit}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Esegue la lettura controllata del file con verifica sandbox.
 
         Args:
@@ -169,11 +170,11 @@ class ReadFileTool(BaseTool):
             agent_name: Nome dell'agente chiamante. Defaults to "default".
 
         Returns:
-            Contenuto testuale del file (o porzione) con numerazione righe o messaggio di errore.
+            ToolResult contenente il testo o messaggio di errore.
         """
         path = str(args.get("path", "")).strip()
         if not path:
-            return "❌ Specificare il percorso del file da leggere ('path')."
+            return ToolResult(success=False, output="❌ Specificare il percorso del file da leggere ('path').", error="Missing path")
 
         raw_offset = args.get("offset", 1)
         raw_limit = args.get("limit", 200)
@@ -192,29 +193,35 @@ class ReadFileTool(BaseTool):
         try:
             target_path = _resolve_safe_path(path, agent_name)
         except SecurityAccessDeniedError as e:
-            return f"❌ {e}"
+            return ToolResult(success=False, output=f"❌ {e}", error=str(e))
 
         if not target_path.exists():
-            return f"❌ File non trovato: '{path}'."
+            return ToolResult(success=False, output=f"❌ File non trovato: '{path}'.", error="File not found")
 
         if target_path.is_dir():
-            return f"❌ Il percorso '{path}' è una cartella, non un file. Usa 'list_directory' per esplorarla."
+            err = f"Il percorso '{path}' è una cartella, non un file. Usa 'list_directory' per esplorarla."
+            return ToolResult(success=False, output=f"❌ {err}", error=err)
 
         try:
-            content = target_path.read_text(encoding="utf-8", errors="replace")
+            content = await safe_read_text(target_path, encoding="utf-8")
         except UnicodeDecodeError:
-            return f"❌ Impossibile leggere '{path}' come testo (possibile file binario)."
+            err = f"Impossibile leggere '{path}' come testo (possibile file binario)."
+            return ToolResult(success=False, output=f"❌ {err}", error=err)
         except Exception as e:
-            return f"❌ Errore durante la lettura di '{path}': {e}"
+            err = f"Errore durante la lettura di '{path}': {e}"
+            return ToolResult(success=False, output=f"❌ {err}", error=str(e))
 
         lines = content.splitlines()
         total_lines = len(lines)
 
         if total_lines == 0:
-            return f"ℹ️ Il file '{path}' è vuoto (0 righe)."
+            return ToolResult(success=True, output=f"ℹ️ Il file '{path}' è vuoto (0 righe).")
 
         if offset > total_lines:
-            return f"⚠️ Offset {offset} oltre la fine del file '{path}' (totale righe: {total_lines})."
+            return ToolResult(
+                success=True,
+                output=f"⚠️ Offset {offset} oltre la fine del file '{path}' (totale righe: {total_lines})."
+            )
 
         start_idx = offset - 1
         end_idx = min(total_lines, start_idx + limit)
@@ -228,4 +235,4 @@ class ReadFileTool(BaseTool):
         if end_idx < total_lines:
             output.append(f"\n[... Altre {total_lines - end_idx} righe disponibili. Usa offset={end_idx + 1} per continuare ...]")
 
-        return "".join(output)
+        return ToolResult(success=True, output="".join(output))

@@ -33,6 +33,13 @@ class ContextBuilder:
         self._file_cache[file_path] = (mtime, content)
         return content
 
+    def get_agent_dir(self) -> Path:
+        """Resolve current agent working directory based on config."""
+        agent_config = getattr(self._engine, "agent_config", {}) or {}
+        current_agent = getattr(self._engine, "current_agent", "default")
+        raw_workdir = agent_config.get("working_dir") or agent_config.get("working_directory") or f"agents/{current_agent}"
+        return Path(raw_workdir)
+
     async def build_system_prompt(self, memory_mgr: Any) -> str:
         """Construct the system prompt dynamically based on config and directories.
 
@@ -43,9 +50,8 @@ class ContextBuilder:
             Formatted full system prompt string.
         """
         agent_config = self._engine.agent_config
-        current_agent = self._engine.current_agent
-        work_dir_name = agent_config.get("working_directory") or f"agents/{current_agent}"
-        agent_dir = Path(work_dir_name)
+        current_agent = getattr(self._engine, "current_agent", "default")
+        agent_dir = self.get_agent_dir()
         
         load_optional_context = agent_config.get("load_optional_context", [])
         if isinstance(load_optional_context, str):

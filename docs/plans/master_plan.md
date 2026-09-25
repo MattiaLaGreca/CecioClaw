@@ -141,6 +141,13 @@ Per garantire massima pulizia e zero regressioni:
   - Task lifecycle management con `TaskTracker` per prevenire GC anticipata e garantire shutdown ordinato.
   - Semaforo locale e serializzazione inferenza LLM per prioritizzare le richieste interattive utente rispetto ai task di background.
   - Lock per-agente in `MemoryManager` e rimozione definitiva degli stub obsoleti (`core/session/session_writer.py`, `core/engine/router.py`).
+- [x] **M5.6 — Stabilization, Kernel Hardening Hotfix & Tool Standardization**
+  - Fix semaphore leak in `inference_lock` (`llm_client.py`) con flag `has_lock` per impedire la rottura del mutex GPU in caso di cancellazione asincrona.
+  - Scritture atomiche non bloccanti in `write_file` con `atomic_write_text` per azzerare rischi di data loss su stop o crash improvvisi.
+  - Unificazione simmetrica delle chiavi di configurazione `working_dir` e `working_directory` in context builder, memory manager e path resolver.
+  - Standardizzazione ed adozione della dataclass `ToolResult` su tutti i 12 tool nativi con eliminazione dei falsi negativi/positivi nell'euristica di `executor.py`.
+  - Logging stack trace delle eccezioni non gestite nei background task di `TaskTracker`.
+  - Bonifica I/O sincrono su logging `api_debug`, scansione memorie su thread dedicato e lock asincroni thread-safe in `MemoryManager`.
 
 ---
 

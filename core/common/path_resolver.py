@@ -82,14 +82,16 @@ def _get_agent_allowed_dirs(agent_name: str) -> list[Path]:
         store = get_store()
         agent_cfg = store.get_default(f"agents.{lookup_agent}", default=None)
         if isinstance(agent_cfg, dict):
-            w_dir = agent_cfg.get("working_dir")
+            w_dir = agent_cfg.get("working_dir") or agent_cfg.get("working_directory") or f"agents/{lookup_agent}"
             if w_dir and isinstance(w_dir, str):
                 allowed.append((ROOT / w_dir).resolve())
-            s_dirs = agent_cfg.get("shared_dirs", [])
+            s_dirs = agent_cfg.get("shared_dirs") or agent_cfg.get("shared_directories") or []
             if isinstance(s_dirs, list):
                 for sd in s_dirs:
                     if sd and isinstance(sd, str):
                         allowed.append((ROOT / sd).resolve())
+            elif isinstance(s_dirs, str):
+                allowed.append((ROOT / s_dirs).resolve())
     except Exception:
         pass
 

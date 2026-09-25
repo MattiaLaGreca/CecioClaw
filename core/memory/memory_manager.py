@@ -60,11 +60,17 @@ class MemoryManager:
         return self._agent_locks[agent_name]
 
     def _agent_path(self, agent_name: str) -> Path:
-        agent_config = self.config.get_dict(f"agents.{agent_name}")
-        agent_path = Paths.resolve(agent_config.get("working_directory", f"agents/{agent_name}"))
+        agent_config = self.config.get_dict(f"agents.{agent_name}") or {}
+        raw_workdir = agent_config.get("working_dir") or agent_config.get("working_directory") or f"agents/{agent_name}"
+        agent_path = Paths.resolve(raw_workdir)
         if not agent_path.exists():
             raise MemoryError(f"Agent directory not found: {agent_path}")
         return agent_path
+
+    async def append_to_memory_async(self, agent_name: str, content: str, section: str = "Generale") -> None:
+        """Append content to agent memory file asynchronously, serialized by agent lock."""
+        async with self.get_agent_lock(agent_name):
+            await asyncio.to_thread(self.append_to_memory, agent_name, content, section)
     
     def append_to_memory(self, agent_name: str, content: str, section: str = "Generale") -> None:
         """
@@ -238,7 +244,7 @@ class MemoryManager:
 
         current = mem_path.read_text(encoding="utf-8")
 
-        summary_clean = summary.strip()
+        summary_clean = str(summary.output if hasattr(summary, "output") else summary).strip()
         if not summary_clean.startswith(f"### Session {session_id}") and not summary_clean.startswith(f"### {session_id}"):
             new_block = f"### Session {session_id}\n{summary_clean}"
         else:
@@ -405,3 +411,24 @@ class MemoryManager:
             "added_lessons": added_les,
             "cleared_sessions_count": len(closed_sessions)
         }
+
+    async def consolidate_memory_async(
+        self,
+        agent_name: str,
+        distilled_general: Optional[List[str]] = None,
+        distilled_lessons: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """Consolidate agent memory asynchronously, serialized by agent lock."""
+        async with self.get_agent_lock(agent_name):
+            return await asyncio.to_thread(self.consolidate_memory, agent_name, distilled_general, distilled_lessons)
+
+    async def append_session_summary_async(
+        self,
+        agent_name: str,
+        session_id: str,
+        summary: Any,
+        max_rolling: int = 3
+    ) -> None:
+        """Append session summary to agent memory asynchronously, serialized by agent lock."""
+        async with self.get_agent_lock(agent_name):
+            await asyncio.to_thread(self.append_session_summary, agent_name, session_id, summary, max_rolling)

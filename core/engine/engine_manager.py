@@ -276,8 +276,10 @@ class CecioEngine:
         for k in ("models", "tools"):
             raw.pop(k, None)
             
-        if "working_dir" in raw and "working_directory" not in raw:
-            raw["working_directory"] = raw.pop("working_dir")
+        work_dir = raw.get("working_dir") or raw.get("working_directory")
+        if work_dir:
+            raw["working_dir"] = work_dir
+            raw["working_directory"] = work_dir
         return raw
 
     def _print(self, *args: Any, **kwargs: Any) -> None:

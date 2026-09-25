@@ -14,7 +14,7 @@ try:
     from .finance_tracker import FinanceTracker
 except ImportError:
     from tools.finanza.finance_tracker import FinanceTracker
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = getLogger("cecioclaw.tools.finanza")
 
@@ -210,7 +210,7 @@ class FinanzaTool(BaseTool):
         # Custom or unknown command (e.g. 'main')
         return {"action": tokens[0], "args": tokens[1:]}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> ToolResult:
         """Execute a finanza command received as structured JSON dictionary.
 
         Args:
@@ -218,7 +218,7 @@ class FinanzaTool(BaseTool):
             agent_name: Name of the agent invoking the tool. Defaults to "default".
 
         Returns:
-            String output of the finance operation or help/error text.
+            ToolResult containing output of the finance operation or help/error text.
         """
         if not isinstance(args, dict):
             args = self.parse_cli_args(args)
@@ -226,22 +226,28 @@ class FinanzaTool(BaseTool):
         if not args:
             if hasattr(self.tracker, "cmd_help"):
                 res = self.tracker.cmd_help()
-                return await res if inspect.isawaitable(res) else res
-            return "Nessuna azione specificata."
+                out = await res if inspect.isawaitable(res) else res
+                return ToolResult(success=True, output=str(out))
+            return ToolResult(success=False, output="Nessuna azione specificata.", error="Missing action")
 
         action = str(args.get("action", "")).lower().replace('-', '_')
         if not action or action == "help":
             if hasattr(self.tracker, "cmd_help"):
                 res = self.tracker.cmd_help()
-                return await res if inspect.isawaitable(res) else res
-            return "Nessuna azione specificata."
+                out = await res if inspect.isawaitable(res) else res
+                return ToolResult(success=True, output=str(out))
+            return ToolResult(success=False, output="Nessuna azione specificata.", error="Missing action")
 
         # Dispatch to internal tracker method
         method_name = f'cmd_{action}'
         method = getattr(self.tracker, method_name, None)
         
         if not method:
-            return f"Error: Azione '{action}' non trovata nel tracker interno."
+            return ToolResult(
+                success=False,
+                output=f"Error: Azione '{action}' non trovata nel tracker interno.",
+                error=f"Azione '{action}' non trovata"
+            )
 
         # Pass structured arguments directly, eliminating positional string adapter
         call_kwargs = {k: v for k, v in args.items() if k != "action"}
@@ -255,9 +261,9 @@ class FinanzaTool(BaseTool):
                 
             if inspect.isawaitable(result):
                 result = await result
-            return str(result)
+            return ToolResult(success=True, output=str(result))
         except Exception as e:
-            raise RuntimeError(f"Errore in '{action}': {str(e)}")
+            return ToolResult(success=False, output=f"❌ Errore contabile: {e}", error=str(e))
 
 
 # Backwards compatibility alias

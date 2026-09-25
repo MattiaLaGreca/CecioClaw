@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from core.common import Paths
+from core.common.async_io import atomic_write_text, safe_read_text
 from core.common.exceptions import SecurityAccessDeniedError
 from core.common.path_resolver import SecurityGuard, _get_agent_allowed_dirs
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = logging.getLogger("cecioclaw.tools.write_file")
 
@@ -192,7 +193,7 @@ class WriteFileTool(BaseTool):
             result["end_line"] = end_line
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Esegue la scrittura controllata del file con verifica sandbox e creazione cartelle.
 
         Args:
@@ -200,15 +201,15 @@ class WriteFileTool(BaseTool):
             agent_name: Nome dell'agente chiamante. Defaults to "default".
 
         Returns:
-            Messaggio di conferma avvenuta scrittura o stringa di errore.
+            ToolResult con messaggio di conferma avvenuta scrittura o errore.
         """
         path = str(args.get("path", "")).strip()
         if not path:
-            return "❌ Specificare il percorso del file ('path')."
+            return ToolResult(success=False, output="❌ Specificare il percorso del file ('path').", error="Missing path")
 
         content = args.get("content")
         if content is None:
-            return "❌ Specificare il contenuto testuale da scrivere ('content')."
+            return ToolResult(success=False, output="❌ Specificare il contenuto testuale da scrivere ('content').", error="Missing content")
         content_str = str(content)
 
         raw_mode = str(args.get("mode", "overwrite")).strip().lower()
@@ -219,36 +220,44 @@ class WriteFileTool(BaseTool):
         try:
             target_path = _resolve_safe_path(path, agent_name)
         except SecurityAccessDeniedError as e:
-            return f"❌ {e}"
+            return ToolResult(success=False, output=f"❌ {e}", error=str(e))
 
         if target_path.exists() and target_path.is_dir():
-            return f"❌ Il percorso '{path}' è una cartella esistente, non un file."
+            err = f"Il percorso '{path}' è una cartella esistente, non un file."
+            return ToolResult(success=False, output=f"❌ {err}", error=err)
 
         # Creazione automatica directory genitrici
         try:
             target_path.parent.mkdir(parents=True, exist_ok=True)
         except Exception as e:
-            return f"❌ Impossibile creare la cartella genitrice per '{path}': {e}"
+            err = f"Impossibile creare la cartella genitrice per '{path}': {e}"
+            return ToolResult(success=False, output=f"❌ {err}", error=str(e))
 
         try:
             if raw_mode == "overwrite":
-                target_path.write_text(content_str, encoding="utf-8")
+                await atomic_write_text(target_path, content_str, encoding="utf-8")
                 line_count = len(content_str.splitlines()) if content_str else 0
                 byte_count = len(content_str.encode("utf-8"))
-                return f"✅ File '{path}' scritto con successo in modalità overwrite ({line_count} righe, {byte_count} byte)."
+                return ToolResult(
+                    success=True,
+                    output=f"✅ File '{path}' scritto con successo in modalità overwrite ({line_count} righe, {byte_count} byte)."
+                )
 
             elif raw_mode == "append":
                 if target_path.exists():
-                    existing = target_path.read_text(encoding="utf-8", errors="replace")
+                    existing = await safe_read_text(target_path, encoding="utf-8")
                     sep = "\n" if existing and not existing.endswith("\n") else ""
                     new_text = existing + sep + content_str
                 else:
                     new_text = content_str
 
-                target_path.write_text(new_text, encoding="utf-8")
+                await atomic_write_text(target_path, new_text, encoding="utf-8")
                 total_lines = len(new_text.splitlines()) if new_text else 0
                 total_bytes = len(new_text.encode("utf-8"))
-                return f"✅ Contenuto accodato con successo a '{path}' (totale {total_lines} righe, {total_bytes} byte)."
+                return ToolResult(
+                    success=True,
+                    output=f"✅ Contenuto accodato con successo a '{path}' (totale {total_lines} righe, {total_bytes} byte)."
+                )
 
             elif raw_mode == "replace_lines":
                 raw_start = args.get("start_line", 1)
@@ -267,11 +276,14 @@ class WriteFileTool(BaseTool):
                     end_line = start_line
 
                 if not target_path.exists():
-                    target_path.write_text(content_str, encoding="utf-8")
+                    await atomic_write_text(target_path, content_str, encoding="utf-8")
                     total_lines = len(content_str.splitlines()) if content_str else 0
-                    return f"✅ File '{path}' non esisteva, creato con successo (totale {total_lines} righe)."
+                    return ToolResult(
+                        success=True,
+                        output=f"✅ File '{path}' non esisteva, creato con successo (totale {total_lines} righe)."
+                    )
 
-                existing_text = target_path.read_text(encoding="utf-8", errors="replace")
+                existing_text = await safe_read_text(target_path, encoding="utf-8")
                 existing_lines = existing_text.splitlines()
 
                 # Ricostruzione righe
@@ -287,10 +299,14 @@ class WriteFileTool(BaseTool):
                 if merged_lines:
                     merged_text += "\n"
 
-                target_path.write_text(merged_text, encoding="utf-8")
-                return f"✅ Righe {start_line}-{end_line} sostituite con successo in '{path}' (totale righe: {len(merged_lines)})."
+                await atomic_write_text(target_path, merged_text, encoding="utf-8")
+                return ToolResult(
+                    success=True,
+                    output=f"✅ Righe {start_line}-{end_line} sostituite con successo in '{path}' (totale righe: {len(merged_lines)})."
+                )
 
         except Exception as e:
-            return f"❌ Errore durante la scrittura di '{path}': {e}"
+            err = f"Errore durante la scrittura di '{path}': {e}"
+            return ToolResult(success=False, output=f"❌ {err}", error=str(e))
 
-        return f"✅ Operazione su '{path}' completata."
+        return ToolResult(success=True, output=f"✅ Operazione su '{path}' completata.")

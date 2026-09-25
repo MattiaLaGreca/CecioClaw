@@ -101,18 +101,20 @@ class LLMClient:
             is_background = getattr(self._engine, "is_background", False) or getattr(self._engine, "_is_background_turn", False)
 
         if is_background:
-            # Background task: wait while any interactive user turn is doing inference
-            while LLMClient._user_turns_active > 0:
-                await asyncio.sleep(0.05)
-            await LLMClient._local_semaphore.acquire()
+            has_lock = False
             try:
+                await LLMClient._local_semaphore.acquire()
+                has_lock = True
                 while LLMClient._user_turns_active > 0:
                     LLMClient._local_semaphore.release()
+                    has_lock = False
                     await asyncio.sleep(0.05)
                     await LLMClient._local_semaphore.acquire()
+                    has_lock = True
                 yield
             finally:
-                LLMClient._local_semaphore.release()
+                if has_lock:
+                    LLMClient._local_semaphore.release()
         else:
             # Interactive user turn: takes precedence
             LLMClient._user_turns_active += 1
@@ -360,34 +362,39 @@ class LLMClient:
         
         if api_debug:
             try:
-                log_file = LoggerManager.get_api_debug_log_path(Paths.logs)
-                with open(log_file, "a", encoding="utf-8") as f:
-                    log_entry = {
-                        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-                        "session_id": self._engine.session_id,
-                        "api_call_id": api_call_id,
-                        "model": model_id,
-                        "payload": payload
-                    }
-                    separator = "=" * 80
-                    f.write(f"{separator}\n")
-                    f.write(f"API CALL: {api_call_id} | TIME: {log_entry['timestamp']}\n")
-                    f.write(f"{separator}\n")
-                    f.write(json.dumps(log_entry, ensure_ascii=False, indent=2) + "\n\n\n")
-                
-                msg_log_file = LoggerManager.get_api_debug_messages_path(Paths.logs)
-                with open(msg_log_file, "a", encoding="utf-8") as f:
-                    separator = "=" * 80
-                    f.write(f"\n{separator}\n")
-                    f.write(f"# 🚀 API CALL: {api_call_id}\n")
-                    f.write(f"**🕒 Time:** {time.strftime('%Y-%m-%d %H:%M:%S')} | **🤖 Model:** {model_id} | **🔑 Session:** {self._engine.session_id}\n")
-                    f.write(f"{separator}\n\n")
-                    for idx, msg in enumerate(payload.get("messages", [])):
-                        role = str(msg.get("role", "unknown")).upper()
-                        content = msg.get("content", "")
-                        f.write(f"### 💬 [{idx}] {role}\n")
-                        f.write(f"{content}\n\n")
-                        f.write("---\n\n")
+                def _write_debug_request():
+                    log_file = LoggerManager.get_api_debug_log_path(Paths.logs)
+                    log_file.parent.mkdir(parents=True, exist_ok=True)
+                    with open(log_file, "a", encoding="utf-8") as f:
+                        log_entry = {
+                            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+                            "session_id": self._engine.session_id,
+                            "api_call_id": api_call_id,
+                            "model": model_id,
+                            "payload": payload
+                        }
+                        separator = "=" * 80
+                        f.write(f"{separator}\n")
+                        f.write(f"API CALL: {api_call_id} | TIME: {log_entry['timestamp']}\n")
+                        f.write(f"{separator}\n")
+                        f.write(json.dumps(log_entry, ensure_ascii=False, indent=2) + "\n\n\n")
+                    
+                    msg_log_file = LoggerManager.get_api_debug_messages_path(Paths.logs)
+                    msg_log_file.parent.mkdir(parents=True, exist_ok=True)
+                    with open(msg_log_file, "a", encoding="utf-8") as f:
+                        separator = "=" * 80
+                        f.write(f"\n{separator}\n")
+                        f.write(f"# 🚀 API CALL: {api_call_id}\n")
+                        f.write(f"**🕒 Time:** {time.strftime('%Y-%m-%d %H:%M:%S')} | **🤖 Model:** {model_id} | **🔑 Session:** {self._engine.session_id}\n")
+                        f.write(f"{separator}\n\n")
+                        for idx, msg in enumerate(payload.get("messages", [])):
+                            role = str(msg.get("role", "unknown")).upper()
+                            content = msg.get("content", "")
+                            f.write(f"### 💬 [{idx}] {role}\n")
+                            f.write(f"{content}\n\n")
+                            f.write("---\n\n")
+
+                await asyncio.to_thread(_write_debug_request)
             except Exception as e:
                 logger.error(f"Failed to write to api_debug.log or api_debug_messages.md: {e}")
 
@@ -706,17 +713,21 @@ class LLMClient:
 
         if api_debug:
             try:
-                msg_log_file = LoggerManager.get_api_debug_messages_path(Paths.logs)
-                with open(msg_log_file, "a", encoding="utf-8") as f:
-                    f.write(f"### 🤖 ASSISTANT RESPONSE\n")
-                    if reasoning_content:
-                        f.write(f"**Reasoning:**\n{reasoning_content}\n\n")
-                    f.write(f"**Content:**\n{clean_content}\n\n")
-                    if parsed_tool_calls:
-                        for tc in parsed_tool_calls:
-                            f.write(f"**Tool Call:** {tc.get('name')}\n")
-                            f.write(f"**Arguments:** {json.dumps(tc.get('arguments', {}))}\n\n")
-                    f.write("---\n\n")
+                def _write_debug_response():
+                    msg_log_file = LoggerManager.get_api_debug_messages_path(Paths.logs)
+                    msg_log_file.parent.mkdir(parents=True, exist_ok=True)
+                    with open(msg_log_file, "a", encoding="utf-8") as f:
+                        f.write(f"### 🤖 ASSISTANT RESPONSE\n")
+                        if reasoning_content:
+                            f.write(f"**Reasoning:**\n{reasoning_content}\n\n")
+                        f.write(f"**Content:**\n{clean_content}\n\n")
+                        if parsed_tool_calls:
+                            for tc in parsed_tool_calls:
+                                f.write(f"**Tool Call:** {tc.get('name')}\n")
+                                f.write(f"**Arguments:** {json.dumps(tc.get('arguments', {}))}\n\n")
+                        f.write("---\n\n")
+
+                await asyncio.to_thread(_write_debug_response)
             except Exception as e:
                 logger.error(f"Failed to append assistant response to api_debug_messages.md: {e}")
 

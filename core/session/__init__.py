@@ -1,5 +1,5 @@
 """Session module for CecioClaw."""
 
-from .session_writer import SessionWriter
+from core.engine.session_writer import SessionWriter
 
 __all__ = ["SessionWriter"]

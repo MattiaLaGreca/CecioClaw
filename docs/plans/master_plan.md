@@ -132,6 +132,15 @@ Per garantire massima pulizia e zero regressioni:
   - Consolidamento della suite di test completa (`pytest`), configurazione deterministica `pytest.ini`, bonifica radicale di `requirements.txt` (via pacchetti inutilizzati, solo dipendenze reali e snelle) e test runner scripts (`run_tests.bat`, `run_tests.sh`).
 - [x] **M5.4 — Allineamento Documentazione, Config & Setup Finale**
   - Correzione endpoint failover Google Gemini (`/v1beta/openai`), bonifica tool fantasma in `config.yaml`, allineamento 12 tool nativi e `debug_chat_id` in `config_template.yaml`, script bootstrap Linux `run.sh` e documentazione ufficiale `README.md`.
+- [x] **M5.5 — Deep Refactoring, Concorrenza & Kernel Hardening**
+  - Tipizzazione `ToolResult` ed eliminazione del bug euristico dei "due punti" in `executor.py` per affidabilità di context injection.
+  - I/O asincrono atomico (`core/common/async_io.py`) e rimozione definitiva della generazione del `.md` di sessione (mantenuto solo `.jsonl` canonico).
+  - Cache `st_mtime` in `ContextBuilder` per azzeramento letture ridondanti su disco nel loop REACT.
+  - Salvaguardia contabile in `FinanceTracker` con ripristino da `.bak`, dump diagnostico `.corrupted` e blocco sovrascritture distruttive su errori JSON.
+  - Fix crash `AttributeError` su Telegram in `scheduler.py` con filtraggio rigoroso per agente.
+  - Task lifecycle management con `TaskTracker` per prevenire GC anticipata e garantire shutdown ordinato.
+  - Semaforo locale e serializzazione inferenza LLM per prioritizzare le richieste interattive utente rispetto ai task di background.
+  - Lock per-agente in `MemoryManager` e rimozione definitiva degli stub obsoleti (`core/session/session_writer.py`, `core/engine/router.py`).
 
 ---
 

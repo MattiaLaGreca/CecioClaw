@@ -5,9 +5,9 @@ import sys
 import inspect
 from importlib import util
 from logging import getLogger
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Union
 from core.common import ToolExecutionError, Paths
-from .base_tool import BaseTool
+from .base_tool import BaseTool, ToolResult
 
 if TYPE_CHECKING:
     from .dispatcher import ToolDispatcher
@@ -80,7 +80,7 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
 
                 # Create a captured scope for the wrapper guaranteeing a dictionary is always passed
                 async def make_wrapper(instance: Any) -> Callable[..., Any]:
-                    async def wrapper(args: Any, agent_name: str = "default") -> str:
+                    async def wrapper(args: Any, agent_name: str = "default") -> Union[ToolResult, str]:
                         if not isinstance(args, dict):
                             if hasattr(instance, "parse_cli_args"):
                                 args = instance.parse_cli_args(args)

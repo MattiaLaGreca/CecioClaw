@@ -253,7 +253,8 @@ class ConfigStore:
                     if self._reload_callback:
                         try:
                             self._reload_callback(self.get_dict(""))
-                        except Exception:
+                        except Exception as cb_err:
+                            logger.debug("Failed calling reload_callback with dict: %s, falling back to None", cb_err)
                             self._reload_callback(None)
             except Exception as e:
                 logger.debug("Config watcher error: %s", e)

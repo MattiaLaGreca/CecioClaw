@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import Optional, Any, Callable, Dict, List
 from core.common import normalize_tool_arguments
+from core.dispatcher.base_tool import ToolResult
 
 logger = logging.getLogger("cecioclaw.engine.executor")
 
@@ -349,18 +350,23 @@ class EngineExecutor:
                     
                     # Execute the tool safely
                     success = False
+                    tool_error = None
                     try:
                         import inspect
                         if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                            tool_result = await tool_registry_obj.func(tool_args, self._engine.current_agent)
+                            tool_res_raw = await tool_registry_obj.func(tool_args, self._engine.current_agent)
                         else:
-                            tool_result = await tool_registry_obj.func(tool_args)
+                            tool_res_raw = await tool_registry_obj.func(tool_args)
                         
-                        tool_result_str = str(tool_result)
-                        if "errore:" in tool_result_str.lower() or "error:" in tool_result_str.lower():
-                            success = False
+                        if isinstance(tool_res_raw, ToolResult):
+                            success = tool_res_raw.success
+                            tool_result_str = tool_res_raw.output
+                            tool_error = tool_res_raw.error
                         else:
-                            success = True
+                            tool_result_str = str(tool_res_raw)
+                            # Fallback euristico robusto per stringhe legacy
+                            lower_res = tool_result_str.lower()
+                            success = not (lower_res.startswith("❌") or "errore" in lower_res or "error" in lower_res or "failed" in lower_res)
                     except asyncio.CancelledError:
                         logger.info(f"Tool execution for '{tool_name}' cancelled by user abort.")
                         tool_cancel_msg = f"[Interrotto dall'utente: tool '{tool_name}' interrotto]"
@@ -370,6 +376,7 @@ class EngineExecutor:
                     except Exception as e:
                         logger.error(f"Tool {tool_name} error: {e}", exc_info=True)
                         tool_result_str = f"Error executing {tool_name}: {e}"
+                        tool_error = str(e)
                         success = False
 
                     # Giant tool output protection (50% context window threshold)

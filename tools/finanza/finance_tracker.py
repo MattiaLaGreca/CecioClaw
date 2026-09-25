@@ -15,9 +15,12 @@ This module provides the FinanceTracker class with methods for each command:
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Union
 from datetime import datetime
+
+logger = logging.getLogger("cecioclaw.tools.finanza")
 
 try:
     from .lib import (
@@ -100,32 +103,74 @@ class FinanceTracker:
         self.data_paths = get_data_paths(base_dir)
         self.categories = self._load_categories()
     
+    def _safe_load_accounting_json(self, path: Path, default_factory: Any) -> Dict:
+        """Safely load a JSON accounting file with corruption protection and backup restoration."""
+        if not path.exists():
+            return default_factory() if callable(default_factory) else default_factory
+
+        raw_bytes = None
+        try:
+            raw_bytes = path.read_bytes()
+            content = raw_bytes.decode("utf-8")
+            return json.loads(content)
+        except (json.JSONDecodeError, UnicodeDecodeError, Exception) as err:
+            logger.error("Corruption detected in accounting file %s: %s", path, err)
+
+            # Check for backup file (.bak)
+            bak_path = path.with_name(f"{path.name}.bak")
+            alt_bak_path = path.with_suffix(f"{path.suffix}.bak")
+            backup_to_try = bak_path if bak_path.exists() else (alt_bak_path if alt_bak_path.exists() else None)
+
+            if backup_to_try and backup_to_try.exists():
+                try:
+                    bak_content = backup_to_try.read_text(encoding="utf-8")
+                    data = json.loads(bak_content)
+                    logger.warning("File contabile %s ripristinato con successo dal backup %s!", path, backup_to_try)
+                    return data
+                except Exception as bak_err:
+                    logger.error("Anche il file di backup %s è illeggibile: %s", backup_to_try, bak_err)
+
+            # Save diagnostic copy of corrupted file
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            corrupted_path = path.with_name(f"{path.name}.corrupted.{timestamp}")
+            try:
+                if raw_bytes is not None:
+                    corrupted_path.write_bytes(raw_bytes)
+                else:
+                    corrupted_path.write_bytes(path.read_bytes())
+                logger.warning("Salvata copia diagnostica del file corrotto in %s", corrupted_path)
+            except Exception as diag_err:
+                logger.error("Impossibile salvare la copia diagnostica per %s: %s", path, diag_err)
+
+            raise RuntimeError(f"File contabile corrotto: {path}. Non sovrascrivere!")
+
     def _load_categories(self) -> Dict:
-        """Load categories.json."""
+        """Load categories.json safely with corruption protection."""
         categories_path = self.data_paths['categories']
-        if not categories_path.exists():
-            return {'categories': {'income': [], 'expense': [], 'invested': []}}
-        
-        try:
-            return json.loads(categories_path.read_text(encoding='utf-8'))
-        except json.JSONDecodeError:
-            return {'categories': {'income': [], 'expense': [], 'invested': []}}
-    
+        return self._safe_load_accounting_json(
+            categories_path,
+            lambda: {'categories': {'income': [], 'expense': [], 'invested': []}}
+        )
+
     def _save_categories(self) -> None:
-        """Save categories.json."""
+        """Save categories.json with automatic .bak backup."""
         categories_path = self.data_paths['categories']
+        categories_path.parent.mkdir(parents=True, exist_ok=True)
+        if categories_path.exists():
+            try:
+                bak_path = categories_path.with_name(f"{categories_path.name}.bak")
+                bak_path.write_bytes(categories_path.read_bytes())
+            except Exception as e:
+                logger.debug("Failed creating categories.json.bak: %s", e)
         categories_path.write_text(json.dumps(self.categories, indent=2, ensure_ascii=False), encoding='utf-8')
-    
+
     def _load_state(self) -> Dict:
-        """Load state.json."""
+        """Load state.json safely with corruption protection."""
         state_path = self.data_paths['state']
-        if not state_path.exists():
-            return {'offset': {'base': 0}, 'resoconti': {}}
-        
-        try:
-            return json.loads(state_path.read_text(encoding='utf-8'))
-        except json.JSONDecodeError:
-            return {'offset': {'base': 0}, 'resoconti': {}}
+        return self._safe_load_accounting_json(
+            state_path,
+            lambda: {'offset': {'base': 0}, 'resoconti': {}}
+        )
     
     def _load_transactions(self) -> tuple:
         """Load transactions from CSV."""
@@ -1239,6 +1284,12 @@ Comandi disponibili:
 
         state_path = self.data_paths['state']
         state_path.parent.mkdir(parents=True, exist_ok=True)
+        if state_path.exists():
+            try:
+                bak_path = state_path.with_name(f"{state_path.name}.bak")
+                bak_path.write_bytes(state_path.read_bytes())
+            except Exception as e:
+                logger.debug("Failed creating state.json.bak: %s", e)
         state_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding='utf-8')
 
         lines = ['🦔 PORTFOLIO AGGIORNATO\n']

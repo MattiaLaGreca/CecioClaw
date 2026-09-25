@@ -78,7 +78,16 @@ def get_data_paths(base_dir: Optional[Path] = None) -> Dict[str, Path]:
             base_dir = Path.cwd()
     
     csv_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'transactions.csv'
-    categories_path = Path(__file__).parent / 'categories.json'
+    if (base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'categories.json').exists():
+        categories_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'categories.json'
+    elif (base_dir / 'categories.json').exists():
+        categories_path = base_dir / 'categories.json'
+    elif (base_dir / 'tools' / 'finanza' / 'categories.json').exists():
+        categories_path = base_dir / 'tools' / 'finanza' / 'categories.json'
+    elif base_dir != Path.cwd() and not (base_dir / 'config.yaml').exists():
+        categories_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'categories.json'
+    else:
+        categories_path = Path(__file__).parent / 'categories.json'
     state_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'state.json'
     
     return {

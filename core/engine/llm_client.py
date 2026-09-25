@@ -7,6 +7,7 @@ import asyncio
 import httpx
 import logging
 from typing import List, Dict, Any, Tuple, Optional
+from contextlib import asynccontextmanager
 from core.common import LMStudioError, Paths, LoggerManager, normalize_tool_arguments, repair_json
 from .telemetry import GenerationMetrics
 
@@ -66,7 +67,64 @@ class LLMClient:
     """Handles communication with the LM Studio / OpenAI compatible API with failover and thinking extraction."""
     
     _SENSITIVE_LOG_KEYS = {"api_key", "token", "password", "secret"}
-    
+    _local_semaphore: asyncio.Semaphore = asyncio.Semaphore(1)
+    _user_turns_active: int = 0
+
+    @classmethod
+    def is_local_endpoint(cls, url: str) -> bool:
+        """Check if an endpoint URL targets a local model instance (e.g. LM Studio / Ollama)."""
+        low = url.lower()
+        return any(h in low for h in ("127.0.0.1", "localhost", "0.0.0.0", ":1234", ":11434"))
+
+    @classmethod
+    def get_local_semaphore(cls) -> asyncio.Semaphore:
+        return cls._local_semaphore
+
+    @classmethod
+    def get_active_user_turns(cls) -> int:
+        return cls._user_turns_active
+
+    @classmethod
+    def reset_inference_state(cls) -> None:
+        cls._local_semaphore = asyncio.Semaphore(1)
+        cls._user_turns_active = 0
+
+    @asynccontextmanager
+    async def inference_lock(self, url: str, is_background: Optional[bool] = None):
+        """Context manager enforcing single-inference on local GPU with user precedence."""
+        is_local = self.is_local_endpoint(url)
+        if not is_local:
+            yield
+            return
+
+        if is_background is None:
+            is_background = getattr(self._engine, "is_background", False) or getattr(self._engine, "_is_background_turn", False)
+
+        if is_background:
+            # Background task: wait while any interactive user turn is doing inference
+            while LLMClient._user_turns_active > 0:
+                await asyncio.sleep(0.05)
+            await LLMClient._local_semaphore.acquire()
+            try:
+                while LLMClient._user_turns_active > 0:
+                    LLMClient._local_semaphore.release()
+                    await asyncio.sleep(0.05)
+                    await LLMClient._local_semaphore.acquire()
+                yield
+            finally:
+                LLMClient._local_semaphore.release()
+        else:
+            # Interactive user turn: takes precedence
+            LLMClient._user_turns_active += 1
+            try:
+                await LLMClient._local_semaphore.acquire()
+                try:
+                    yield
+                finally:
+                    LLMClient._local_semaphore.release()
+            finally:
+                LLMClient._user_turns_active = max(0, LLMClient._user_turns_active - 1)
+
     def __init__(self, engine: Any) -> None:
         """Initialize LLMClient bound to the parent CecioEngine.
 
@@ -678,6 +736,7 @@ class LLMClient:
         dispatcher: Any,
         suppress_output: bool = False,
         reply_callback: Optional[Any] = None,
+        is_background: Optional[bool] = None,
     ) -> Tuple[str, List[Dict[str, Any]], str]:
         """Call the API with automatic failover to fallback_model if primary fails.
 
@@ -686,6 +745,7 @@ class LLMClient:
             dispatcher: ToolDispatcher instance to retrieve available tool schemas.
             suppress_output: Whether to suppress streaming tokens to stdout.
             reply_callback: Optional async callback to stream or notify replies.
+            is_background: Whether this inference call is for a background routine/heartbeat.
 
         Returns:
             Tuple of (clean_text, parsed_tool_calls, reasoning_content).
@@ -702,17 +762,18 @@ class LLMClient:
             url, payload, headers, model_id, show_thinking = self._build_payload_and_headers(
                 messages, dispatcher, p_cfg, m_cfg, m_key
             )
-            return await self._execute_stream(
-                url,
-                payload,
-                headers,
-                model_id,
-                show_thinking,
-                suppress_output=suppress_output,
-                p_cfg=p_cfg,
-                m_key=m_key,
-                m_name=m_name,
-            )
+            async with self.inference_lock(url, is_background):
+                return await self._execute_stream(
+                    url,
+                    payload,
+                    headers,
+                    model_id,
+                    show_thinking,
+                    suppress_output=suppress_output,
+                    p_cfg=p_cfg,
+                    m_key=m_key,
+                    m_name=m_name,
+                )
         except (httpx.RequestError, LMStudioError) as primary_err:
             # Determine if failover should be attempted
             is_failover_eligible = False
@@ -753,17 +814,18 @@ class LLMClient:
                 fb_url, fb_payload, fb_headers, fb_model_id, fb_show_thinking = self._build_payload_and_headers(
                     messages, dispatcher, fb_p_cfg, fb_m_cfg, fallback_key
                 )
-                return await self._execute_stream(
-                    fb_url,
-                    fb_payload,
-                    fb_headers,
-                    fb_model_id,
-                    fb_show_thinking,
-                    suppress_output=suppress_output,
-                    p_cfg=fb_p_cfg,
-                    m_key=fallback_key,
-                    m_name=fb_m_name,
-                )
+                async with self.inference_lock(fb_url, is_background):
+                    return await self._execute_stream(
+                        fb_url,
+                        fb_payload,
+                        fb_headers,
+                        fb_model_id,
+                        fb_show_thinking,
+                        suppress_output=suppress_output,
+                        p_cfg=fb_p_cfg,
+                        m_key=fallback_key,
+                        m_name=fb_m_name,
+                    )
             except Exception as fb_err:
                 logger.error(f"Fallback model '{fallback_key}' also failed: {fb_err}")
                 raise LMStudioError(

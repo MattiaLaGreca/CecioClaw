@@ -14,8 +14,9 @@ from typing import Dict, Any, List, Optional, Union
 import httpx
 
 from core.common import Paths
+from core.common.async_io import safe_read_text, atomic_write_text
 from core.config import get_store
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = logging.getLogger("cecioclaw.tools.summarize_session")
 
@@ -116,7 +117,7 @@ class SummarizeSessionTool(BaseTool):
 
         return args
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Execute session summarization and archive to disk and memory.md.
 
         Args:
@@ -124,7 +125,7 @@ class SummarizeSessionTool(BaseTool):
             agent_name: Name of the agent whose session is summarized. Defaults to "default".
 
         Returns:
-            Summary result message or error string.
+            ToolResult containing summary result message or error.
         """
         mode = str(args.get("mode", "auto")).lower()
         if mode not in ("auto", "structural", "llm"):
@@ -152,7 +153,7 @@ class SummarizeSessionTool(BaseTool):
                     latest = max(files, key=lambda p: p.stat().st_mtime)
                     session_id = latest.stem.replace(".jsonl", "")
                 else:
-                    return f"❌ Nessuna sessione trovata per l'agente '{agent_name}'."
+                    return ToolResult(success=False, output=f"❌ Nessuna sessione trovata per l'agente '{agent_name}'.", error="No session found")
 
         # 2. Determine message source (in-memory for prefix caching hit vs on-disk)
         messages: List[Dict[str, Any]] = []
@@ -172,21 +173,21 @@ class SummarizeSessionTool(BaseTool):
 
             if target_file.exists():
                 try:
-                    with open(target_file, "r", encoding="utf-8") as f:
-                        for line in f:
-                            if not line.strip():
-                                continue
-                            try:
-                                entry = json.loads(line)
-                                messages.append(entry)
-                            except json.JSONDecodeError:
-                                continue
+                    file_text = await safe_read_text(target_file, encoding="utf-8")
+                    for line in file_text.splitlines():
+                        if not line.strip():
+                            continue
+                        try:
+                            entry = json.loads(line)
+                            messages.append(entry)
+                        except json.JSONDecodeError:
+                            continue
                 except Exception as e:
                     logger.error("Failed to read session file %s: %s", target_file, e)
-                    return f"❌ Errore nella lettura del file sessione '{target_file}': {e}"
+                    return ToolResult(success=False, output=f"❌ Errore nella lettura del file sessione '{target_file}': {e}", error=str(e))
             else:
                 if not messages:
-                    return f"❌ File sessione '{session_id}' non trovato in {sess_dir}."
+                    return ToolResult(success=False, output=f"❌ File sessione '{session_id}' non trovato in {sess_dir}.", error="Session file not found")
 
         # 3. Generate summary according to mode
         summary_text = ""
@@ -207,14 +208,14 @@ class SummarizeSessionTool(BaseTool):
 
         if not summary_text:
             if mode == "llm":
-                return f"❌ Errore nella sintesi LLM: {llm_error}"
+                return ToolResult(success=False, output=f"❌ Errore nella sintesi LLM: {llm_error}", error=str(llm_error))
             # Fallback (auto or structural)
             summary_text = self._summarize_structural(session_id, messages)
 
         # 4. Save to disk archive: sessions/<agent_name>/<session_id>.summary.md
         summary_file = sess_dir / f"{session_id}.summary.md"
         try:
-            summary_file.write_text(summary_text, encoding="utf-8")
+            await atomic_write_text(summary_file, summary_text, encoding="utf-8")
             logger.info("Saved session summary archive: %s", summary_file)
         except Exception as e:
             logger.error("Failed to write summary file %s: %s", summary_file, e)
@@ -224,16 +225,24 @@ class SummarizeSessionTool(BaseTool):
             try:
                 from core.memory import MemoryManager
                 mem_mgr = MemoryManager(config)
-                mem_mgr.append_session_summary(
-                    agent_name=agent_name,
-                    session_id=session_id,
-                    summary=summary_text,
-                    max_rolling=3
-                )
+                if hasattr(mem_mgr, "append_session_summary_async"):
+                    await mem_mgr.append_session_summary_async(
+                        agent_name=agent_name,
+                        session_id=session_id,
+                        summary=summary_text,
+                        max_rolling=3
+                    )
+                else:
+                    mem_mgr.append_session_summary(
+                        agent_name=agent_name,
+                        session_id=session_id,
+                        summary=summary_text,
+                        max_rolling=3
+                    )
             except Exception as e:
                 logger.warning("Failed to update memory.md rolling buffer: %s", e)
 
-        return summary_text
+        return ToolResult(success=True, output=summary_text)
 
     async def _summarize_via_llm(
         self,

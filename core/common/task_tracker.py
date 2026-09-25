@@ -1,7 +1,10 @@
 """Asynchronous background task tracker for graceful shutdown and lifecycle control."""
 
 import asyncio
+from logging import getLogger
 from typing import Set
+
+logger = getLogger("cecioclaw.common.task_tracker")
 
 
 class TaskTracker:
@@ -20,7 +23,20 @@ class TaskTracker:
             The tracked task.
         """
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+
+        def _on_done(t: asyncio.Task) -> None:
+            self._tasks.discard(t)
+            try:
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc:
+                        logger.error("Unhandled exception in background task %r: %s", t.get_name(), exc, exc_info=exc)
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.error("Error inspecting background task %r completion: %s", t.get_name(), e)
+
+        task.add_done_callback(_on_done)
         return task
 
     @property

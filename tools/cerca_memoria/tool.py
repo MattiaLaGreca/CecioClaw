@@ -4,6 +4,7 @@ Historical recall and memory search across past sessions (*.summary.md, *.jsonl,
 in sessions/<agent_name>/ to resolve historical amnesia with zero context window overhead.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Union
 
 from core.common import Paths
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = logging.getLogger("cecioclaw.tools.cerca_memoria")
 
@@ -114,7 +115,7 @@ class CercaMemoriaTool(BaseTool):
 
         return {"query": query_str, "limit": limit}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Esegue la scansione e il ranking istantaneo delle sessioni storiche.
 
         Args:
@@ -122,11 +123,11 @@ class CercaMemoriaTool(BaseTool):
             agent_name: Nome dell'agente chiamante per l'isolamento delle sessioni.
 
         Returns:
-            Stringa formattata con i riscontri storici rilevanti trovati.
+            ToolResult formattato con i riscontri storici rilevanti trovati.
         """
         query = str(args.get("query", "")).strip()
         if not query:
-            return f"❌ Specificare una query di ricerca per lo storico delle sessioni."
+            return ToolResult(success=False, output="❌ Specificare una query di ricerca per lo storico delle sessioni.", error="Missing query")
 
         raw_limit = args.get("limit", 3)
         try:
@@ -142,10 +143,11 @@ class CercaMemoriaTool(BaseTool):
         try:
             agent_dir.relative_to(sess_base)
         except ValueError:
-            return f"❌ Accesso negato: percorso non valido per l'agente '{agent_name}'."
+            return ToolResult(success=False, output=f"❌ Accesso negato: percorso non valido per l'agente '{agent_name}'.", error="Access denied")
 
         if not agent_dir.exists() or not agent_dir.is_dir():
-            return f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+            msg = f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+            return ToolResult(success=True, output=msg)
 
         # Raccoglie i file storici: *.summary.md, *.jsonl, *.jsonl.summarized
         target_files = []
@@ -157,12 +159,14 @@ class CercaMemoriaTool(BaseTool):
                 target_files.append(p)
 
         if not target_files:
-            return f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+            msg = f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+            return ToolResult(success=True, output=msg)
 
         # Tokenizzazione e normalizzazione query
         all_tokens = [t.lower() for t in re.findall(r'[\w\-]+', query) if t.strip()]
         if not all_tokens:
-            return f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+            msg = f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+            return ToolResult(success=True, output=msg)
 
         meaningful_tokens = [t for t in all_tokens if t not in STOPWORDS and len(t) > 1]
         if not meaningful_tokens:
@@ -175,148 +179,140 @@ class CercaMemoriaTool(BaseTool):
 
         query_lower = query.lower()
 
-        # Esecuzione ranking e ricerca
-        matches: List[Dict[str, Any]] = []
+        # Scansione non bloccante delegata a thread pool
+        def _scan_sync() -> str:
+            matches: List[Dict[str, Any]] = []
 
-        for fpath in target_files:
-            try:
-                mtime = fpath.stat().st_mtime
-            except OSError:
-                mtime = 0.0
-
-            # Normalizzazione recency boost (da 0.0 a 3.0 punti)
-            # Dà un piccolo vantaggio alle sessioni più recenti a parità di rilevanza testuale
-            recency_boost = min(3.0, max(0.0, (mtime - 1700000000.0) / 50000000.0))
-
-            if fpath.name.endswith(".summary.md"):
-                # 1. Scansione file di riassunto (priorità alta)
+            for fpath in target_files:
                 try:
-                    text = fpath.read_text(encoding="utf-8", errors="replace")
-                except Exception as e:
-                    logger.warning("Errore nella lettura di %s: %s", fpath, e)
-                    continue
+                    mtime = fpath.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
 
-                text_lower = text.lower()
-                matched_tokens = [t for t in meaningful_tokens if t in text_lower]
-                if not matched_tokens:
-                    continue
+                recency_boost = min(3.0, max(0.0, (mtime - 1700000000.0) / 50000000.0))
 
-                score = 0.0
-                # Match esatto frase intera
-                if query_lower in text_lower:
-                    score += 20.0
+                if fpath.name.endswith(".summary.md"):
+                    try:
+                        text = fpath.read_text(encoding="utf-8", errors="replace")
+                    except Exception as e:
+                        logger.warning("Errore nella lettura di %s: %s", fpath, e)
+                        continue
 
-                # Punteggio per occorrenze token
-                for t in matched_tokens:
-                    count = len(re.findall(r'\b' + re.escape(t) + r'\b', text_lower))
-                    score += min(count, 5) * 3.0
+                    text_lower = text.lower()
+                    matched_tokens = [t for t in meaningful_tokens if t in text_lower]
+                    if not matched_tokens:
+                        continue
 
-                # Bonus bigrammi consecutivi
-                for bg in bigrams:
-                    if bg in text_lower:
-                        score += 6.0
+                    score = 0.0
+                    if query_lower in text_lower:
+                        score += 20.0
 
-                # Bonus intrinseco summary (sintesi semantica condensata)
-                score += 10.0 + recency_boost
+                    for t in matched_tokens:
+                        count = len(re.findall(r'\b' + re.escape(t) + r'\b', text_lower))
+                        score += min(count, 5) * 3.0
 
-                snippet = self._extract_snippet(text, matched_tokens, query_lower)
-                session_id = fpath.name.replace(".summary.md", "")
-                matches.append({
-                    "session_id": session_id,
-                    "source_type": "Riassunto Sessione",
-                    "file": fpath.name,
-                    "score": score,
-                    "snippet": snippet,
-                    "mtime": mtime
-                })
+                    for bg in bigrams:
+                        if bg in text_lower:
+                            score += 6.0
 
-            else:
-                # 2. Scansione file di log turni (.jsonl e .jsonl.summarized)
-                try:
-                    best_turn_score = 0.0
-                    best_turn_snippet = ""
+                    score += 10.0 + recency_boost
+                    snippet = self._extract_snippet(text, matched_tokens, query_lower)
+                    session_id = fpath.name.replace(".summary.md", "")
+                    matches.append({
+                        "session_id": session_id,
+                        "source_type": "Riassunto Sessione",
+                        "file": fpath.name,
+                        "score": score,
+                        "snippet": snippet,
+                        "mtime": mtime
+                    })
 
-                    with open(fpath, "r", encoding="utf-8", errors="replace") as f:
-                        for line in f:
-                            line_str = line.strip()
-                            if not line_str:
-                                continue
-                            try:
-                                entry = json.loads(line_str)
-                            except json.JSONDecodeError:
-                                continue
+                else:
+                    try:
+                        best_turn_score = 0.0
+                        best_turn_snippet = ""
 
-                            role = entry.get("role", "message")
-                            content = entry.get("content")
-                            if not content or not isinstance(content, str):
-                                continue
+                        with open(fpath, "r", encoding="utf-8", errors="replace") as f:
+                            for line in f:
+                                line_str = line.strip()
+                                if not line_str:
+                                    continue
+                                try:
+                                    entry = json.loads(line_str)
+                                except json.JSONDecodeError:
+                                    continue
 
-                            content_lower = content.lower()
-                            matched_tokens = [t for t in meaningful_tokens if t in content_lower]
-                            if not matched_tokens:
-                                continue
+                                role = entry.get("role", "message")
+                                content = entry.get("content")
+                                if not content or not isinstance(content, str):
+                                    continue
 
-                            turn_score = 0.0
-                            if query_lower in content_lower:
-                                turn_score += 15.0
+                                content_lower = content.lower()
+                                matched_tokens = [t for t in meaningful_tokens if t in content_lower]
+                                if not matched_tokens:
+                                    continue
 
-                            for t in matched_tokens:
-                                count = len(re.findall(r'\b' + re.escape(t) + r'\b', content_lower))
-                                turn_score += min(count, 5) * 2.0
+                                turn_score = 0.0
+                                if query_lower in content_lower:
+                                    turn_score += 15.0
 
-                            for bg in bigrams:
-                                if bg in content_lower:
-                                    turn_score += 5.0
+                                for t in matched_tokens:
+                                    count = len(re.findall(r'\b' + re.escape(t) + r'\b', content_lower))
+                                    turn_score += min(count, 5) * 2.0
 
-                            if turn_score > best_turn_score:
-                                best_turn_score = turn_score
-                                turn_snippet = self._extract_snippet(content, matched_tokens, query_lower)
-                                best_turn_snippet = f"[{role.capitalize()}]: {turn_snippet}"
+                                for bg in bigrams:
+                                    if bg in content_lower:
+                                        turn_score += 5.0
 
-                    if best_turn_score > 0.0:
-                        clean_sid = fpath.name.replace(".jsonl.summarized", "").replace(".jsonl", "")
-                        matches.append({
-                            "session_id": clean_sid,
-                            "source_type": "Log Sessione",
-                            "file": fpath.name,
-                            "score": best_turn_score + recency_boost,
-                            "snippet": best_turn_snippet,
-                            "mtime": mtime
-                        })
-                except Exception as e:
-                    logger.warning("Errore nella lettura del file %s: %s", fpath, e)
-                    continue
+                                if turn_score > best_turn_score:
+                                    best_turn_score = turn_score
+                                    turn_snippet = self._extract_snippet(content, matched_tokens, query_lower)
+                                    best_turn_snippet = f"[{role.capitalize()}]: {turn_snippet}"
 
-        if not matches:
-            return f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
+                        if best_turn_score > 0.0:
+                            clean_sid = fpath.name.replace(".jsonl.summarized", "").replace(".jsonl", "")
+                            matches.append({
+                                "session_id": clean_sid,
+                                "source_type": "Log Sessione",
+                                "file": fpath.name,
+                                "score": best_turn_score + recency_boost,
+                                "snippet": best_turn_snippet,
+                                "mtime": mtime
+                            })
+                    except Exception as e:
+                        logger.warning("Errore nella lettura del file %s: %s", fpath, e)
+                        continue
 
-        # Raggruppamento per sessione (massima diversità tra sessioni storiche distinte)
-        # Se una sessione ha sia il .summary.md che il .jsonl, privilegia il punteggio più alto
-        session_best: Dict[str, Dict[str, Any]] = {}
-        for m in sorted(matches, key=lambda x: (x["score"], x["mtime"]), reverse=True):
-            sid = m["session_id"]
-            if sid not in session_best:
-                session_best[sid] = m
+            if not matches:
+                return f"Nessun riscontro trovato per '{query}' nelle sessioni storiche di {agent_name}."
 
-        top_results = sorted(session_best.values(), key=lambda x: (x["score"], x["mtime"]), reverse=True)[:limit]
+            session_best: Dict[str, Dict[str, Any]] = {}
+            for m in sorted(matches, key=lambda x: (x["score"], x["mtime"]), reverse=True):
+                sid = m["session_id"]
+                if sid not in session_best:
+                    session_best[sid] = m
 
-        # Formattazione dell'output in markdown
-        output_lines = [
-            f"### 🔍 Risultati ricerca memoria per '{query}' ({len(top_results)} riscontri in {agent_name}):\n"
-        ]
+            top_results = sorted(session_best.values(), key=lambda x: (x["score"], x["mtime"]), reverse=True)[:limit]
 
-        for i, res in enumerate(top_results, start=1):
-            sid = res["session_id"]
-            stype = res["source_type"]
-            snippet = res["snippet"]
-            fname = res["file"]
-            score = res["score"]
+            output_lines = [
+                f"### 🔍 Risultati ricerca memoria per '{query}' ({len(top_results)} riscontri in {agent_name}):\n"
+            ]
 
-            output_lines.append(f"{i}. **Sessione `{sid}`** — *{stype}* (rilevanza: {score:.1f})")
-            output_lines.append(f"   > {snippet}")
-            output_lines.append(f"   *Fonte: `{fname}`*\n")
+            for i, res in enumerate(top_results, start=1):
+                sid = res["session_id"]
+                stype = res["source_type"]
+                snippet = res["snippet"]
+                fname = res["file"]
+                score = res["score"]
 
-        return "\n".join(output_lines).strip()
+                output_lines.append(f"{i}. **Sessione `{sid}`** — *{stype}* (rilevanza: {score:.1f})")
+                output_lines.append(f"   > {snippet}")
+                output_lines.append(f"   *Fonte: `{fname}`*\n")
+
+            return "\n".join(output_lines).strip()
+
+        output_str = await asyncio.to_thread(_scan_sync)
+        return ToolResult(success=True, output=output_str)
 
     def _extract_snippet(self, text: str, matched_tokens: List[str], full_query: str) -> str:
         """Estrae uno snippet contestualizzato attorno ai termini ricercati."""

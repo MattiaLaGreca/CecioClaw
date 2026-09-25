@@ -16,6 +16,21 @@ class ToolResult:
     def __str__(self) -> str:
         return self.output
 
+    def __contains__(self, item: str) -> bool:
+        return item in self.output
+
+    def __eq__(self, other: Any) -> bool:
+        if isinstance(other, ToolResult):
+            return (self.success, self.output, self.error, self.data) == (other.success, other.output, other.error, other.data)
+        if isinstance(other, str):
+            return self.output == other
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        if hasattr(self.output, name):
+            return getattr(self.output, name)
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
 
 class BaseTool(ABC):
     """Abstract base class for all CecioClaw tools.

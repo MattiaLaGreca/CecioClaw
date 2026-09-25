@@ -5,7 +5,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Union
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from core.scheduler import BackgroundScheduler
 
 logger = logging.getLogger("cecioclaw.tools.timer")
@@ -91,7 +91,7 @@ class TimerTool(BaseTool):
 
         return {"quando": text, "messaggio": "Promemoria", "canale": "auto"}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Schedule a new deterministic timer via BackgroundScheduler.
 
         Args:
@@ -99,20 +99,32 @@ class TimerTool(BaseTool):
             agent_name: Name of the agent creating the timer. Defaults to "default".
 
         Returns:
-            Confirmation string with timer ID or error message.
+            ToolResult containing confirmation or error message.
         """
         quando = str(args.get("quando", "")).strip()
         messaggio = str(args.get("messaggio", "")).strip()
         canale = str(args.get("canale", "auto")).strip().lower()
 
         if not quando:
-            return "❌ Parametro 'quando' mancante. Specificare quando far scattare il promemoria (es. 'in 10m', '19:00')."
+            return ToolResult(
+                success=False,
+                output="❌ Parametro 'quando' mancante. Specificare quando far scattare il promemoria (es. 'in 10m', '19:00').",
+                error="Missing 'quando'"
+            )
         if not messaggio:
-            return "❌ Parametro 'messaggio' mancante. Specificare il testo del promemoria."
+            return ToolResult(
+                success=False,
+                output="❌ Parametro 'messaggio' mancante. Specificare il testo del promemoria.",
+                error="Missing 'messaggio'"
+            )
 
         scheduler = BackgroundScheduler.get_instance()
         if not scheduler:
-            return "❌ Scheduler di sistema non attivo o non disponibile."
+            return ToolResult(
+                success=False,
+                output="❌ Scheduler di sistema non attivo o non disponibile.",
+                error="Scheduler unavailable"
+            )
 
         try:
             entry = scheduler.schedule_timer(
@@ -128,13 +140,18 @@ class TimerTool(BaseTool):
             else:
                 time_fmt = due_dt.strftime("%d/%m/%Y alle %H:%M")
 
-            return (
+            output_text = (
                 f"✅ Promemoria impostato con successo!\n"
                 f"• 🆔 ID: {entry.id}\n"
                 f"• ⏰ Scadenza: {time_fmt}\n"
                 f"• 📝 Messaggio: \"{entry.messaggio}\"\n"
                 f"• 📡 Canale: {entry.canale}"
             )
+            return ToolResult(success=True, output=output_text, data={"id": entry.id})
         except Exception as e:
             logger.error("Errore durante la registrazione del timer: %s", e)
-            return f"❌ Errore durante l'impostazione del promemoria: {e}"
+            return ToolResult(
+                success=False,
+                output=f"❌ Errore durante l'impostazione del promemoria: {e}",
+                error=str(e)
+            )

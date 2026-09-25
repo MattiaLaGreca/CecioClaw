@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from core.common import Paths
 from core.common.exceptions import SecurityAccessDeniedError
 from core.common.path_resolver import DEFAULT_FORBIDDEN_PATTERNS, SecurityGuard, _get_agent_allowed_dirs
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = logging.getLogger("cecioclaw.tools.list_directory")
 
@@ -199,7 +199,7 @@ class ListDirectoryTool(BaseTool):
             "max_depth": max(1, min(5, max_depth))
         }
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Esegue l'ispezione della cartella con esclusione elementi protetti.
 
         Args:
@@ -207,7 +207,7 @@ class ListDirectoryTool(BaseTool):
             agent_name: Nome dell'agente chiamante. Defaults to "default".
 
         Returns:
-            Rappresentazione testuale dell'albero o elenco dei file e cartelle.
+            ToolResult con la rappresentazione testuale dell'albero o elenco dei file e cartelle.
         """
         raw_path = args.get("path", ".")
         path_str = str(raw_path if raw_path is not None else ".").strip()
@@ -230,13 +230,14 @@ class ListDirectoryTool(BaseTool):
         try:
             target_path = _resolve_safe_path(path_str, agent_name)
         except SecurityAccessDeniedError as e:
-            return f"❌ {e}"
+            return ToolResult(success=False, output=f"❌ {e}", error=str(e))
 
         if not target_path.exists():
-            return f"❌ Cartella non trovata: '{path_str}'."
+            return ToolResult(success=False, output=f"❌ Cartella non trovata: '{path_str}'.", error="Directory not found")
 
         if not target_path.is_dir():
-            return f"❌ Il percorso '{path_str}' è un file, non una cartella. Usa 'read_file' per leggerne il contenuto."
+            err = f"Il percorso '{path_str}' è un file, non una cartella. Usa 'read_file' per leggerne il contenuto."
+            return ToolResult(success=False, output=f"❌ {err}", error=err)
 
         # Scansione
         try:
@@ -262,7 +263,7 @@ class ListDirectoryTool(BaseTool):
                         files.append((item.name, size))
 
                 if not dirs and not files:
-                    return f"ℹ️ La cartella '{path_str}' è vuota."
+                    return ToolResult(success=True, output=f"ℹ️ La cartella '{path_str}' è vuota.")
 
                 lines = [f"📂 Contenuto di '{path_str}' ({len(dirs)} cartelle, {len(files)} file):\n"]
                 for dname, scount in dirs:
@@ -270,7 +271,7 @@ class ListDirectoryTool(BaseTool):
                 for fname, fsize in files:
                     lines.append(f"  📄 {fname} ({_format_size(fsize)})")
 
-                return "\n".join(lines)
+                return ToolResult(success=True, output="\n".join(lines))
 
             else:
                 # Scansione ricorsiva ad albero
@@ -311,10 +312,11 @@ class ListDirectoryTool(BaseTool):
                 _walk(target_path, 1, "  ")
 
                 if total_dirs == 0 and total_files == 0:
-                    return f"ℹ️ La cartella '{path_str}' è vuota."
+                    return ToolResult(success=True, output=f"ℹ️ La cartella '{path_str}' è vuota.")
 
                 lines.append(f"\nTotale: {total_dirs} cartelle, {total_files} file.")
-                return "\n".join(lines)
+                return ToolResult(success=True, output="\n".join(lines))
 
         except Exception as e:
-            return f"❌ Errore durante l'ispezione della cartella '{path_str}': {e}"
+            err = f"Errore durante l'ispezione della cartella '{path_str}': {e}"
+            return ToolResult(success=False, output=f"❌ {err}", error=str(e))

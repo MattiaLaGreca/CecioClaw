@@ -10,7 +10,7 @@ import logging
 import shlex
 from typing import Any, Dict, List, Optional, Union
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from core.subagents.runner import SubagentRunner
 
 logger = logging.getLogger("cecioclaw.tools.delega")
@@ -115,7 +115,7 @@ class DelegaTool(BaseTool):
             "dettagli": dettagli,
         }
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Execute delegated task by instantiating and running SubagentRunner.
 
         Args:
@@ -123,7 +123,7 @@ class DelegaTool(BaseTool):
             agent_name: Name of the delegating agent. Defaults to "default".
 
         Returns:
-            Formatted delegation report string.
+            ToolResult containing formatted delegation report.
         """
         agente = str(args.get("agente") or "").strip()
         compito = str(args.get("compito") or "").strip()
@@ -133,11 +133,16 @@ class DelegaTool(BaseTool):
         dettagli = str(args.get("dettagli") or "").strip()
 
         if not agente or not compito:
-            return (
+            output_msg = (
                 "**Esito:** Fallito\n"
                 "**Sintesi Esecutiva:** Errore nei parametri di delega: 'agente' e 'compito' sono obbligatori.\n"
                 "**Dati / Dettagli Chiave:** Parametri ricevuti: " + str(args) + "\n"
                 "**File Generati / Modificati:** Nessuno."
+            )
+            return ToolResult(
+                success=False,
+                output=output_msg,
+                error="Missing required parameters 'agente' or 'compito'"
             )
 
         runner = SubagentRunner(
@@ -149,4 +154,10 @@ class DelegaTool(BaseTool):
             parent_agent=agent_name,
         )
 
-        return await runner.run()
+        report = await runner.run()
+        is_success = not ("**Esito:** Fallito" in report)
+        return ToolResult(
+            success=is_success,
+            output=report,
+            error=None if is_success else "Delegated task reported failure"
+        )

@@ -4,7 +4,7 @@ import logging
 import shlex
 from typing import Dict, Any, Union, List
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from tools.web_search.fetcher import get_web_fetcher
 
 logger = logging.getLogger("cecioclaw.tools.fetch_web_page")
@@ -93,7 +93,7 @@ class FetchWebPageTool(BaseTool):
             result["max_chars"] = max_chars
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Execute web page fetching.
 
         Args:
@@ -101,14 +101,18 @@ class FetchWebPageTool(BaseTool):
             agent_name: Name of the agent executing the tool. Defaults to "default".
 
         Returns:
-            Extracted text content from the target web page or error message.
+            ToolResult with extracted text content from the target web page or error message.
         """
         if not isinstance(args, dict):
             args = self.parse_cli_args(args)
 
         url = str(args.get("url", "")).strip()
         if not url:
-            return "⚠️ Specificare un URL valido da visitare ed estrarre (es. 'https://example.com')."
+            return ToolResult(
+                success=False,
+                output="⚠️ Specificare un URL valido da visitare ed estrarre (es. 'https://example.com').",
+                error="Missing or invalid URL"
+            )
 
         try:
             max_chars = int(args.get("max_chars", 4000))
@@ -122,7 +126,7 @@ class FetchWebPageTool(BaseTool):
         
         # If content starts with ⚠️, it's an error message returned by fetcher
         if content.startswith("⚠️"):
-            return content
+            return ToolResult(success=False, output=content, error=content)
 
         header = f"=== Contenuto Estratto da: {url} ===\n\n"
-        return f"{header}{content}"
+        return ToolResult(success=True, output=f"{header}{content}")

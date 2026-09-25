@@ -11,7 +11,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from core.scheduler import BackgroundScheduler
 
 logger = logging.getLogger("cecioclaw.tools.heartbeat")
@@ -64,7 +64,7 @@ class HeartbeatTool(BaseTool):
             return {"azione": "trigger"}
         return {"azione": "status"}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> ToolResult:
         """Execute heartbeat tool action (status or trigger).
 
         Args:
@@ -72,11 +72,15 @@ class HeartbeatTool(BaseTool):
             agent_name: Name of the invoking agent. Defaults to "default".
 
         Returns:
-            Formatted heartbeat status report or trigger outcome string.
+            ToolResult containing formatted heartbeat status report or trigger outcome string.
         """
         scheduler = BackgroundScheduler.get_instance()
         if not scheduler:
-            return "❌ Scheduler di sistema non attivo o non disponibile."
+            return ToolResult(
+                success=False,
+                output="❌ Scheduler di sistema non attivo o non disponibile.",
+                error="Scheduler non attivo"
+            )
 
         if not isinstance(args, dict):
             args = {"azione": "status"}
@@ -88,7 +92,10 @@ class HeartbeatTool(BaseTool):
                 res = await scheduler.trigger_heartbeat(manual_force=True)
                 agents_res = res.get("agents", {})
                 if not agents_res:
-                    return "ℹ️ Battito cardiaco completato: nessun agente abilitato da eseguire."
+                    return ToolResult(
+                        success=True,
+                        output="ℹ️ Battito cardiaco completato: nessun agente abilitato da eseguire."
+                    )
 
                 lines = ["💓 **Battito cardiaco completato:**"]
                 for ag_name, ag_info in agents_res.items():
@@ -99,10 +106,14 @@ class HeartbeatTool(BaseTool):
                         lines.append(f"- **{ag_name}**: 📢 Notifica inviata")
                     else:
                         lines.append(f"- **{ag_name}**: `{st}`")
-                return "\n".join(lines)
+                return ToolResult(success=True, output="\n".join(lines))
             except Exception as e:
                 logger.error("Errore esecuzione heartbeat tool trigger: %s", e)
-                return f"❌ Errore durante l'avvio del battito cardiaco: {e}"
+                return ToolResult(
+                    success=False,
+                    output=f"❌ Errore durante l'avvio del battito cardiaco: {e}",
+                    error=str(e)
+                )
 
         # Status action (default)
         hb_stat = scheduler.get_heartbeat_status()
@@ -133,4 +144,4 @@ class HeartbeatTool(BaseTool):
             a_en = "🟢" if a.get("enabled", True) else "⏸️"
             lines.append(f"  {a_en} {a_name}")
 
-        return "\n".join(lines)
+        return ToolResult(success=True, output="\n".join(lines))

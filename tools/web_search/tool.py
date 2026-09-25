@@ -6,7 +6,7 @@ from typing import Dict, Any, Union, List
 # pyrefly: ignore [missing-import]
 from ddgs import DDGS
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from .fetcher import get_web_fetcher
 
 logger = logging.getLogger("cecioclaw.tools.web_search")
@@ -105,7 +105,7 @@ class WebSearchTool(BaseTool):
             result["max_results"] = max_results
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> str:
+    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
         """Execute web search and optionally fetch web page content.
 
         Args:
@@ -113,14 +113,14 @@ class WebSearchTool(BaseTool):
             agent_name: Name of the agent executing the tool. Defaults to "default".
 
         Returns:
-            Formatted search results string.
+            ToolResult containing formatted search results or error.
         """
         if not isinstance(args, dict):
             args = self.parse_cli_args(args)
 
         query = str(args.get("query", "")).strip()
         if not query:
-            return "⚠️ Inserisci una query di ricerca da eseguire."
+            return ToolResult(success=False, output="⚠️ Inserisci una query di ricerca da eseguire.", error="Missing query")
 
         fetch_content = bool(args.get("fetch_content", False))
         try:
@@ -141,7 +141,7 @@ class WebSearchTool(BaseTool):
                     results.append(r)
 
             if not results:
-                return f"Nessun risultato trovato per '{query}'."
+                return ToolResult(success=True, output=f"Nessun risultato trovato per '{query}'.", data={"results": []})
 
             if not fetch_content:
                 formatted = f"Risultati di ricerca per '{query}':\n\n"
@@ -150,7 +150,7 @@ class WebSearchTool(BaseTool):
                     href = res.get("href", "")
                     body = res.get("body", "")
                     formatted += f"{i}. {title}\n   Link: {href}\n   Snippet: {body}\n\n"
-                return formatted.strip()
+                return ToolResult(success=True, output=formatted.strip())
 
             # If fetch_content is True, fetch page text for top results (up to 3 to avoid context saturation)
             num_to_fetch = min(len(results), 3)
@@ -177,8 +177,8 @@ class WebSearchTool(BaseTool):
                     body = res.get("body", "")
                     formatted += f"{i}. {title}\n   Link: {href}\n   Snippet: {body}\n\n"
 
-            return formatted.strip()
+            return ToolResult(success=True, output=formatted.strip())
 
         except Exception as e:
             logger.error(f"Web search error: {e}", exc_info=True)
-            return f"⚠️ Ricerca web fallita: {e}"
+            return ToolResult(success=False, output=f"⚠️ Ricerca web fallita: {e}", error=str(e))

@@ -3,21 +3,43 @@
 import os
 import json
 import asyncio
+import logging
+import time
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
+
+logger = logging.getLogger("cecioclaw.common.async_io")
 
 
-def _sync_read_text(path: Path, encoding: str) -> str:
-    """Synchronously read text from a file."""
-    return Path(path).read_text(encoding=encoding)
+def _sync_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
+    """Synchronously read text from a file with automatic encoding fallback."""
+    file_path = Path(path)
+    try:
+        return file_path.read_text(encoding=encoding)
+    except UnicodeDecodeError as err:
+        logger.warning(
+            "Failed decoding %s with %s (%s). Attempting fallback to cp1252.",
+            file_path,
+            encoding,
+            err,
+        )
+        try:
+            return file_path.read_text(encoding="cp1252")
+        except UnicodeDecodeError:
+            logger.warning(
+                "Failed decoding %s with cp1252. Attempting fallback to latin-1.",
+                file_path,
+            )
+            return file_path.read_text(encoding="latin-1")
 
 
-async def safe_read_text(path: Path, encoding: str = "utf-8") -> str:
+async def safe_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
     """Read text from a file asynchronously without blocking the event loop.
 
     Args:
         path: Path to the file.
-        encoding: File encoding, defaults to utf-8.
+        encoding: File encoding, defaults to utf-8-sig.
 
     Returns:
         The content of the file as string.
@@ -25,14 +47,30 @@ async def safe_read_text(path: Path, encoding: str = "utf-8") -> str:
     return await asyncio.to_thread(_sync_read_text, Path(path), encoding)
 
 
-def _sync_atomic_write_text(path: Path, content: str, encoding: str) -> None:
+def _sync_atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
     """Synchronously write text to a temporary file and atomically replace target."""
     target_path = Path(path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target_path.with_name(f"{target_path.name}.tmp.{os.getpid()}")
+    tmp_path = target_path.with_name(f"{target_path.name}.tmp.{uuid.uuid4().hex}")
     try:
-        tmp_path.write_text(content, encoding=encoding)
-        os.replace(tmp_path, target_path)
+        with open(tmp_path, "w", encoding=encoding) as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+
+        last_error: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                os.replace(tmp_path, target_path)
+                last_error = None
+                break
+            except (PermissionError, OSError) as err:
+                last_error = err
+                if attempt < 2:
+                    time.sleep(0.05)
+
+        if last_error is not None:
+            raise last_error
     finally:
         if tmp_path.exists():
             try:

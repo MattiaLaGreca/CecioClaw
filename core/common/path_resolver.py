@@ -20,8 +20,6 @@ ROOT = Path(__file__).parent.parent.parent
 # 2. Pattern vietati predefiniti (DEFAULT_FORBIDDEN_PATTERNS)
 # ------------------------------------------------------------------
 DEFAULT_FORBIDDEN_PATTERNS: list[str] = [
-    "main_workspace/Contabilità",
-    "main_workspace/data/Contabilità",
     ".git",
     ".env*",
     ".backups",

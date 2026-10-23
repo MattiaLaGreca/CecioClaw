@@ -13,6 +13,9 @@ Nessun broadcast, nessun push. Solo risposte a richiesta.
 
 from __future__ import annotations
 
+import asyncio
+import copy
+import inspect
 import json
 import logging
 import os
@@ -102,13 +105,17 @@ class ConfigStore:
         self._config_path = Path(config_path)
         self._template_path = Path(template_path)
 
+        self._lock = threading.RLock()
+        self._callbacks_lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
         self._raw: Dict[str, Any] = self._load_yaml(self._config_path)
         self._template: Dict[str, Any] = self._load_yaml(self._template_path)
 
-        # Cache del percorso navigato più recente
-        self._cache_path: Optional[str] = None
-        self._cache_value: Any = None
-        self._reload_callback: Optional[Callable[[Optional[Dict[str, Any]]], None]] = None
+        # Multi-key dictionary-based cache per i percorsi navigati
+        self._cache: Dict[str, Any] = {}
+        self._reload_callback: Optional[Callable[[Optional[Dict[str, Any]]], Any]] = None
+        self._callbacks: List[Callable[[Optional[Dict[str, Any]]], Any]] = []
         self._watching = False
         self._watch_thread: Optional[threading.Thread] = None
 
@@ -127,14 +134,23 @@ class ConfigStore:
             store.get("providers.LMStudio.base_url")   → "http://127.0.0.1:1234/v1/..."
             store.get("providers.LMStudio.models")     → {"Qwen3.6-35b-general": {...}, ...}
         """
-        # Cache hit
-        if self._cache_path == path:
-            return self._cache_value
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._lock = lock
 
-        value = self._resolve(path)
-        self._cache_path = path
-        self._cache_value = value
-        return value
+        cache = getattr(self, "_cache", None)
+        if cache is None:
+            cache = {}
+            self._cache = cache
+
+        with lock:
+            if path in cache:
+                return cache[path]
+
+            value = self._resolve(path)
+            cache[path] = value
+            return value
 
     def get_default(self, path: str, default: Any = None) -> Any:
         """Come get(), ma ritorna `default` se il percorso non esiste."""
@@ -144,22 +160,22 @@ class ConfigStore:
             return default
 
     def get_dict(self, path: str) -> Dict[str, Any]:
-        """Come get(), ma verifica che il risultato sia un dict."""
+        """Come get(), ma verifica che il risultato sia un dict (ritorna copia profonda)."""
         value = self.get(path)
         if not isinstance(value, dict):
             raise ConfigTypeMismatch(
                 f"Path '{path}' esiste ma non è un dict (tipo: {type(value).__name__})"
             )
-        return value
+        return copy.deepcopy(value)
 
     def get_list(self, path: str) -> List[Any]:
-        """Come get(), ma verifica che il risultato sia una list."""
+        """Come get(), ma verifica che il risultato sia una list (ritorna copia profonda)."""
         value = self.get(path)
         if not isinstance(value, list):
             raise ConfigTypeMismatch(
                 f"Path '{path}' esiste ma non è una list (tipo: {type(value).__name__})"
             )
-        return value
+        return copy.deepcopy(value)
 
     def get_str(self, path: str) -> str:
         """Come get(), ma verifica che il risultato sia una stringa."""
@@ -214,12 +230,22 @@ class ConfigStore:
 
     # ── Reload ──────────────────────────────────────────────────────
 
-    def reload(self):
+    def reload(self, notify: bool = False) -> None:
         """Ricarica entrambi i file YAML e svuota la cache."""
-        self._raw = self._load_yaml(self._config_path)
-        self._template = self._load_yaml(self._template_path)
-        self._cache_path = None
-        self._cache_value = None
+        lock = getattr(self, "_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._lock = lock
+
+        with lock:
+            self._raw = self._load_yaml(self._config_path)
+            self._template = self._load_yaml(self._template_path)
+            if hasattr(self, "_cache"):
+                self._cache.clear()
+            else:
+                self._cache = {}
+        if notify:
+            self._dispatch_callbacks()
 
     def validate(self) -> bool:
         """Valida il config contro il template e gestisce backup/restore."""
@@ -276,12 +302,38 @@ class ConfigStore:
             logger.info("Backup config creato: %s", backup_file)
         return True
 
-    def on_config_reload(self, callback: Callable[[Optional[Dict[str, Any]]], None]) -> None:
-        """Registra una callback chiamata dopo il reload del singleton."""
-        self._reload_callback = callback
+    def _capture_running_loop(self) -> None:
+        """Cattura l'event loop asyncio attivo nel thread corrente se disponibile."""
+        try:
+            loop = asyncio.get_running_loop()
+            if loop and loop.is_running() and not loop.is_closed():
+                self._loop = loop
+        except RuntimeError:
+            pass
 
-    def start_watching(self, poll_interval: float = 2.0) -> None:
+    def on_config_reload(self, callback: Callable[[Optional[Dict[str, Any]]], Any]) -> None:
+        """Registra una callback chiamata dopo il reload del singleton (thread-safe)."""
+        self._capture_running_loop()
+        with self._callbacks_lock:
+            self._reload_callback = callback
+            if callback not in self._callbacks:
+                self._callbacks.append(callback)
+
+    def on_reload(self, callback: Callable[[Optional[Dict[str, Any]]], Any]) -> None:
+        """Alias thread-safe per registrare una callback di reload."""
+        self.on_config_reload(callback)
+
+    def start_watching(
+        self,
+        poll_interval: float = 2.0,
+        loop: Optional[asyncio.AbstractEventLoop] = None,
+    ) -> None:
         """Monitora config.yaml e ricarica il singleton quando cambia."""
+        if loop is not None:
+            self._loop = loop
+        else:
+            self._capture_running_loop()
+
         if self._watching:
             return
         self._watching = True
@@ -298,6 +350,86 @@ class ConfigStore:
         if self._watch_thread and self._watch_thread.is_alive():
             self._watch_thread.join(timeout=5)
 
+    def _dispatch_callbacks(self) -> None:
+        """Thread-safe dispatch delle callback con scheduling su loop asyncio se attivo."""
+        with self._callbacks_lock:
+            callbacks = list(self._callbacks)
+            if self._reload_callback and self._reload_callback not in callbacks:
+                callbacks.append(self._reload_callback)
+
+        if not callbacks:
+            return
+
+        try:
+            config_dict = self.get_dict("")
+        except Exception as e:
+            logger.debug("Failed retrieving config dict for reload callbacks: %s", e)
+            config_dict = None
+
+        loop = self._loop
+        if loop is None or not loop.is_running() or loop.is_closed():
+            try:
+                cur_loop = asyncio.get_running_loop()
+                if cur_loop and cur_loop.is_running() and not cur_loop.is_closed():
+                    loop = cur_loop
+            except RuntimeError:
+                pass
+
+        for cb in callbacks:
+            self._dispatch_single_callback(cb, config_dict, loop)
+
+    @staticmethod
+    def _invoke_sync_cb(
+        cb: Callable,
+        data: Optional[Dict[str, Any]],
+        loop: Optional[asyncio.AbstractEventLoop],
+    ) -> None:
+        try:
+            try:
+                res = cb(data)
+            except TypeError:
+                res = cb()
+            if asyncio.iscoroutine(res):
+                if loop and loop.is_running() and not loop.is_closed():
+                    loop.create_task(res)
+                else:
+                    try:
+                        asyncio.run(res)
+                    except Exception as err:
+                        logger.error("Error awaiting coroutine from reload callback %r: %s", cb, err)
+        except Exception as e:
+            logger.error("Error executing reload callback %r: %s", cb, e, exc_info=True)
+
+    @staticmethod
+    async def _invoke_async_cb(cb: Callable, data: Optional[Dict[str, Any]]) -> None:
+        try:
+            try:
+                await cb(data)
+            except TypeError:
+                await cb()
+        except Exception as e:
+            logger.error("Error executing async reload callback %r: %s", cb, e, exc_info=True)
+
+    def _dispatch_single_callback(
+        self,
+        cb: Callable,
+        data: Optional[Dict[str, Any]],
+        loop: Optional[asyncio.AbstractEventLoop],
+    ) -> None:
+        if asyncio.iscoroutinefunction(cb):
+            if loop and loop.is_running() and not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(self._invoke_async_cb(cb, data), loop)
+            else:
+                try:
+                    asyncio.run(self._invoke_async_cb(cb, data))
+                except Exception as e:
+                    logger.error("Error running async callback %r without active loop: %s", cb, e)
+        else:
+            if loop and loop.is_running() and not loop.is_closed():
+                loop.call_soon_threadsafe(self._invoke_sync_cb, cb, data, loop)
+            else:
+                self._invoke_sync_cb(cb, data, None)
+
     def _watch_loop(self, poll_interval: float) -> None:
         last_mtime = self._config_path.stat().st_mtime if self._config_path.exists() else 0
         while self._watching:
@@ -306,12 +438,7 @@ class ConfigStore:
                 if current_mtime != last_mtime:
                     last_mtime = current_mtime
                     self.reload()
-                    if self._reload_callback:
-                        try:
-                            self._reload_callback(self.get_dict(""))
-                        except Exception as cb_err:
-                            logger.debug("Failed calling reload_callback with dict: %s, falling back to None", cb_err)
-                            self._reload_callback(None)
+                    self._dispatch_callbacks()
             except Exception as e:
                 logger.debug("Config watcher error: %s", e)
             time.sleep(poll_interval)

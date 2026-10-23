@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -33,8 +34,11 @@ class SubagentConfigStore(ConfigStore):
         self._raw = copy.deepcopy(raw_source) if raw_source else {}
         self._template = getattr(base_store, "_template", {})
 
-        self._cache_path: Optional[str] = None
-        self._cache_value: Any = None
+        self._lock = threading.RLock()
+        self._callbacks_lock = threading.Lock()
+        self._loop = None
+        self._cache: Dict[str, Any] = {}
+        self._callbacks = []
         self._reload_callback = None
         self._watching = False
         self._watch_thread = None
@@ -52,8 +56,7 @@ class SubagentConfigStore(ConfigStore):
                 target[part] = {}
             target = target[part]
         target[parts[-1]] = val
-        self._cache_path = None
-        self._cache_value = None
+        self._cache.clear()
 
 
 class SubagentRunner:
@@ -71,6 +74,7 @@ class SubagentRunner:
         dispatcher: Optional[Any] = None,
         memory_mgr: Optional[Any] = None,
         parent_agent: str = "BradiBot",
+        parent_client_id: Optional[str] = None,
     ):
         self.agente = agente
         self.compito = compito
@@ -82,6 +86,7 @@ class SubagentRunner:
         self.dispatcher = dispatcher
         self.memory_mgr = memory_mgr
         self.parent_agent = parent_agent
+        self.parent_client_id = parent_client_id
 
     def resolve_target_agent(self, name: str) -> str:
         """Resolve target agent name to a valid specialist or generic worker.
@@ -271,8 +276,20 @@ class SubagentRunner:
             if text and text.strip():
                 captured_replies.append(text.strip())
 
+        start_time = asyncio.get_running_loop().time()
+        logger.info(
+            "[SubagentRunner] 🚀 Avvio subagente '%s' (tipo: %s | sub_id: %s) richiesto da '%s' (chat/client: %s)",
+            target_agent,
+            "generico" if target_agent == "general_worker" else "specialista",
+            client_id,
+            self.parent_agent,
+            self.parent_client_id or "sconosciuto",
+        )
+        logger.info("[SubagentRunner] 📋 Compito assegnato: %s", task_desc.strip().replace("\n", " ")[:160])
+        if context_files:
+            logger.info("[SubagentRunner] 📁 File contesto allegati (%d): %s", len(context_files), context_files)
+
         try:
-            logger.info("Starting delegated task execution: %s (depth=%d)", client_id, self.depth + 1)
             await asyncio.wait_for(
                 sub_engine.process_input(
                     task_prompt,
@@ -283,7 +300,8 @@ class SubagentRunner:
                 timeout=effective_timeout,
             )
         except asyncio.TimeoutError:
-            logger.error("Subagent '%s' timed out after %ss", target_agent, effective_timeout)
+            elapsed = asyncio.get_running_loop().time() - start_time
+            logger.error("[SubagentRunner] ⏱️ Timeout subagente '%s' dopo %.2fs (limite %ss)", target_agent, elapsed, effective_timeout)
             await sub_engine.abort_current_turn()
             return (
                 f"**Esito:** Fallito (Timeout)\n"
@@ -292,7 +310,8 @@ class SubagentRunner:
                 f"**File Generati / Modificati:** Nessuno."
             )
         except Exception as e:
-            logger.error("Subagent '%s' execution failed: %s", target_agent, e, exc_info=True)
+            elapsed = asyncio.get_running_loop().time() - start_time
+            logger.error("[SubagentRunner] ❌ Errore esecuzione subagente '%s' dopo %.2fs: %s", target_agent, elapsed, e, exc_info=True)
             return (
                 f"**Esito:** Fallito (Errore)\n"
                 f"**Sintesi Esecutiva:** Si è verificato un errore durante l'esecuzione del subagente '{target_agent}': {e}\n"
@@ -302,18 +321,34 @@ class SubagentRunner:
         finally:
             await sub_engine.close()
 
+        elapsed = asyncio.get_running_loop().time() - start_time
+
         # Extract final synthesis
+        final_text = ""
         if captured_replies:
-            return captured_replies[-1]
+            final_text = captured_replies[-1]
+        else:
+            # Fallback to last assistant message in engine context window
+            for msg in reversed(sub_engine.context_window):
+                if msg.get("role") == "assistant" and msg.get("content"):
+                    final_text = str(msg["content"]).strip()
+                    break
 
-        # Fallback to last assistant message in engine context window
-        for msg in reversed(sub_engine.context_window):
-            if msg.get("role") == "assistant" and msg.get("content"):
-                return str(msg["content"]).strip()
+        if not final_text:
+            final_text = (
+                f"**Esito:** Completato\n"
+                f"**Sintesi Esecutiva:** Il subagente '{target_agent}' ha completato il compito senza emettere testo aggiuntivo.\n"
+                f"**Dati / Dettagli Chiave:** Esecuzione regolare dei tool conclusa.\n"
+                f"**File Generati / Modificati:** Nessuno specificato."
+            )
 
-        return (
-            f"**Esito:** Completato\n"
-            f"**Sintesi Esecutiva:** Il subagente '{target_agent}' ha completato il compito senza emettere testo aggiuntivo.\n"
-            f"**Dati / Dettagli Chiave:** Esecuzione regolare dei tool conclusa.\n"
-            f"**File Generati / Modificati:** Nessuno specificato."
+        logger.info(
+            "[SubagentRunner] ✅ Completato subagente '%s' (sub_id: %s) in %.2fs per '%s' (chat/client: %s) | Output: %d caratteri",
+            target_agent,
+            client_id,
+            elapsed,
+            self.parent_agent,
+            self.parent_client_id or "sconosciuto",
+            len(final_text),
         )
+        return final_text

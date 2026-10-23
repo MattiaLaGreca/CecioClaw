@@ -44,7 +44,7 @@ class TaskTracker:
         """Return a copy of currently tracked active tasks."""
         return set(self._tasks)
 
-    async def cancel_all(self, timeout: float = 2.0) -> None:
+    async def cancel_all(self, timeout: float = 5.0) -> None:
         """Cancel all tracked tasks and wait for them to terminate within timeout.
 
         Args:

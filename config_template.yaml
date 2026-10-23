@@ -36,6 +36,27 @@ global:
     show_in_cli: true
     show_in_telegram: false
 
+# <DOC:reflex>
+# ── Reflex System 1 (Laya) ────────────────────────────────────────────────────
+# Classificatore reattivo rapido basato su Laya (ModernBERT multilingue).
+# Suggerisce in ~35ms i tool pertinenti preservando al 100% il KV cache del system prompt.
+#
+# Parametri:
+#   enabled   — (opzionale, default: true) Se abilitare i suggerimenti reflex.
+#   model     — (opzionale, default: "convaiinnovations/laya") Modello HuggingFace.
+#   subfolder — (opzionale, default: "multilingual") Subfolder checkpoint multilingua.
+#   threshold — (opzionale, default: 0.50) Soglia minima di confidenza per suggerire un tool.
+#   top_k     — (opzionale, default: 3) Numero massimo di tool candidati da suggerire (1-5).
+# </DOC:reflex>
+reflex:
+  enabled: false
+  model: "convaiinnovations/laya"
+  subfolder: "multilingual"
+  threshold: 0.50
+  top_k: 3
+
+
+
 # <DOC:providers>
 # ── Providers ────────────────────────────────────────────────────────────────
 # Ogni provider definisce un endpoint API, eventuali credenziali e i modelli esposti.

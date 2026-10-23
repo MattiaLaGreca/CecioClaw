@@ -15,10 +15,11 @@ if TYPE_CHECKING:
 logger = getLogger("cecioclaw.tools.loader")
 
 async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
-    """Load and register tools from the tools directory into the dispatcher.
+    """Load and register tools from system_tools and tools directories into the dispatcher.
 
-    Discovers all tool.py modules recursively under tools/, instantiates BaseTool
-    subclasses, wraps execution with CLI argument parsing, and registers schemas and aliases.
+    Discovers all tool.py modules recursively under core/system_tools/ and tools/,
+    instantiates BaseTool subclasses, wraps execution with CLI argument parsing,
+    and registers schemas and aliases.
 
     Args:
         dispatcher: The ToolDispatcher instance to register tools with.
@@ -27,13 +28,23 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
         ToolExecutionError: If discovery or registration fails unexpectedly.
     """
     try:
-        tools_dir = Paths.root / "tools"
+        search_dirs = [
+            Paths.root / "core" / "system_tools",
+            Paths.root / "tools",
+        ]
         
-        tool_files = list(tools_dir.rglob("tool.py")) if tools_dir.exists() else []
+        tool_files = []
+        for s_dir in search_dirs:
+            if s_dir.exists():
+                tool_files.extend(list(s_dir.rglob("tool.py")))
         
         for tool_py in tool_files:
             try:
                 tool_name = tool_py.parent.name
+                if tool_name in dispatcher.tools_registry:
+                    # Already registered (system tools take precedence over backward-compatibility shims)
+                    continue
+
                 # Build absolute module name
                 rel_path = tool_py.relative_to(Paths.root)
                 module_name = ".".join(rel_path.with_suffix("").parts)
@@ -91,7 +102,7 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 
                 tool_wrapper = await make_wrapper(tool_instance)
                 
-                is_native = "native" in tool_py.parts
+                is_native = "native" in tool_py.parts or "system_tools" in tool_py.parts
                 
                 await dispatcher.register_tool(
                     name=tool_name,
@@ -124,21 +135,6 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
             except Exception as e:
                 logger.warning(f"Could not load tool {tool_py}: {e}")
                 continue
-        
-        # Register command aliases
-        dispatcher.command_aliases.update({
-            "search": "web_search",
-            "duckduckgo": "web_search",
-            "cerca_web": "web_search",
-            "read_web_page": "fetch_web_page",
-            "web_fetch": "fetch_web_page",
-            "summarize": "summarize_session",
-            "finance_tracker": "finanza",
-            "recall": "cerca_memoria",
-            "memory_search": "cerca_memoria",
-            "ls": "list_directory",
-            "dir": "list_directory",
-        })
         
         for t_name in list(dispatcher.tools_registry.keys()):
             s_name_under = re.sub(r'[^a-z0-9_]', '_', t_name.lower())[:32]

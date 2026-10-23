@@ -292,3 +292,84 @@ async def test_direct_tool_execution_in_commands():
         args_dict, agent = received_args[0]
         assert args_dict == {"action": "balance"}
         assert agent == "RiccBot"
+
+
+def test_base_tool_get_primary_parameter_and_reflex_criteria():
+    """Verify get_primary_parameter and get_reflex_criteria implementations."""
+    # 1. Dummy tool with single property
+    dummy = DummyTool()
+    assert dummy.get_primary_parameter() == "msg"
+    assert dummy.get_reflex_criteria() == dummy.description
+
+    # 2. Tool with explicit command property
+    class CommandExplicitTool(BaseTool):
+        description = "Runs shell command."
+        parameters = {
+            "type": "object",
+            "properties": {"other": {"type": "string"}, "command": {"type": "string"}},
+            "required": ["other"]
+        }
+        async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+            return ""
+
+    c_tool = CommandExplicitTool()
+    assert c_tool.get_primary_parameter() == "command"
+    assert c_tool.get_reflex_criteria() == "Runs shell command."
+
+    # 3. Tool with multiple properties and required list
+    class MultiPropTool(BaseTool):
+        parameters = {
+            "type": "object",
+            "properties": {"foo": {"type": "string"}, "bar": {"type": "string"}},
+            "required": ["bar", "foo"]
+        }
+        async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+            return ""
+
+    m_tool = MultiPropTool()
+    assert m_tool.get_primary_parameter() == "bar"
+
+    # 4. Tool with no properties or required
+    class EmptyPropTool(BaseTool):
+        parameters = {"type": "object", "properties": {}}
+        async def execute(self, args: Dict[str, Any], agent_name: str) -> str:
+            return ""
+
+    e_tool = EmptyPropTool()
+    assert e_tool.get_primary_parameter() is None
+
+
+@pytest.mark.asyncio
+async def test_system_tools_discovery_and_class_aliases():
+    """Verify tool_loader discovers both core/system_tools and tools/ and resolves class-defined aliases."""
+    dispatcher = ToolDispatcher()
+    await load_all_tools(dispatcher)
+
+    # Check 9 system tools
+    system_tools = [
+        "delega", "routine", "timer", "heartbeat", "cerca_memoria",
+        "summarize_session", "read_file", "write_file", "list_directory"
+    ]
+    for st in system_tools:
+        cfg = dispatcher.get_tool_config(st)
+        assert cfg is not None, f"System tool {st} not found in registry"
+        assert cfg.tool_instance is not None
+
+    # Check remaining standard tools in tools/
+    standard_tools = ["finanza", "web_search", "fetch_web_page", "chiedi_oracolo"]
+    for ut in standard_tools:
+        cfg = dispatcher.get_tool_config(ut)
+        assert cfg is not None, f"Standard tool {ut} not found in registry"
+
+    # Check class-defined aliases
+    assert dispatcher.command_aliases.get("search") == "web_search"
+    assert dispatcher.command_aliases.get("duckduckgo") == "web_search"
+    assert dispatcher.command_aliases.get("cerca_web") == "web_search"
+    assert dispatcher.command_aliases.get("read_web_page") == "fetch_web_page"
+    assert dispatcher.command_aliases.get("web_fetch") == "fetch_web_page"
+    assert dispatcher.command_aliases.get("summarize") == "summarize_session"
+    assert dispatcher.command_aliases.get("finance_tracker") == "finanza"
+    assert dispatcher.command_aliases.get("recall") == "cerca_memoria"
+    assert dispatcher.command_aliases.get("memory_search") == "cerca_memoria"
+    assert dispatcher.command_aliases.get("ls") == "list_directory"
+    assert dispatcher.command_aliases.get("dir") == "list_directory"

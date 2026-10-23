@@ -809,6 +809,7 @@ Comandi disponibili:
         category: Optional[str] = None,
         amount: Optional[Union[float, int, str]] = None,
         description: Optional[str] = None,
+        type: Optional[str] = None,
         **kwargs
     ) -> str:
         """Edit an existing transaction."""
@@ -817,6 +818,7 @@ Comandi disponibili:
         new_cat_str = None
         new_importo_val = None
         new_desc_str = None
+        new_type_str = None
 
         skip_vals = ["{}", "-", "", None]
 
@@ -828,6 +830,7 @@ Comandi disponibili:
                 new_cat_str = first.get('category') or first.get('categoria')
                 new_importo_val = first.get('amount') if 'amount' in first else first.get('importo')
                 new_desc_str = first.get('description') if 'description' in first else first.get('descrizione')
+                new_type_str = first.get('type') or first.get('tipo')
             elif isinstance(first, (list, tuple)):
                 raw_list = list(first)
                 if len(raw_list) < 1:
@@ -852,6 +855,7 @@ Comandi disponibili:
             new_cat_str = category or kwargs.get('categoria')
             new_importo_val = amount if amount is not None else kwargs.get('importo')
             new_desc_str = description if description is not None else kwargs.get('descrizione')
+            new_type_str = type or kwargs.get('type') or kwargs.get('tipo')
 
         if tx_id_raw is None:
             return '🦔 Usage: /edit <ID> [data] [category] [importo] [descrizione]'
@@ -911,6 +915,15 @@ Comandi disponibili:
 
         tx = transactions[tx_index]
 
+        nuovo_tipo = None
+        if new_type_str and new_type_str not in skip_vals:
+            cand = str(new_type_str).lower().strip()
+            if cand not in ('income', 'expense', 'expected', 'invested'):
+                return f'🦔 Errore: tipo non valido "{new_type_str}". Usa: income, expense, expected, o invested'
+            nuovo_tipo = cand
+
+        final_tipo = nuovo_tipo or tx['tipo']
+
         nuova_categoria = None
         if new_cat_str:
             try:
@@ -919,15 +932,25 @@ Comandi disponibili:
                 from lib import normalize_category, validate_category
 
             try:
-                validate_category(str(new_cat_str), tx['tipo'], self.categories)
+                validate_category(str(new_cat_str), final_tipo, self.categories)
                 nuova_categoria = normalize_category(str(new_cat_str))
             except ValueError as e:
                 return f'🦔 Errore: {e}'
+        elif nuovo_tipo and nuovo_tipo != tx['tipo']:
+            try:
+                from .lib import validate_category
+            except ImportError:
+                from lib import validate_category
+            try:
+                validate_category(str(tx['categoria']), final_tipo, self.categories)
+            except ValueError as e:
+                return f'🦔 Errore: la categoria attuale "{tx["categoria"]}" non è valida per il nuovo tipo "{final_tipo}": {e}'
 
         final_date = nuova_data or tx['data']
         final_importo = nuovo_importo if nuovo_importo is not None else tx['importo']
         final_categoria = nuova_categoria or tx['categoria']
 
+        tx['tipo'] = final_tipo
         tx['data'] = final_date
         tx['importo'] = final_importo
         tx['categoria'] = final_categoria

@@ -32,7 +32,7 @@ class FinanzaTool(BaseTool):
     
     Transazioni:
       - add: Aggiunge una transazione. Parametri obbligatori: 'date', 'type', 'category', 'amount'. Parametro opzionale: 'description'.
-      - edit: Modifica una transazione per ID. Parametro obbligatorio: 'id'. Parametri opzionali: 'date', 'category', 'amount', 'description'.
+      - edit: Modifica una transazione per ID. Parametro obbligatorio: 'id'. Parametri opzionali: 'date', 'type', 'category', 'amount', 'description'.
       - confirm: Converte un movimento 'expected' in effettivo. Parametro obbligatorio: 'id'. Parametri opzionali: 'date', 'amount', 'description'.
       - remove: Elimina una transazione per ID. Parametro obbligatorio: 'id'.
       
@@ -60,6 +60,8 @@ class FinanzaTool(BaseTool):
     """
     
     name = "finanza"
+    alias = "finance_tracker"
+    aliases = ["finance_tracker"]
     description = "Strumento per la gestione di finanze e investimenti personali."
     parameters = {
         "type": "object",
@@ -82,6 +84,10 @@ class FinanzaTool(BaseTool):
         "required": ["action"]
     }
     
+    def get_primary_parameter(self) -> Optional[str]:
+        """Return the primary CLI command parameter for finanza tool."""
+        return "command"
+
     def __init__(self):
         """Initialize Finanza tool."""
         super().__init__()
@@ -222,6 +228,8 @@ class FinanzaTool(BaseTool):
         """
         if not isinstance(args, dict):
             args = self.parse_cli_args(args)
+        elif "command" in args and "action" not in args:
+            args = self.parse_cli_args(args["command"])
             
         if not args:
             if hasattr(self.tracker, "cmd_help"):

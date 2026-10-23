@@ -14,6 +14,7 @@ local LLMs (e.g. quantized models in LM Studio / Ollama):
 import ast
 import json
 import re
+import sys
 from logging import getLogger
 from typing import Any, Dict, List, Optional, Union
 
@@ -185,26 +186,135 @@ def repair_json(raw: Any) -> Any:
     return cleaned
 
 
-def _infer_default_key(tool_name: Optional[str], text: str) -> str:
-    """Infer the default argument key for free-text fallback."""
-    if tool_name:
-        name_lower = tool_name.lower()
-        if any(w in name_lower for w in ("search", "find", "query", "lookup", "google", "ddg")):
-            return "query"
-        if any(w in name_lower for w in ("finance", "finanza", "exec", "cmd", "bash", "shell", "run")):
+_TOOL_PRIMARY_PARAM_CACHE: Dict[str, str] = {}
+
+
+def _get_primary_param_from_tool(tool: Any) -> Optional[str]:
+    """Extract primary parameter from a tool instance or class."""
+    if hasattr(tool, "get_primary_parameter") and callable(tool.get_primary_parameter):
+        try:
+            param = tool.get_primary_parameter()
+            if param:
+                return str(param)
+        except Exception:
+            pass
+    params = getattr(tool, "parameters", None)
+    if isinstance(params, dict):
+        required = params.get("required", [])
+        if required and isinstance(required, (list, tuple)) and len(required) > 0:
+            return str(required[0])
+        props = params.get("properties", {})
+        if "command" in props:
             return "command"
+        if len(props) == 1:
+            return str(next(iter(props.keys())))
+    return None
 
-    text_lower = text.strip().lower()
-    if text_lower.startswith(("search ", "find ", "query ", "lookup ")):
-        return "query"
 
-    return "command"
+def _resolve_tool_primary_param(tool_name: Optional[str]) -> Optional[str]:
+    """Dynamically resolve primary parameter for a tool name without hardcoding."""
+    if not tool_name:
+        return None
+    name_clean = str(tool_name).strip().lower()
+    if name_clean in _TOOL_PRIMARY_PARAM_CACHE:
+        return _TOOL_PRIMARY_PARAM_CACHE[name_clean]
+
+    # Try resolving from already loaded modules in sys.modules
+    for mod_name, mod in list(sys.modules.items()):
+        if mod and (mod_name.startswith("core.system_tools.") or mod_name.startswith("tools.")):
+            for attr_name in dir(mod):
+                attr = getattr(mod, attr_name, None)
+                if isinstance(attr, type) and hasattr(attr, "execute"):
+                    t_name = getattr(attr, "name", "") or attr.__name__.lower().replace("tool", "")
+                    aliases = getattr(attr, "aliases", []) or []
+                    alias = getattr(attr, "alias", None)
+                    all_names = {t_name.lower()}
+                    if alias:
+                        all_names.add(str(alias).lower())
+                    for a in aliases:
+                        all_names.add(str(a).lower())
+                    if name_clean in all_names:
+                        try:
+                            inst = attr()
+                            param = _get_primary_param_from_tool(inst)
+                        except Exception:
+                            param = _get_primary_param_from_tool(attr)
+                        if param:
+                            _TOOL_PRIMARY_PARAM_CACHE[name_clean] = param
+                            return param
+
+    # Dynamic import fallback
+    for prefix in ("core.system_tools", "tools"):
+        mod_path = f"{prefix}.{name_clean}.tool"
+        try:
+            import importlib
+            mod = importlib.import_module(mod_path)
+            for attr_name in dir(mod):
+                attr = getattr(mod, attr_name, None)
+                if isinstance(attr, type) and hasattr(attr, "execute"):
+                    try:
+                        inst = attr()
+                        param = _get_primary_param_from_tool(inst)
+                    except Exception:
+                        param = _get_primary_param_from_tool(attr)
+                    if param:
+                        _TOOL_PRIMARY_PARAM_CACHE[name_clean] = param
+                        return param
+        except Exception:
+            pass
+
+    return None
+
+
+def determine_tool_parameter_key(
+    tool_name: Optional[str] = None,
+    tool: Optional[Any] = None,
+    schema: Optional[Dict[str, Any]] = None,
+    default_key: Optional[str] = None,
+) -> str:
+    """Determine the parameter key to use for tool arguments without hardcoding.
+
+    Resolution order:
+    1. Explicit default_key if provided.
+    2. tool.get_primary_parameter() if tool instance or class is provided.
+    3. First 'required' parameter from schema (or 'command' if present, or single property).
+    4. Dynamically resolved tool parameter by tool_name.
+    5. Fallback to 'input'.
+    """
+    if default_key:
+        return default_key
+
+    if tool is not None:
+        param = _get_primary_param_from_tool(tool)
+        if param:
+            return param
+        if schema is None:
+            schema = getattr(tool, "parameters", None)
+
+    if schema is not None and isinstance(schema, dict):
+        required = schema.get("required", [])
+        if required and isinstance(required, (list, tuple)) and len(required) > 0:
+            return str(required[0])
+        props = schema.get("properties", {})
+        if "command" in props:
+            return "command"
+        if len(props) == 1:
+            return str(next(iter(props.keys())))
+
+    if tool_name:
+        param = _resolve_tool_primary_param(tool_name)
+        if param:
+            return param
+
+    return "input"
 
 
 def normalize_tool_arguments(
     raw_args: Any,
     tool_name: Optional[str] = None,
     default_key: Optional[str] = None,
+    tool: Optional[Any] = None,
+    schema: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Normalize tool arguments into a clean and valid Python dictionary.
 
@@ -216,6 +326,8 @@ def normalize_tool_arguments(
         raw_args: Any input (dict, str, list, scalar, or None).
         tool_name: Optional name of the target tool to infer the appropriate key.
         default_key: Optional explicit key to use if free-text encapsulation is required.
+        tool: Optional tool instance or class providing get_primary_parameter().
+        schema: Optional JSON schema dictionary with properties / required fields.
 
     Returns:
         Dict[str, Any]: Valid argument dictionary.
@@ -226,15 +338,20 @@ def normalize_tool_arguments(
     if isinstance(raw_args, dict):
         return dict(raw_args)
 
+    target_key = determine_tool_parameter_key(
+        tool_name=tool_name,
+        tool=tool,
+        schema=schema,
+        default_key=default_key,
+    )
+
     if isinstance(raw_args, list):
         if not raw_args:
             return {}
-        key = default_key or _infer_default_key(tool_name, "")
-        return {key: " ".join(str(x) for x in raw_args)}
+        return {target_key: " ".join(str(x) for x in raw_args)}
 
     if not isinstance(raw_args, str):
-        key = default_key or _infer_default_key(tool_name, str(raw_args))
-        return {key: raw_args}
+        return {target_key: raw_args}
 
     text = raw_args.strip()
     if not text:
@@ -248,10 +365,8 @@ def normalize_tool_arguments(
     if isinstance(parsed, list):
         if not parsed:
             return {}
-        key = default_key or _infer_default_key(tool_name, "")
-        return {key: " ".join(str(x) for x in parsed)}
+        return {target_key: " ".join(str(x) for x in parsed)}
 
-    # Free text fallback: encapsulate string into dict
+    # Free text fallback: encapsulate string into dict using resolved target_key
     val = str(parsed) if parsed is not None else text
-    key = default_key or _infer_default_key(tool_name, val)
-    return {key: val}
+    return {target_key: val}

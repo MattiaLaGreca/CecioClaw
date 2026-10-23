@@ -2,6 +2,7 @@
 
 import time
 import json
+import re
 import asyncio
 import logging
 from typing import Optional, Any, Callable, Dict, List
@@ -89,10 +90,66 @@ class EngineExecutor:
     ) -> None:
         await self._engine._check_context_saturation(dispatcher, memory_mgr)
 
+        # Reflex Layer (Laya System 1 tool suggestion)
+        reflex_suggestion = ""
+        self._last_reflex_info = None
+        reflex_layer = getattr(self._engine, "reflex_layer", None)
+        if reflex_layer and reflex_layer.is_enabled() and hasattr(dispatcher, "tools_registry"):
+            try:
+                agent_tools_cfg = self._engine.config.get_dict(f"agents.{self._engine.current_agent}.tools") or {}
+                available_tools: Dict[str, str] = {}
+                for t_name in agent_tools_cfg.keys():
+                    if not t_name or t_name.startswith("<"):
+                        continue
+                    t_conf = dispatcher.get_tool_config(t_name)
+                    if not t_conf:
+                        continue
+                    desc = t_conf.description if t_conf else t_name
+                    first_line = desc.strip().split("\n")[0] if desc else t_name
+                    available_tools[t_name] = first_line[:120]
+
+                if available_tools:
+                    res = await reflex_layer.suggest_tools(
+                        current_input=user_input,
+                        available_tools=available_tools,
+                        context_window=self._engine.context_window,
+                        agent_name=self._engine.current_agent,
+                    )
+                    if isinstance(res, tuple) and len(res) == 2 and isinstance(res[1], dict):
+                        suggestions, estimated_params = res
+                    else:
+                        suggestions, estimated_params = res, {}
+
+                    if suggestions:
+                        reflex_suggestion = reflex_layer.format_suggestion_text(suggestions, estimated_params)
+                        logger.info("[ReflexLayer] 💡 Suggerimento iniettato nel turno di '%s': %s", self._engine.current_agent, reflex_suggestion)
+                    else:
+                        logger.info("[ReflexLayer] ℹ️ Nessun tool raccomandato (o sotto soglia %.2f) per l'agente '%s'.", reflex_layer.threshold, self._engine.current_agent)
+
+                    self._last_reflex_info = {
+                        "state": reflex_layer.build_state(user_input, self._engine.context_window, self._engine.current_agent),
+                        "candidates": list(available_tools.keys()),
+                        "suggestions": suggestions,
+                        "estimated_params": estimated_params,
+                        "formatted_suggestion": reflex_suggestion,
+                    }
+            except Exception as e:
+                logger.debug("[ReflexLayer] Failed to suggest tools: %s", e)
+
         timestamp = time.strftime('%H:%M')
-        user_message = f"[{timestamp}] {user_input}"
-        self._engine.context_window.append({"role": "user", "content": user_message})
-        await self._engine._append_session({"role": "user", "content": user_message})
+        session_user_message = f"[{timestamp}] {user_input}"
+        await self._engine._append_session({"role": "user", "content": session_user_message})
+
+        turn_user_content = session_user_message
+        if reflex_suggestion:
+            turn_user_content += f"\n\n{reflex_suggestion}"
+
+
+        self._engine.context_window.append({
+            "role": "user",
+            "content": turn_user_content,
+            "_has_reflex_suggestion": bool(reflex_suggestion),
+        })
 
         try:
             await self._run_react_iterations(
@@ -129,6 +186,17 @@ class EngineExecutor:
                         half = (max_eph_len - 30) // 2
                         msg["content"] = content[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content[-half:]
                     del msg["_cecio_ephemeral"]
+
+            # Prune reflex suggestions from context_window so history stays clean
+            for msg in self._engine.context_window:
+                if msg.get("_has_reflex_suggestion"):
+                    content = msg.get("content", "")
+                    for prefix in ("\n\n[System Reflex:", "\n\n[Suggerimento riflessivo:"):
+                        if prefix in content:
+                            msg["content"] = content.split(prefix)[0]
+                            break
+                    del msg["_has_reflex_suggestion"]
+
 
             # Anti-leak pruning: strip all <think>...</think> blocks across context_window at turn end
             from core.engine.llm_client import extract_thinking
@@ -167,17 +235,18 @@ class EngineExecutor:
                 if gated_tool_name:
                     system_prompt += f"\n\n[SYSTEM WARNING: A security gate is active. You can ONLY use the '{gated_tool_name}' tool. All other tools are blocked until the user replies. You can also reply directly to the user without using tools.]"
 
-                full_context = [{"role": "system", "content": system_prompt}] + self._engine.context_window
-
                 if suppress_next_text:
-                    full_context.append({
-                        "role": "user",
-                        "content": (
-                            "[SYSTEM DIRECTIVE] L'output del tool precedente è già stato mostrato all'utente. "
-                            "Se rimangono altre operazioni per completare la richiesta, chiama subito il prossimo tool senza aggiungere testo. "
-                            "Rispondi con <DONE> solo quando tutte le operazioni sono concluse."
-                        )
-                    })
+                    directive = (
+                        "[SYSTEM DIRECTIVE] L'output del tool precedente è già stato mostrato all'utente. "
+                        "Se non devi invocare altri tool, rispondi ESCLUSIVAMENTE con il tag <DONE> senza alcun testo aggiuntivo, saluto o conferma. "
+                        "Se rimangono altre operazioni per completare la richiesta, chiama subito il prossimo tool senza aggiungere testo."
+                    )
+                    system_prompt += f"\n\n{directive}"
+                    full_context = [{"role": "system", "content": system_prompt}] + [dict(m) for m in self._engine.context_window]
+                    if full_context and full_context[-1].get("role") == "tool":
+                        full_context[-1]["content"] = f"{full_context[-1].get('content', '')}\n\n{directive}"
+                else:
+                    full_context = [{"role": "system", "content": system_prompt}] + self._engine.context_window
 
                 # Pre-flight context token saturation check (95% safety threshold)
                 tools_schema = None
@@ -221,6 +290,24 @@ class EngineExecutor:
                 else:
                     preserve_thinking = bool(raw_pt)
 
+                # Generate human-readable context snapshot and clear console summary
+                snap_path = None
+                try:
+                    from core.engine.context_inspector import ContextInspector
+                    snap_path, console_summary = ContextInspector.dump_turn_context(
+                        agent_name=str(getattr(self._engine, "current_agent", "default")),
+                        session_id=str(getattr(self._engine, "session_id", "session")),
+                        iteration=iteration,
+                        system_prompt=system_prompt,
+                        context_window=self._engine.context_window,
+                        tools_schema=tools_schema,
+                        model_name=str(getattr(self._engine, "model_name", getattr(self._engine, "model_key", "default_model"))),
+                        reflex_info=getattr(self, "_last_reflex_info", None),
+                    )
+                    logger.info(console_summary)
+                except Exception as insp_err:
+                    logger.debug("ContextInspector snapshot skipped: %s", insp_err)
+
                 llm_res = await self._engine._llm_client.call_lmstudio(
                     full_context, dispatcher, suppress_output=suppress_next_text, reply_callback=reply_callback
                 )
@@ -234,44 +321,83 @@ class EngineExecutor:
                     tool_calls = None
                     reasoning_content = ""
 
-                if ai_response and "<DONE>" in ai_response:
-                    ai_response = ai_response.replace("<DONE>", "").strip()
+                if snap_path:
+                    try:
+                        ContextInspector.append_llm_response(
+                            snapshot_file=snap_path,
+                            thinking=reasoning_content,
+                            content=ai_response or "",
+                            tool_calls=tool_calls or [],
+                        )
+                    except Exception:
+                        pass
 
-                if ai_response or tool_calls or reasoning_content:
+
+                has_done_marker = False
+                if ai_response:
+                    has_done_marker = bool(re.search(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', ai_response, flags=re.IGNORECASE))
+                    ai_response = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', ai_response, flags=re.IGNORECASE).strip()
+
+
+                has_silent_tool = False
+                if tool_calls:
+                    agent_tools_config = self._engine.config.get_dict(f"agents.{self._engine.current_agent}.tools") or {}
+                    for tc in tool_calls:
+                        t_name = tc.get("name")
+                        t_reg = dispatcher.get_tool_config(t_name) if dispatcher else None
+                        can_name = t_reg.name if t_reg else t_name
+                        yaml_settings = agent_tools_config.get(can_name) or agent_tools_config.get(t_name) or {}
+                        if not isinstance(yaml_settings, dict):
+                            yaml_settings = {}
+                        merged = {**(t_reg.default_settings if t_reg else {}), **yaml_settings}
+                        nar = merged.get("no_agent_response", False)
+                        if isinstance(nar, str):
+                            nar = nar.lower() in ("true", "1", "yes", "on")
+                        else:
+                            nar = bool(nar)
+                        if nar:
+                            has_silent_tool = True
+                            break
+
+                should_suppress_output = suppress_next_text or has_silent_tool
+
+                if ai_response or tool_calls or (preserve_thinking and reasoning_content):
                     if tool_calls and preserve_thinking and reasoning_content:
                         content_for_ctx = f"<think>\n{reasoning_content}\n</think>\n\n{ai_response}" if ai_response else f"<think>\n{reasoning_content}\n</think>"
                     else:
                         content_for_ctx = ai_response or ""
 
-                    asst_msg = {"role": "assistant", "content": content_for_ctx}
-                    if tool_calls:
-                        asst_msg["tool_calls"] = [
-                            {
-                                "id": tc.get("id") or f"call_{i}_{int(time.time()*1000)}",
-                                "type": "function",
-                                "function": {
-                                    "name": tc["name"],
-                                    "arguments": json.dumps(normalize_tool_arguments(tc.get("arguments", {}), tool_name=tc.get("name")))
+                    if content_for_ctx or tool_calls:
+                        asst_msg = {"role": "assistant", "content": content_for_ctx}
+                        if tool_calls:
+                            asst_msg["tool_calls"] = [
+                                {
+                                    "id": tc.get("id") or f"call_{i}_{int(time.time()*1000)}",
+                                    "type": "function",
+                                    "function": {
+                                        "name": tc["name"],
+                                        "arguments": json.dumps(normalize_tool_arguments(tc.get("arguments", {}), tool_name=tc.get("name")))
+                                    }
                                 }
-                            }
-                            for i, tc in enumerate(tool_calls)
-                        ]
-                    self._engine.context_window.append(asst_msg)
+                                for i, tc in enumerate(tool_calls)
+                            ]
+                        self._engine.context_window.append(asst_msg)
 
-                    session_entry = {"role": "ai", "content": ai_response or ""}
-                    if reasoning_content:
-                        session_entry["reasoning"] = reasoning_content
-                    await self._engine._append_session(session_entry)
+                    if ai_response or reasoning_content:
+                        session_entry = {"role": "ai", "content": ai_response or ""}
+                        if reasoning_content:
+                            session_entry["reasoning"] = reasoning_content
+                        await self._engine._append_session(session_entry)
 
-                    if not suppress_next_text:
+                    if not should_suppress_output and not (has_done_marker and not ai_response):
                         if reply_callback:
                             if show_thinking and reasoning_content:
                                 formatted_reply = f"> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> ") + f"\n\n{ai_response}" if ai_response else f"> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> ")
                                 await reply_callback(formatted_reply)
                             elif ai_response:
                                 await reply_callback(ai_response)
-                    elif suppress_next_text:
-                        logger.debug("Suppressed agent response display due to no_agent_response flag")
+                    else:
+                        logger.debug("Suppressed agent response display due to suppress_next_text / has_silent_tool / done marker")
                 
                 suppress_next_text = False
 
@@ -284,7 +410,15 @@ class EngineExecutor:
                     tool_id = tool_call.get('id') or f"call_{tc_idx}_{int(time.time()*1000)}"
 
                     try:
-                        tool_args = normalize_tool_arguments(raw_tool_args, tool_name=tool_name)
+                        t_cfg = dispatcher.get_tool_config(tool_name) if dispatcher else None
+                        t_inst = t_cfg.tool_instance if t_cfg else None
+                        t_schema = t_cfg.parameters if t_cfg else None
+                        tool_args = normalize_tool_arguments(
+                            raw_tool_args,
+                            tool_name=tool_name,
+                            tool=t_inst,
+                            schema=t_schema,
+                        )
                     except Exception as e:
                         logger.error(f"Failed to normalize arguments for tool '{tool_name}': {e} | Raw: {repr(raw_tool_args)}")
                         err_content = f"Error: Malformed arguments for tool '{tool_name}': {e}"
@@ -331,6 +465,10 @@ class EngineExecutor:
                     gate_after_use = tool_settings.get("gate_after_use", False)
                     keep_to_context = tool_settings.get("keep_to_context", True)
                     no_agent_response = tool_settings.get("no_agent_response", False)
+                    if isinstance(no_agent_response, str):
+                        no_agent_response = no_agent_response.lower() in ("true", "1", "yes", "on")
+                    else:
+                        no_agent_response = bool(no_agent_response)
                     show_output_chars = int(tool_settings.get("show_output_chars", 0))
 
                     if gate_before_use:
@@ -367,28 +505,27 @@ class EngineExecutor:
                     
                     # Execute the tool safely
                     success = False
-                    tool_error = None
+                    tool_args_to_pass = dict(tool_args)
+                    if tool_name == "delega":
+                        tool_args_to_pass["_caller_client_id"] = getattr(self._engine, "client_id", "unknown")
                     try:
                         import inspect
                         if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                            tool_res_raw = await tool_registry_obj.func(tool_args, self._engine.current_agent)
+                            tool_res_raw = await tool_registry_obj.func(tool_args_to_pass, self._engine.current_agent)
                         else:
-                            tool_res_raw = await tool_registry_obj.func(tool_args)
+                            tool_res_raw = await tool_registry_obj.func(tool_args_to_pass)
                         
-                        if isinstance(tool_res_raw, ToolResult):
-                            success = tool_res_raw.success
-                            tool_result_str = tool_res_raw.output
-                            tool_error = tool_res_raw.error
-                            if not success and tool_res_raw.data and tool_res_raw.data.get("escalation_required"):
-                                raise SecurityEscalationRequired(
-                                    path=tool_res_raw.data["path"],
-                                    operation=tool_res_raw.data.get("operation", "write"),
-                                    reason=tool_res_raw.data.get("reason", tool_error or "")
-                                )
-                        else:
-                            tool_result_str = str(tool_res_raw)
-                            # Fallback euristico robusto per stringhe legacy
-                            success = self._evaluate_legacy_tool_success(tool_result_str)
+                        if not isinstance(tool_res_raw, ToolResult):
+                            tool_res_raw = ToolResult(success=True, output=str(tool_res_raw))
+                        success = tool_res_raw.success
+                        tool_result_str = tool_res_raw.output
+                        tool_error = tool_res_raw.error
+                        if not success and tool_res_raw.data and tool_res_raw.data.get("escalation_required"):
+                            raise SecurityEscalationRequired(
+                                path=tool_res_raw.data["path"],
+                                operation=tool_res_raw.data.get("operation", "write"),
+                                reason=tool_res_raw.data.get("reason", tool_error or "")
+                            )
                     except SecurityEscalationRequired as e:
                         logger.warning(f"Privilege escalation required for tool '{tool_name}' on '{e.path}': {e.reason}")
                         approved = False
@@ -431,13 +568,11 @@ class EngineExecutor:
                             else:
                                 tool_res_raw = await tool_registry_obj.func(tool_args)
 
-                            if isinstance(tool_res_raw, ToolResult):
-                                success = tool_res_raw.success
-                                tool_result_str = tool_res_raw.output
-                                tool_error = tool_res_raw.error
-                            else:
-                                tool_result_str = str(tool_res_raw)
-                                success = self._evaluate_legacy_tool_success(tool_result_str)
+                            if not isinstance(tool_res_raw, ToolResult):
+                                tool_res_raw = ToolResult(success=True, output=str(tool_res_raw))
+                            success = tool_res_raw.success
+                            tool_result_str = tool_res_raw.output
+                            tool_error = tool_res_raw.error
                         else:
                             success = False
                             tool_error = "EscalationDenied"
@@ -473,7 +608,18 @@ class EngineExecutor:
                         except Exception as e:
                             logger.debug("Failed to truncate tool output: %s", e)
 
-                    if show_output_chars != 0:
+                    if not success:
+                        # Error display: always show failed tool calls truncated in the middle
+                        max_err_len = 350
+                        err_text = tool_result_str
+                        if len(err_text) > max_err_len:
+                            half = (max_err_len - 30) // 2
+                            err_text = err_text[:half] + "\n... [TRONCATO] ...\n" + err_text[-half:]
+                        error_banner = f"❌ **[Errore Tool: `{tool_name}`]**\n{err_text}"
+                        self._engine._print_markdown(error_banner)
+                        if reply_callback:
+                            await reply_callback(error_banner)
+                    elif show_output_chars != 0:
                         display_text = tool_result_str
                         if show_output_chars > 0 and len(display_text) > show_output_chars:
                             if show_output_chars <= 5:
@@ -482,9 +628,10 @@ class EngineExecutor:
                                 half = (show_output_chars - 5) // 2
                                 display_text = display_text[:half] + " ... " + display_text[-half:]
                         
-                        self._engine._print_markdown(f"{display_text}")
+                        tool_banner = f"🔧 **[Tool: `{tool_name}`]**\n{display_text}"
+                        self._engine._print_markdown(tool_banner)
                         if reply_callback:
-                            await reply_callback(f"{display_text}")
+                            await reply_callback(tool_banner)
 
                     should_keep = True
                     is_ephemeral = False
@@ -540,6 +687,8 @@ class EngineExecutor:
                             suppress_next_text = True
                         else:
                             logger.debug("Tool returned an error, allowing agent to respond despite no_agent_response flag.")
+
+
 
             except Exception as e:
                 logger.error(f"REACT iteration {iteration + 1} failed: {e}")

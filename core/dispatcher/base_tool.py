@@ -66,6 +66,32 @@ class BaseTool(ABC):
         """
         pass
 
+    def get_primary_parameter(self) -> Optional[str]:
+        """Return the primary parameter name for this tool.
+
+        Default implementation:
+        - checks if 'command' is in properties,
+        - or if exactly 1 property exists returns it,
+        - or returns first 'required' parameter,
+        - or None. Individual tools can override it.
+        """
+        properties = self.parameters.get("properties", {}) if isinstance(self.parameters, dict) else {}
+        if "command" in properties:
+            return "command"
+        if len(properties) == 1:
+            return next(iter(properties.keys()))
+        required = self.parameters.get("required", []) if isinstance(self.parameters, dict) else []
+        if required and isinstance(required, (list, tuple)) and len(required) > 0:
+            return required[0]
+        return None
+
+    def get_reflex_criteria(self) -> str:
+        """Return the reflex triggering criteria description for this tool.
+
+        Default implementation: returns self.description.
+        """
+        return self.description
+
     def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
         """Convert raw textual or tokenized CLI arguments into a parameters-compatible dict.
         

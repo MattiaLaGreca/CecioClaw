@@ -1,5 +1,4 @@
-"""Heartbeat tool package for CecioClaw agents."""
-
-from .tool import HeartbeatTool
+"""Heartbeat tool package (re-export)."""
+from core.system_tools.heartbeat.tool import HeartbeatTool
 
 __all__ = ["HeartbeatTool"]

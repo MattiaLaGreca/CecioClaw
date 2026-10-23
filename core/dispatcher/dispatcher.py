@@ -108,8 +108,7 @@ class ToolDispatcher:
 
             # System tools and restricted tools are never exposed to LLM function calling
             if (
-                t_config.name in ("summarize_session", "summarize")
-                or getattr(t_config.tool_instance, "system_only", False)
+                getattr(t_config.tool_instance, "system_only", False)
                 or getattr(t_config.tool_instance, "exclude_from_schema", False)
             ):
                 continue

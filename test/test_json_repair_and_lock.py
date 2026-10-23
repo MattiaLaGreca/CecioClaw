@@ -114,7 +114,7 @@ def test_normalize_tool_arguments_free_text_fallback():
 
     # Default fallback without tool_name
     res_generic = normalize_tool_arguments("plain text")
-    assert "command" in res_generic or "query" in res_generic
+    assert "input" in res_generic or "command" in res_generic or "query" in res_generic
     assert list(res_generic.values())[0] == "plain text"
 
 

@@ -136,8 +136,7 @@ class EngineExecutor:
             except Exception as e:
                 logger.debug("[ReflexLayer] Failed to suggest tools: %s", e)
 
-        timestamp = time.strftime('%H:%M')
-        session_user_message = f"[{timestamp}] {user_input}"
+        session_user_message = user_input
         await self._engine._append_session({"role": "user", "content": session_user_message})
 
         turn_user_content = session_user_message
@@ -198,12 +197,21 @@ class EngineExecutor:
                     del msg["_has_reflex_suggestion"]
 
 
-            # Anti-leak pruning: strip all <think>...</think> blocks across context_window at turn end
-            from core.engine.llm_client import extract_thinking
-            for msg in self._engine.context_window:
-                if msg.get("role") == "assistant" and msg.get("content"):
-                    clean_c, _ = extract_thinking(msg["content"])
-                    msg["content"] = clean_c
+            # Anti-leak pruning: strip all <think>...</think> blocks across context_window if not preserve_thinking_in_history
+            raw_pth = self._engine.agent_config.get("preserve_thinking_in_history")
+            if raw_pth is None:
+                raw_pth = self._engine.config.get_default("global.preserve_thinking_in_history", True)
+            if isinstance(raw_pth, str):
+                preserve_pth = raw_pth.lower() in ("true", "1", "yes", "on")
+            else:
+                preserve_pth = bool(raw_pth)
+
+            if not preserve_pth:
+                from core.engine.llm_client import extract_thinking
+                for msg in self._engine.context_window:
+                    if msg.get("role") == "assistant" and msg.get("content"):
+                        clean_c, _ = extract_thinking(msg["content"])
+                        msg["content"] = clean_c
 
     async def _run_react_iterations(
         self,
@@ -223,30 +231,32 @@ class EngineExecutor:
             try:
                 system_prompt = await self._engine._context_builder.build_system_prompt(memory_mgr)
 
-                raw_et = self._engine.model_config.get("enable_thinking", False)
-                if isinstance(raw_et, str):
-                    show_thinking = raw_et.lower() == "true"
+                raw_st = self._engine.agent_config.get("show_thinking")
+                if raw_st is None:
+                    raw_st = self._engine.config.get_default("global.show_thinking", None)
+                if raw_st is None:
+                    raw_st = self._engine.model_config.get("show_thinking")
+                if raw_st is None:
+                    raw_st = self._engine.model_config.get("enable_thinking", False)
+                if isinstance(raw_st, str):
+                    show_thinking = raw_st.lower() in ("true", "1", "yes", "on")
                 else:
-                    show_thinking = bool(raw_et)
-                
-                if not show_thinking:
-                    system_prompt += "\n\n[[DISABLE_THINKING]]"
+                    show_thinking = bool(raw_st)
 
-                if gated_tool_name:
-                    system_prompt += f"\n\n[SYSTEM WARNING: A security gate is active. You can ONLY use the '{gated_tool_name}' tool. All other tools are blocked until the user replies. You can also reply directly to the user without using tools.]"
+                full_context_window = [dict(m) for m in self._engine.context_window]
+                if gated_tool_name and full_context_window:
+                    gate_warn = f"\n\n[SYSTEM WARNING: A security gate is active. You can ONLY use the '{gated_tool_name}' tool. All other tools are blocked until the user replies. You can also reply directly to the user without using tools.]"
+                    full_context_window[-1]["content"] = f"{full_context_window[-1].get('content', '')}{gate_warn}"
 
-                if suppress_next_text:
+                if suppress_next_text and full_context_window and full_context_window[-1].get("role") == "tool":
                     directive = (
                         "[SYSTEM DIRECTIVE] L'output del tool precedente è già stato mostrato all'utente. "
                         "Se non devi invocare altri tool, rispondi ESCLUSIVAMENTE con il tag <DONE> senza alcun testo aggiuntivo, saluto o conferma. "
                         "Se rimangono altre operazioni per completare la richiesta, chiama subito il prossimo tool senza aggiungere testo."
                     )
-                    system_prompt += f"\n\n{directive}"
-                    full_context = [{"role": "system", "content": system_prompt}] + [dict(m) for m in self._engine.context_window]
-                    if full_context and full_context[-1].get("role") == "tool":
-                        full_context[-1]["content"] = f"{full_context[-1].get('content', '')}\n\n{directive}"
-                else:
-                    full_context = [{"role": "system", "content": system_prompt}] + self._engine.context_window
+                    full_context_window[-1]["content"] = f"{full_context_window[-1].get('content', '')}\n\n{directive}"
+
+                full_context = [{"role": "system", "content": system_prompt}] + full_context_window
 
                 # Pre-flight context token saturation check (95% safety threshold)
                 tools_schema = None
@@ -272,15 +282,28 @@ class EngineExecutor:
                     else:
                         preflight_tokens = 0
 
-                threshold_tokens = int(self._engine.context_max_tokens * 0.95)
-                if preflight_tokens >= threshold_tokens:
-                    logger.warning(
-                        "Pre-flight saturation guard triggered: estimated %d tokens exceeds 95%% limit (%d). Rolling session.",
-                        preflight_tokens,
-                        threshold_tokens,
-                    )
-                    await self._engine._auto_roll_session(dispatcher, memory_mgr)
-                    break
+                saturation_threshold = int(self._engine.context_max_tokens * 0.75)
+                roll_threshold = int(self._engine.context_max_tokens * 0.90)
+                if preflight_tokens >= saturation_threshold:
+                    pruned = self._engine.fast_prune_past_turns()
+                    if pruned:
+                        full_context_window = [dict(m) for m in self._engine.context_window]
+                        full_context = [{"role": "system", "content": system_prompt}] + full_context_window
+                        if token_est_obj and hasattr(token_est_obj, "estimate_context"):
+                            try:
+                                raw_est = token_est_obj.estimate_context(full_context, tools_schemas=tools_schema)
+                                preflight_tokens = int(raw_est)
+                            except Exception:
+                                pass
+
+                    if preflight_tokens >= roll_threshold:
+                        logger.warning(
+                            "Pre-flight saturation guard triggered: estimated %d tokens exceeds 90%% limit (%d). Rolling session.",
+                            preflight_tokens,
+                            roll_threshold,
+                        )
+                        await self._engine._auto_roll_session(dispatcher, memory_mgr)
+                        break
 
                 raw_pt = self._engine.agent_config.get("preserve_thinking_in_loop")
                 if raw_pt is None:
@@ -334,10 +357,10 @@ class EngineExecutor:
 
 
                 has_done_marker = False
+                raw_ai_text = ai_response or ""
                 if ai_response:
                     has_done_marker = bool(re.search(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', ai_response, flags=re.IGNORECASE))
                     ai_response = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', ai_response, flags=re.IGNORECASE).strip()
-
 
                 has_silent_tool = False
                 if tool_calls:
@@ -361,33 +384,70 @@ class EngineExecutor:
 
                 should_suppress_output = suppress_next_text or has_silent_tool
 
+                # Post-tool directive & Laya relevance filter
+                pending_check = getattr(self, "_pending_post_tool_check", None)
+                self._pending_post_tool_check = None
+
+                if pending_check:
+                    if has_done_marker and not ai_response:
+                        # Responded with ONLY <DONE> (or empty + <DONE>): suppress output immediately (zero overhead, no Laya)
+                        should_suppress_output = True
+                        logger.debug("Assistant responded with ONLY <DONE> after tool: output suppressed (zero overhead).")
+                    elif ai_response:
+                        # Assistant wrote text before/alongside <DONE>
+                        reflex_layer = getattr(self._engine, "reflex_layer", None)
+                        classification = "utile"
+                        if reflex_layer and reflex_layer.is_enabled():
+                            try:
+                                classification = await reflex_layer.check_post_tool_relevance(
+                                    tool_output=pending_check.get("tool_output", ""),
+                                    assistant_text=ai_response,
+                                )
+                            except Exception as e:
+                                logger.debug("Laya relevance check failed, defaulting to utile: %s", e)
+                                classification = "utile"
+
+                        if classification == "superfluo/ovvio":
+                            should_suppress_output = True
+                            logger.debug("Laya classified post-tool response as 'superfluo/ovvio': output suppressed.")
+                        else:
+                            logger.debug("Laya classified post-tool response as 'utile': sending message to user.")
+
+                # Format tool calls for context and session persistence
+                formatted_tool_calls = None
+                if tool_calls:
+                    formatted_tool_calls = []
+                    for i, tc in enumerate(tool_calls):
+                        call_id = tc.get("id") or f"call_{i}_{int(time.time()*1000)}"
+                        tc["id"] = call_id
+                        formatted_tool_calls.append({
+                            "id": call_id,
+                            "type": "function",
+                            "function": {
+                                "name": tc["name"],
+                                "arguments": json.dumps(normalize_tool_arguments(tc.get("arguments", {}), tool_name=tc.get("name")))
+                            }
+                        })
+
+                # FIX-58: ALWAYS append assistant message to session via _append_session
+                session_entry = {"role": "ai", "content": ai_response or ""}
+                if reasoning_content:
+                    session_entry["reasoning"] = reasoning_content
+                if formatted_tool_calls:
+                    session_entry["tool_calls"] = formatted_tool_calls
+                await self._engine._append_session(session_entry)
+
                 if ai_response or tool_calls or (preserve_thinking and reasoning_content):
                     if tool_calls and preserve_thinking and reasoning_content:
                         content_for_ctx = f"<think>\n{reasoning_content}\n</think>\n\n{ai_response}" if ai_response else f"<think>\n{reasoning_content}\n</think>"
                     else:
                         content_for_ctx = ai_response or ""
 
-                    if content_for_ctx or tool_calls:
+                    if content_for_ctx or formatted_tool_calls:
                         asst_msg = {"role": "assistant", "content": content_for_ctx}
-                        if tool_calls:
-                            asst_msg["tool_calls"] = [
-                                {
-                                    "id": tc.get("id") or f"call_{i}_{int(time.time()*1000)}",
-                                    "type": "function",
-                                    "function": {
-                                        "name": tc["name"],
-                                        "arguments": json.dumps(normalize_tool_arguments(tc.get("arguments", {}), tool_name=tc.get("name")))
-                                    }
-                                }
-                                for i, tc in enumerate(tool_calls)
-                            ]
+                        if formatted_tool_calls:
+                            asst_msg["tool_calls"] = formatted_tool_calls
                         self._engine.context_window.append(asst_msg)
-
-                    if ai_response or reasoning_content:
-                        session_entry = {"role": "ai", "content": ai_response or ""}
-                        if reasoning_content:
-                            session_entry["reasoning"] = reasoning_content
-                        await self._engine._append_session(session_entry)
 
                     if not should_suppress_output and not (has_done_marker and not ai_response):
                         if reply_callback:
@@ -423,7 +483,7 @@ class EngineExecutor:
                         logger.error(f"Failed to normalize arguments for tool '{tool_name}': {e} | Raw: {repr(raw_tool_args)}")
                         err_content = f"Error: Malformed arguments for tool '{tool_name}': {e}"
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": err_content, "tool_call_id": tool_id})
-                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": err_content})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": err_content, "tool_call_id": tool_id})
                         continue
 
                     if gated_tool_name and tool_name != gated_tool_name:
@@ -431,7 +491,7 @@ class EngineExecutor:
                         self._engine._print(f"\n⏸️  Tool '{tool_name}' blocked by gate. Awaiting next instruction...")
                         msg = "Error: Tool execution blocked by gate. Await user input."
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
-                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
                         break
 
                     # --- TOOL EXECUTION LOGIC MIGRATED FROM DISPATCHER ---
@@ -444,7 +504,7 @@ class EngineExecutor:
                         error_msg = f"Error: Tool '{tool_name}' is not registered."
                         logger.error(error_msg)
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
-                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
                         continue
                         
                     canonical_name = tool_registry_obj.name
@@ -452,7 +512,7 @@ class EngineExecutor:
                         error_msg = f"Error: Tool '{tool_name}' is not allowed for agent '{self._engine.current_agent}'."
                         logger.error(error_msg)
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
-                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
                         continue
                         
                     # Merge dynamic settings
@@ -498,7 +558,7 @@ class EngineExecutor:
                                 "content": msg,
                                 "tool_call_id": tool_id,
                             })
-                            await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg})
+                            await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
                             continue
 
                     logger.info(f"Iteration {iteration + 1} [{tc_idx + 1}/{len(tool_calls)}]: executing tool {tool_name}")
@@ -581,7 +641,7 @@ class EngineExecutor:
                         logger.info(f"Tool execution for '{tool_name}' cancelled by user abort.")
                         tool_cancel_msg = f"[Interrotto dall'utente: tool '{tool_name}' interrotto]"
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": tool_cancel_msg, "tool_call_id": tool_id})
-                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": tool_cancel_msg})
+                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": tool_cancel_msg, "tool_call_id": tool_id})
                         raise
                     except Exception as e:
                         logger.error(f"Tool {tool_name} error: {e}", exc_info=True)
@@ -633,6 +693,11 @@ class EngineExecutor:
                         if reply_callback:
                             await reply_callback(tool_banner)
 
+                        self._pending_post_tool_check = {
+                            "tool_name": tool_name,
+                            "tool_output": tool_result_str
+                        }
+
                     should_keep = True
                     is_ephemeral = False
                     
@@ -645,10 +710,15 @@ class EngineExecutor:
                         should_keep = False
                     
                     if should_keep:
+                        ctx_content = tool_result_str
+                        if getattr(self, "_pending_post_tool_check", None):
+                            post_tool_directive = "\n\n[SYSTEM: L'azione è stata eseguita e l'output è già stato mostrato all'utente. Se hai qualcosa da dire dillo, altrimenti solo <DONE>.]"
+                            ctx_content = f"{tool_result_str}{post_tool_directive}"
+
                         msg_for_context = {
                             "role": "tool",
                             "name": tool_name,
-                            "content": tool_result_str,
+                            "content": ctx_content,
                             "tool_call_id": tool_id
                         }
                         if is_ephemeral:
@@ -664,10 +734,16 @@ class EngineExecutor:
                             await self._engine._append_session({
                                 "role": "tool",
                                 "name": tool_name,
-                                "content": content_for_disk
+                                "content": content_for_disk,
+                                "tool_call_id": tool_id
                             })
                         else:
-                            await self._engine._append_session({"role": "tool", "name": tool_name, "content": tool_result_str})
+                            await self._engine._append_session({
+                                "role": "tool",
+                                "name": tool_name,
+                                "content": tool_result_str,
+                                "tool_call_id": tool_id
+                            })
                     else:
                         status_msg = "Action completed successfully" if success else "Action failed"
                         hidden_msg = f"[SYSTEM: {status_msg}. Output omitted to save context.]"
@@ -677,7 +753,12 @@ class EngineExecutor:
                             "content": hidden_msg,
                             "tool_call_id": tool_id
                         })
-                        await self._engine._append_session({"role": "tool", "name": tool_name, "content": hidden_msg})
+                        await self._engine._append_session({
+                            "role": "tool",
+                            "name": tool_name,
+                            "content": hidden_msg,
+                            "tool_call_id": tool_id
+                        })
                     
                     if gate_after_use:
                         gated_tool_name = tool_name

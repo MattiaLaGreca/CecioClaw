@@ -215,6 +215,91 @@ class TelegramChannel(BaseChannel):
 
         return html_text
 
+    @classmethod
+    def smart_chunk_text(cls, text: str, max_chars: int = 4000) -> List[str]:
+        """Semantically chunk text for Telegram preserving markdown blocks, HTML, and quotes.
+
+        Splits on paragraph breaks (\n\n), line breaks (\n), and sentences.
+        Preserves HTML tag integrity and properly closes/reopens code blocks and quote blocks across chunks.
+        """
+        if not text:
+            return []
+        if len(text) <= max_chars:
+            return [text]
+
+        raw_paragraphs = text.split("\n\n")
+        units: List[Tuple[str, str]] = []
+
+        for i, para in enumerate(raw_paragraphs):
+            sep = "\n\n" if i < len(raw_paragraphs) - 1 else ""
+            if len(para) + len(sep) <= max_chars:
+                units.append((para, sep))
+            else:
+                lines = para.split("\n")
+                for j, line in enumerate(lines):
+                    line_sep = "\n" if j < len(lines) - 1 else sep
+                    if len(line) + len(line_sep) <= max_chars:
+                        units.append((line, line_sep))
+                    else:
+                        sentences = re.split(r'(?<=[.!?])\s+', line)
+                        for k, sent in enumerate(sentences):
+                            sent_sep = " " if k < len(sentences) - 1 else line_sep
+                            if len(sent) + len(sent_sep) <= max_chars:
+                                units.append((sent, sent_sep))
+                            else:
+                                for start_idx in range(0, len(sent), max_chars - 100):
+                                    sub = sent[start_idx : start_idx + (max_chars - 100)]
+                                    sub_sep = "" if start_idx + (max_chars - 100) >= len(sent) else " "
+                                    units.append((sub, sub_sep))
+
+        chunks: List[str] = []
+        current_chunk = ""
+        in_code_block = False
+        code_block_lang = ""
+        in_quote = False
+
+        for unit_text, sep in units:
+            addition = unit_text + sep
+            tentative_len = len(current_chunk) + len(addition) + (4 if in_code_block else 0)
+
+            if tentative_len > max_chars and current_chunk:
+                chunk_to_emit = current_chunk
+                if in_code_block:
+                    chunk_to_emit += "\n```"
+
+                chunks.append(chunk_to_emit.strip())
+
+                current_chunk = ""
+                if in_code_block:
+                    current_chunk += f"```{code_block_lang}\n"
+                if in_quote and not unit_text.startswith(">"):
+                    unit_text = f"> {unit_text}"
+                    addition = unit_text + sep
+
+            code_fence_matches = list(re.finditer(r"```([a-zA-Z0-9_\-]*)", addition))
+            for match in code_fence_matches:
+                if not in_code_block:
+                    in_code_block = True
+                    code_block_lang = match.group(1).strip()
+                else:
+                    in_code_block = False
+                    code_block_lang = ""
+
+            lines_in_unit = addition.strip().split("\n")
+            if lines_in_unit and all(l.startswith(">") or not l.strip() for l in lines_in_unit):
+                in_quote = True
+            elif lines_in_unit and not lines_in_unit[-1].startswith(">"):
+                in_quote = False
+
+            current_chunk += addition
+
+        if current_chunk.strip():
+            if in_code_block and not current_chunk.rstrip().endswith("```"):
+                current_chunk += "\n```"
+            chunks.append(current_chunk.strip())
+
+        return [c for c in chunks if c]
+
     @staticmethod
     def sanitize_command_name(name: str) -> str:
         """
@@ -483,6 +568,10 @@ class TelegramChannel(BaseChannel):
             async def tg_reply(response_text: str, reply_markup: Optional[Any] = None):
                 try:
                     clean_text = re.sub(r'\x1b\[[0-9;]*m', '', response_text)
+                    clean_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', clean_text, flags=re.IGNORECASE).strip()
+                    if not clean_text and not reply_markup:
+                        logger.debug("Suppressed empty Telegram reply after stripping <done> markers")
+                        return
 
                     async def safe_send(text_chunk: str, markup=None):
                         try:
@@ -492,13 +581,18 @@ class TelegramChannel(BaseChannel):
                             logger.debug("Failed to send with HTML, retrying plain text: %s", e)
                             await message.reply_text(text_chunk, reply_markup=markup)
 
-                    if len(clean_text) > 4000:
-                        chunks = [clean_text[i : i + 4000] for i in range(0, len(clean_text), 4000)]
+                    show_tg_telemetry = self._config.get_default("channels.telegram.show_telemetry", False)
+                    if show_tg_telemetry and getattr(tg_eng, "last_generation_metrics", None):
+                        if not clean_text.startswith("🔧") and not clean_text.startswith("❌"):
+                            clean_text += f"\n\n{tg_eng.last_generation_metrics.format_telegram()}"
+
+                    chunks = self.smart_chunk_text(clean_text, max_chars=4000)
+                    if not chunks and reply_markup:
+                        await safe_send("", markup=reply_markup)
+                    else:
                         for idx, chunk in enumerate(chunks):
                             m = reply_markup if idx == len(chunks) - 1 else None
                             await safe_send(chunk, markup=m)
-                    else:
-                        await safe_send(clean_text, markup=reply_markup)
                 except Exception as e:
                     logger.error("Failed to send Telegram reply: %s", e)
 
@@ -648,7 +742,7 @@ class TelegramChannel(BaseChannel):
                 if CommandRouter.restart_callback:
                     res = CommandRouter.restart_callback()
                     if asyncio.iscoroutine(res):
-                        self._task_tracker.track(asyncio.create_task(res))
+                        asyncio.create_task(res)
 
             elif query.data == "restart_cancel":
                 try:
@@ -681,18 +775,9 @@ class TelegramChannel(BaseChannel):
                                 f"⏰ Nuova scadenza: {due_str}\n\n"
                                 f"<i>{safe_msg}</i>"
                             )
-                            keyboard = [
-                                [
-                                    InlineKeyboardButton("💤 +5m", callback_data=f"timer_snooze_{snoozed.id}_5"),
-                                    InlineKeyboardButton("💤 +15m", callback_data=f"timer_snooze_{snoozed.id}_15"),
-                                    InlineKeyboardButton("💤 +1h", callback_data=f"timer_snooze_{snoozed.id}_60"),
-                                    InlineKeyboardButton("✅ Fatto", callback_data=f"timer_done_{snoozed.id}"),
-                                ]
-                            ]
                             await query.edit_message_text(
                                 new_text,
                                 parse_mode=ParseMode.HTML,
-                                reply_markup=InlineKeyboardMarkup(keyboard),
                             )
                         except Exception as e:
                             logger.error("Error editing snoozed timer message: %s", e)
@@ -883,7 +968,16 @@ class TelegramChannel(BaseChannel):
 
             active_tokens = True
             logger.info("Configuring Telegram bot for agent: %s", agent_name)
-            telegram_app = ApplicationBuilder().token(telegram_token).build()
+            telegram_app = (
+                ApplicationBuilder()
+                .token(telegram_token)
+                .concurrent_updates(True)
+                .read_timeout(30)
+                .write_timeout(30)
+                .connect_timeout(30)
+                .pool_timeout(30)
+                .build()
+            )
             self._telegram_apps.append(telegram_app)
             self._telegram_apps_dict[agent_name] = telegram_app
 

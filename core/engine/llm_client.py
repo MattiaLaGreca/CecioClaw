@@ -30,36 +30,49 @@ def normalize_endpoint(url: str) -> str:
     return clean
 
 
-def extract_thinking(text: str, reasoning_delta: str = "") -> Tuple[str, str]:
+def extract_thinking(text: str, reasoning_delta: str = "", strip_done: bool = True) -> Tuple[str, str]:
     """Extract clean content and reasoning content from text and/or reasoning delta.
 
+    Supports both <think> and <thought> tag variants.
+
     Args:
-        text: Raw generated text containing potential <think> tags.
+        text: Raw generated text containing potential <think> or <thought> tags.
         reasoning_delta: Separate reasoning delta streamed from the provider.
+        strip_done: Whether to strip <done> tags from the returned clean text (default True).
 
     Returns:
         Tuple of (clean_content, reasoning_content).
     """
-    think_blocks = re.findall(r"<think>(.*?)</think>", text, flags=re.DOTALL)
-    clean_text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-    
-    # Check for unclosed <think> tag
-    if "<think>" in clean_text:
-        parts = clean_text.split("<think>", 1)
-        clean_text = parts[0]
-        think_blocks.append(parts[1])
-        
+    think_blocks = [m[1] for m in re.findall(r"<(think|thought)>(.*?)</\1>", text, flags=re.DOTALL | re.IGNORECASE)]
+    clean_text = re.sub(r"<(think|thought)>.*?</\1>", "", text, flags=re.DOTALL | re.IGNORECASE)
+
+    # Check for unclosed <think> or <thought> tag
+    unclosed_match = re.search(r"<(think|thought)>", clean_text, flags=re.IGNORECASE)
+    if unclosed_match:
+        prefix = clean_text[:unclosed_match.start()]
+        suffix = clean_text[unclosed_match.end():]
+        clean_text = prefix
+        think_blocks.append(suffix)
+
     extracted_reasoning = "\n".join(b.strip() for b in think_blocks if b.strip())
-    
+
     delta_clean = reasoning_delta.strip() if reasoning_delta else ""
-    if delta_clean:
-        if extracted_reasoning:
-            combined_reasoning = f"{delta_clean}\n{extracted_reasoning}"
-        else:
+    if delta_clean and extracted_reasoning:
+        if delta_clean == extracted_reasoning or delta_clean in extracted_reasoning:
+            combined_reasoning = extracted_reasoning
+        elif extracted_reasoning in delta_clean:
             combined_reasoning = delta_clean
+        else:
+            combined_reasoning = f"{delta_clean}\n{extracted_reasoning}"
+    elif delta_clean:
+        combined_reasoning = delta_clean
     else:
         combined_reasoning = extracted_reasoning
-        
+
+    if strip_done:
+        # Strip any residual <done> / [done] termination markers emitted by models
+        clean_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', clean_text, flags=re.IGNORECASE)
+
     return clean_text.strip(), combined_reasoning.strip()
 
 
@@ -291,19 +304,25 @@ class LLMClient:
                 "Use Provider/ModelName from providers.<provider>.models or a matching model id."
             )
 
-        raw_et = m_cfg.get("enable_thinking", False)
-        if isinstance(raw_et, str):
-            show_thinking = raw_et.lower() in ("true", "1", "yes", "y", "on")
+        agent_cfg = getattr(self._engine, "agent_config", {}) or {}
+        raw_st = agent_cfg.get("show_thinking")
+        if raw_st is None:
+            raw_st = self._engine.config.get_default("global.show_thinking", None)
+        if raw_st is None:
+            raw_st = m_cfg.get("show_thinking")
+        if raw_st is None:
+            raw_st = m_cfg.get("enable_thinking", False)
+
+        if isinstance(raw_st, str):
+            show_thinking = raw_st.lower() in ("true", "1", "yes", "y", "on")
         else:
-            show_thinking = bool(raw_et)
+            show_thinking = bool(raw_st)
 
         payload: Dict[str, Any] = {
             "model": model_id,
             "messages": messages,
             "stream": True,
-            "stream_options": {"include_usage": True, "enable_thinking": show_thinking},
-            "chat_template_kwargs": {"enable_thinking": show_thinking},
-            "lmstudio": {"enable_thinking": show_thinking},
+            "stream_options": {"include_usage": True},
             "enable_thinking": show_thinking
         }
 
@@ -449,42 +468,63 @@ class LLMClient:
         streaming_buffer = ""
         self.partial_text = ""
 
+        has_printed_robot = False
+
         if is_streaming and self._engine.client_id == "cli" and not suppress_output:
             try:
                 from rich.live import Live
                 from rich.console import Console
                 console = Console()
                 live_display = Live(console=console, auto_refresh=False)
-                live_display.start()
-                console.print("\n🤖 ")
             except ImportError:
                 pass
-        elif is_streaming and not suppress_output:
-            self._engine._print("\n🤖 ", end="", flush=True)
 
         def _update_stream(raw_chunk: str):
-            nonlocal streaming_buffer
+            nonlocal streaming_buffer, has_printed_robot
             if suppress_output:
                 return
             if live_display:
                 from rich.markdown import Markdown
                 streaming_buffer += raw_chunk
                 
+                check_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', streaming_buffer, flags=re.IGNORECASE).strip()
+                if not show_thinking:
+                    check_text, _ = extract_thinking(check_text)
+                if not check_text:
+                    return
+
+                if not has_printed_robot:
+                    has_printed_robot = True
+                    try:
+                        live_display.start()
+                        console.print("\n🤖 ")
+                    except Exception:
+                        pass
+
                 parts = streaming_buffer.split("\n\n")
                 if len(parts) > 1:
                     for p in parts[:-1]:
                         dt = p
                         if show_thinking:
                             dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
-                        console.print(Markdown(dt))
+                        dt = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
+                        if dt:
+                            console.print(Markdown(dt))
                     streaming_buffer = parts[-1]
                 
                 dt = streaming_buffer
                 if show_thinking:
                     dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
-                live_display.update(Markdown(dt), refresh=True)
+                dt = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
+                if dt:
+                    live_display.update(Markdown(dt), refresh=True)
             else:
-                self._engine._print(raw_chunk, end="", flush=True)
+                clean_chunk = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', raw_chunk, flags=re.IGNORECASE)
+                if clean_chunk:
+                    if not has_printed_robot:
+                        has_printed_robot = True
+                        self._engine._print("\n🤖 ", end="", flush=True)
+                    self._engine._print(clean_chunk, end="", flush=True)
 
         client = self._get_client()
         try:
@@ -509,7 +549,11 @@ class LLMClient:
 
                         if "usage" in data and data["usage"]:
                             server_usage = data["usage"]
-                            self._engine.exact_context_tokens = data["usage"].get("total_tokens", self._engine.exact_context_tokens)
+                            prompt_toks = server_usage.get("prompt_tokens")
+                            if prompt_toks is not None:
+                                self._engine.exact_context_tokens = int(prompt_toks)
+                            elif "total_tokens" in server_usage:
+                                self._engine.exact_context_tokens = int(server_usage["total_tokens"])
 
                         delta = data.get("choices", [{}])[0].get("delta", {}) if data.get("choices") else {}
                         
@@ -525,11 +569,11 @@ class LLMClient:
                             rc = delta["reasoning_content"]
                             accumulated_reasoning += rc
                             if not in_think_implicit:
-                                if is_streaming:
+                                if is_streaming and show_thinking:
                                     _update_stream("\033[90m\n[Thinking...]\n")
                                 in_think_implicit = True
                                 full_text += "<think>\n"
-                            if is_streaming:
+                            if is_streaming and show_thinking:
                                 _update_stream(f"\033[90m{rc}\033[0m")
                             full_text += rc
                             
@@ -681,23 +725,37 @@ class LLMClient:
 
         if not suppress_output:
             if not is_streaming and not parsed_tool_calls:
-                self._engine._print("\n🤖 ", end="")
+                clean_display, _ = extract_thinking(full_text)
+                clean_display = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', clean_display, flags=re.IGNORECASE).strip()
                 if show_thinking:
                     formatted_text = full_text.replace("<think>", "\033[90m\n[Thinking...]\n").replace("</think>", "\033[0m\n")
-                    self._engine._print_markdown(formatted_text)
+                    formatted_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', formatted_text, flags=re.IGNORECASE).strip()
+                    if formatted_text:
+                        self._engine._print("\n🤖 ", end="")
+                        self._engine._print_markdown(formatted_text)
                 else:
-                    clean_display, _ = extract_thinking(full_text)
-                    self._engine._print_markdown(clean_display)
+                    if clean_display:
+                        self._engine._print("\n🤖 ", end="")
+                        self._engine._print_markdown(clean_display)
             elif is_streaming:
                 if live_display:
-                    from rich.markdown import Markdown
-                    dt = streaming_buffer
-                    if show_thinking:
-                        dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
-                    live_display.update(Markdown(dt), refresh=True)
-                    live_display.stop()
+                    if has_printed_robot:
+                        from rich.markdown import Markdown
+                        dt = streaming_buffer
+                        if show_thinking:
+                            dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
+                        dt = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
+                        if dt:
+                            live_display.update(Markdown(dt), refresh=True)
+                        else:
+                            live_display.update("", refresh=True)
+                        try:
+                            live_display.stop()
+                        except Exception:
+                            pass
                 else:
-                    self._engine._print()
+                    if has_printed_robot:
+                        self._engine._print()
 
         total_duration_seconds = max(0.0, time.perf_counter() - api_started_at)
         ttft_seconds = max(0.0, first_token_at - api_started_at) if first_token_at is not None else 0.0
@@ -738,11 +796,18 @@ class LLMClient:
         )
         self._engine.last_generation_metrics = metrics
 
-        show_in_cli = self._engine.config.get_default("global.telemetry.show_in_cli", True)
+        show_in_cli = self._engine.config.get_default("channels.cli.show_telemetry", None)
+        if show_in_cli is None:
+            show_in_cli = self._engine.config.get_default("global.telemetry.show_in_cli", True)
+        if isinstance(show_in_cli, str):
+            show_in_cli = show_in_cli.lower() in ("true", "1", "yes", "on")
+        else:
+            show_in_cli = bool(show_in_cli)
+
         if show_in_cli and not suppress_output and self._engine.client_id == "cli":
             self._engine._print(metrics.format_cli())
 
-        clean_content, reasoning_content = extract_thinking(full_text, accumulated_reasoning)
+        clean_content, reasoning_content = extract_thinking(full_text, accumulated_reasoning, strip_done=False)
 
         if api_debug:
             try:

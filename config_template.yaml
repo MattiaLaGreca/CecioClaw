@@ -36,6 +36,19 @@ global:
     show_in_cli: true
     show_in_telegram: false
 
+# <DOC:channels>
+# ── Channels ──────────────────────────────────────────────────────────────────
+# Canali di comunicazione interattivi (CLI, Telegram).
+# Parametri:
+#   cli.show_telemetry       — (opzionale, default: true) Mostra telemetria (tok/s, TTFT) nel terminale CLI.
+#   telegram.show_telemetry  — (opzionale, default: false) Mostra telemetria nei messaggi Telegram.
+# </DOC:channels>
+channels:
+  cli:
+    show_telemetry: true
+  telegram:
+    show_telemetry: false
+
 # <DOC:reflex>
 # ── Reflex System 1 (Laya) ────────────────────────────────────────────────────
 # Classificatore reattivo rapido basato su Laya (ModernBERT multilingue).

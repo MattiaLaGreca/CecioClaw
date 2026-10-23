@@ -3,7 +3,7 @@
 import time
 import logging
 from pathlib import Path
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 from core.common.async_io import safe_read_text
 
 logger = logging.getLogger("cecioclaw.engine.context")
@@ -20,6 +20,13 @@ class ContextBuilder:
         """
         self._engine = engine
         self._file_cache: Dict[Path, Tuple[float, str]] = {}
+        self._frozen_prompt: Optional[str] = None
+        self._frozen_session_id: Optional[str] = None
+
+    def invalidate_frozen_prompt(self) -> None:
+        """Invalidate the cached frozen system prompt when agent or session changes."""
+        self._frozen_prompt = None
+        self._frozen_session_id = None
 
     async def _read_file_cached(self, file_path: Path) -> str:
         """Read a file using mtime-based in-memory cache to avoid repeated disk I/O."""
@@ -40,16 +47,27 @@ class ContextBuilder:
         raw_workdir = agent_config.get("working_dir") or agent_config.get("working_directory") or f"agents/{current_agent}"
         return Path(raw_workdir)
 
-    async def build_system_prompt(self, memory_mgr: Any) -> str:
+    async def build_system_prompt(self, memory_mgr: Any, force_refresh: bool = False) -> str:
         """Construct the system prompt dynamically based on config and directories.
+
+        Once constructed for the session, the prompt remains frozen to guarantee 100% KV cache hits.
 
         Args:
             memory_mgr: MemoryManager instance providing access to agent memory files.
+            force_refresh: Whether to ignore the frozen prompt and re-read from disk.
 
         Returns:
             Formatted full system prompt string.
         """
-        agent_config = self._engine.agent_config
+        session_id = getattr(self._engine, "session_id", None)
+        if not force_refresh and self._frozen_prompt is not None:
+            if isinstance(session_id, str):
+                if self._frozen_session_id == session_id:
+                    return self._frozen_prompt
+            else:
+                return self._frozen_prompt
+
+        agent_config = getattr(self._engine, "agent_config", {}) or {}
         current_agent = getattr(self._engine, "current_agent", "default")
         agent_dir = self.get_agent_dir()
         
@@ -66,24 +84,55 @@ class ContextBuilder:
         try:
             parts: List[str] = []
 
-            # 1. Date (Static for 24h to enable KV cache prefix hits)
+            # 1. Temporal grounding (Current Date at the very top)
             days_it = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"]
             day_name = days_it[time.localtime().tm_wday]
             current_date = f"{time.strftime('%Y-%m-%d')} ({day_name})"
             parts.append(f"### Current Date\n{current_date}")
 
-            # 2. Minimal context
+            # 2. Agent identity & role files (Who am I?)
+            for filename in ("identity.md", "agent.md"):
+                file_path = agent_dir / filename
+                if file_path.exists():
+                    try:
+                        content = await self._read_file_cached(file_path)
+                        parts.append(f"### {filename}\n{content}")
+                    except Exception as e:
+                        logger.warning(f"Failed to read {filename}: {e}")
+
+            # 3. User profile (Who is the user?)
+            user_file = Path("main_workspace/_context/minimal/user.md")
+            if user_file.exists() and user_file.is_file():
+                try:
+                    content = await self._read_file_cached(user_file)
+                    parts.append(f"### main_workspace/_context/minimal/user.md\n{content}")
+                except Exception as e:
+                    logger.warning(f"Failed to read user.md: {e}")
+
+            # 4. Instructions & Behavioral Rules (How do I work?)
+            instr_file = agent_dir / "instructions.md"
+            if instr_file.exists():
+                try:
+                    content = await self._read_file_cached(instr_file)
+                    parts.append(f"### instructions.md\n{content}")
+                except Exception as e:
+                    logger.warning(f"Failed to read instructions.md: {e}")
+
+            # 5. Environment & Shared Context
+            # 5a. Minimal context files (e.g. blackboard.md, excluding user.md already loaded above)
             minimal_dir = Path("main_workspace/_context/minimal")
             if minimal_dir.exists():
                 for file_path in sorted(minimal_dir.iterdir()):
+                    if file_path.name == "user.md":
+                        continue
                     if file_path.is_file() and file_path.suffix.lower() in (".md", ".txt"):
                         try:
                             content = await self._read_file_cached(file_path)
                             parts.append(f"### main_workspace/_context/minimal/{file_path.name}\n{content}")
                         except Exception as e:
                             logger.warning(f"Failed to read {file_path.name}: {e}")
-                            
-            # 3. Optional context
+
+            # 5b. Optional context
             optional_dir = Path("main_workspace/_context/optional")
             if optional_dir.exists():
                 for filename in load_optional_context:
@@ -97,17 +146,7 @@ class ContextBuilder:
                         except Exception as e:
                             logger.warning(f"Failed to read {filename}: {e}")
 
-            # 4. Agent identity files
-            for filename in ("identity.md", "agent.md", "instructions.md"):
-                file_path = agent_dir / filename
-                if file_path.exists():
-                    try:
-                        content = await self._read_file_cached(file_path)
-                        parts.append(f"### {filename}\n{content}")
-                    except Exception as e:
-                        logger.warning(f"Failed to read {filename}: {e}")
-                        
-            # 5. Shared directories (working directories)
+            # 5c. Shared directories (working directories)
             if shared_dirs:
                 dirs_list = "\n".join(f"- `{sd}`" for sd in shared_dirs)
                 parts.append(
@@ -116,16 +155,51 @@ class ContextBuilder:
                     f"*(I file in queste cartelle sono accessibili tramite i tool 'list_directory', 'read_file' e 'write_file')*"
                 )
 
-            # 6. Memory
-            try:
-                memory_content = memory_mgr.read_agent_file(current_agent, "memory.md")
-                parts.append(f"\n### memory.md\n{memory_content}")
-            except Exception as e:
-                logger.debug(f"No memory file for {current_agent}: {e}")
+            # 6. Long-term Memory (Knowledge base & lessons learned - placed at the end before conversation)
+            # Automatic exclusion for ephemeral agents (FIX-48)
+            is_ephemeral = agent_config.get("ephemeral", False)
+            if isinstance(is_ephemeral, str):
+                is_ephemeral = is_ephemeral.lower() in ("true", "1", "yes", "on")
+            else:
+                is_ephemeral = bool(is_ephemeral)
+
+            if not is_ephemeral:
+                try:
+                    memory_content = memory_mgr.read_agent_file(current_agent, "memory.md")
+                    parts.append(f"\n### memory.md\n{memory_content}")
+                except Exception as e:
+                    logger.debug(f"No memory file for {current_agent}: {e}")
 
             prompt = "\n\n".join(parts)
-            logger.debug(f"System prompt built ({len(prompt)} chars)")
-            return prompt if prompt else f"You are {current_agent}. Be helpful."
+            if not prompt:
+                prompt = f"You are {current_agent}. Be helpful."
+
+            # FIX-49: Guardrail check warning on system prompt token length (>20,000 tokens)
+            token_count = len(prompt) // 4
+            estimator = getattr(self._engine, "token_estimator", None)
+            if estimator and hasattr(estimator, "estimate_text"):
+                try:
+                    raw_est = estimator.estimate_text(prompt)
+                    if isinstance(raw_est, (int, float)):
+                        token_count = int(raw_est)
+                except Exception:
+                    token_count = len(prompt) // 4
+
+            if token_count > 20000:
+                logger.warning(
+                    "System prompt exceeds defensive limit of 20,000 tokens (%d tokens). Defensively truncating.",
+                    token_count,
+                )
+                max_chars = 80000
+                prompt = prompt[:max_chars] + "\n\n[WARNING: System prompt truncated - exceeded 20,000 tokens limit]"
+
+            if isinstance(session_id, str):
+                self._frozen_session_id = session_id
+                self._frozen_prompt = prompt
+            logger.debug(f"System prompt built and frozen ({len(prompt)} chars, ~{token_count} tokens)")
+            return prompt
         except Exception as e:
             logger.error(f"Failed to build system prompt: {e}")
-            return f"You are {current_agent}. Be helpful."
+            fallback = f"You are {current_agent}. Be helpful."
+            self._frozen_prompt = fallback
+            return fallback

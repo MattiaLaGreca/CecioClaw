@@ -29,6 +29,8 @@ class CecioEngine:
         client_id: str = "cli",
         agent_name: Optional[str] = None,
         sessions_dir: Optional[Path] = None,
+        parent_agent: Optional[str] = None,
+        parent_session_id: Optional[str] = None,
     ) -> None:
         """Initialize the CecioEngine.
 
@@ -41,6 +43,8 @@ class CecioEngine:
         self.client_id = client_id
         self.config = config or get_store()
         self._sessions_dir = Path(sessions_dir) if sessions_dir is not None else None
+        self.parent_agent = parent_agent
+        self.parent_session_id = parent_session_id
 
         self.token_estimator = TokenEstimator()
         self.exact_context_tokens = 0
@@ -66,10 +70,12 @@ class CecioEngine:
         self._init_session_state()
 
         self._router = CommandRouter(self)
-        self._session_writer = SessionWriter(self.current_agent, self.session_id, base_dir=self._sessions_dir)
+        self._session_writer = SessionWriter(self.current_agent, self.session_id, base_dir=self._sessions_dir, parent_agent=self.parent_agent, parent_session_id=self.parent_session_id)
         self._context_builder = ContextBuilder(self)
         self._llm_client = LLMClient(self)
         self._executor = EngineExecutor(self)
+        from core.engine.reflex_layer import ReflexLayer
+        self.reflex_layer = ReflexLayer.get_instance()
 
         logger.debug(
             "Engine initialized — agent: %s | model_key: %s | max_context: %d",
@@ -151,6 +157,8 @@ class CecioEngine:
             return True
 
         self._apply_agent_config(self.current_agent)
+        if hasattr(self, "reflex_layer") and self.reflex_layer:
+            self.reflex_layer._refresh_settings()
         return False
 
     async def async_refresh_config(self) -> bool:
@@ -166,7 +174,7 @@ class CecioEngine:
         else:
             new_session = bool(new_session)
             
-        sess_dir = Path("sessions") / self.current_agent
+        sess_dir = (self._sessions_dir / self.current_agent) if self._sessions_dir is not None else (Path("sessions") / self.current_agent)
         if not new_session and sess_dir.exists():
             files = [f for f in sess_dir.glob("*.jsonl") if not f.name.endswith(".summarized")]
             client_files = [f for f in files if f"_{self.client_id}" in f.stem]
@@ -181,6 +189,8 @@ class CecioEngine:
                         for line in f:
                             if not line.strip(): continue
                             data = json.loads(line)
+                            if data.get("_type") == "metadata":
+                                continue
                             role = data.get("role")
                             if role == "ai": role = "assistant"
                             
@@ -190,6 +200,10 @@ class CecioEngine:
                             msg = {"role": role, "content": str(data.get("content", ""))}
                             if "name" in data:
                                 msg["name"] = data["name"]
+                            if "tool_calls" in data:
+                                msg["tool_calls"] = data["tool_calls"]
+                            if "tool_call_id" in data:
+                                msg["tool_call_id"] = data["tool_call_id"]
                                 
                             if role != "user_tool":
                                 self.context_window.append(msg)
@@ -239,28 +253,62 @@ class CecioEngine:
                     continue
                 if file.stem.startswith(("test_", "tmp_")):
                     continue
-                    
+
+                # Check for empty or unanswered session (<= 1 message or no assistant response)
+                try:
+                    lines = [l.strip() for l in file.read_text(encoding="utf-8").splitlines() if l.strip()]
+                    parsed_msgs = []
+                    for l in lines:
+                        try:
+                            parsed_msgs.append(json.loads(l))
+                        except Exception:
+                            pass
+                    parsed_msgs = [m for m in parsed_msgs if m.get("_type") != "metadata"]
+                    has_assistant = any(m.get("role") in ("assistant", "ai") for m in parsed_msgs)
+                    if len(parsed_msgs) <= 1 and not has_assistant:
+                        logger.info(f"Discarding empty/unanswered session on startup: {file.name}")
+                        file.unlink(missing_ok=True)
+                        file.with_suffix(".summary.md").unlink(missing_ok=True)
+                        continue
+                except Exception as e:
+                    logger.warning(f"Error checking session {file.name}: {e}")
+
                 try:
                     if tool_registry_obj:
                         logger.info(f"Summarizing old session {file.stem} on startup...")
                         import inspect
+                        summary_args = {"session_id": file.stem, "update_memory": False}
                         if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                            summary_result = await tool_registry_obj.func({"session_id": file.stem}, self.current_agent)
+                            summary_result = await tool_registry_obj.func(summary_args, self.current_agent)
                         else:
-                            summary_result = await tool_registry_obj.func({"session_id": file.stem})
+                            summary_result = await tool_registry_obj.func(summary_args)
 
-                        memory_mgr.append_session_summary(
-                            self.current_agent,
-                            file.stem,
-                            summary_result,
-                            max_rolling=3
-                        )
-                        try:
-                            file.replace(file.with_suffix(".jsonl.summarized"))
-                        except FileNotFoundError:
-                            pass
-                        logger.info(f"Summarized session {file.stem}")
-                        summarized_count += 1
+                        is_success = True
+                        if hasattr(summary_result, "success"):
+                            is_success = bool(summary_result.success)
+                            summary_text = str(getattr(summary_result, "output", ""))
+                        else:
+                            summary_text = str(summary_result)
+                            if summary_text.startswith("❌"):
+                                is_success = False
+
+                        if is_success and summary_text.strip():
+                            memory_mgr.append_session_summary(
+                                self.current_agent,
+                                file.stem,
+                                summary_text,
+                                max_rolling=3
+                            )
+                            try:
+                                file.replace(file.with_suffix(".jsonl.summarized"))
+                            except FileNotFoundError:
+                                pass
+                            logger.info(f"Summarized session {file.stem}")
+                            summarized_count += 1
+                        else:
+                            logger.warning(
+                                f"Skipping memory append for {file.stem}: summarization failed or produced error: {summary_text}"
+                            )
                     else:
                         logger.debug(f"Skipping summary for {file.stem}: summarize_session tool not found.")
                 except Exception as e:
@@ -330,14 +378,64 @@ class CecioEngine:
             "limit_tokens": self.context_max_tokens,
         }
 
+    def fast_prune_past_turns(self) -> bool:
+        """Phase 1 Fast Pruning in RAM: prune old <think> blocks and truncate past tool results to 200 chars.
+
+        CRITICAL RULE: All reasoning blocks and tool results of the CURRENT ACTIVE TURN
+        (from the latest user prompt onward) MUST REMAIN 100% INTACT AND UNTOUCHED.
+        """
+        if not self.context_window:
+            return False
+
+        user_indices = [i for i, m in enumerate(self.context_window) if m.get("role") == "user"]
+        latest_user_idx = user_indices[-1] if user_indices else len(self.context_window)
+        if latest_user_idx == 0:
+            return False
+
+        raw_pth = self.agent_config.get("preserve_thinking_in_history")
+        if raw_pth is None:
+            raw_pth = self.config.get_default("global.preserve_thinking_in_history", True)
+        if isinstance(raw_pth, str):
+            preserve_pth = raw_pth.lower() in ("true", "1", "yes", "on")
+        else:
+            preserve_pth = bool(raw_pth)
+
+        pruned_anything = False
+        from core.engine.llm_client import extract_thinking
+
+        for msg in self.context_window[:latest_user_idx]:
+            # 1. Prune thinking from past assistant messages if not preserve_thinking_in_history
+            if not preserve_pth and msg.get("role") == "assistant" and msg.get("content"):
+                clean_c, had_think = extract_thinking(msg["content"])
+                if had_think or clean_c != msg["content"]:
+                    msg["content"] = clean_c
+                    pruned_anything = True
+
+            # 2. Truncate past tool results to 200 chars
+            if msg.get("role") == "tool" and msg.get("content"):
+                c = str(msg["content"])
+                if len(c) > 200:
+                    half = (200 - 25) // 2
+                    msg["content"] = c[:half] + "\n... [TRUNCATED] ...\n" + c[-half:]
+                    pruned_anything = True
+
+        if pruned_anything:
+            self.exact_context_tokens = 0
+            logger.debug("Fast RAM pruning executed on %d past messages.", latest_user_idx)
+
+        return pruned_anything
+
     async def _check_context_saturation(
         self,
         dispatcher,
         memory_mgr,
         estimated_tokens: Optional[int] = None,
-        threshold_ratio: float = 0.95,
+        threshold_ratio: float = 0.75,
+        roll_threshold_ratio: float = 0.90,
     ) -> bool:
-        """Check if context is nearing saturation and roll session proactively if necessary.
+        """Check context saturation using the two-phase ladder:
+        Phase 1: Instant RAM pruning at saturation threshold (75-80%).
+        Phase 2: LLM summarization / rollover if context remains >90% after Phase 1.
         
         Returns:
             bool: True if session was rolled, False otherwise.
@@ -348,17 +446,33 @@ class CecioEngine:
             stats = self._get_context_size_info()
             current_tokens = stats["tokens"]
 
-        threshold = int(self.context_max_tokens * threshold_ratio)
-        if current_tokens >= threshold:
+        saturation_threshold = int(self.context_max_tokens * threshold_ratio)
+        roll_threshold = int(self.context_max_tokens * roll_threshold_ratio)
+
+        if current_tokens >= saturation_threshold:
             logger.warning(
-                "Context saturation reached (%d/%d tokens, %.1f%% >= %.1f%%). Triggering proactive session rollover.",
+                "Context saturation reached (%d/%d tokens, %.1f%% >= %.1f%%). Triggering Phase 1 Fast RAM Pruning.",
                 current_tokens,
                 self.context_max_tokens,
                 (current_tokens / max(1, self.context_max_tokens)) * 100,
                 threshold_ratio * 100,
             )
-            await self._auto_roll_session(dispatcher, memory_mgr)
-            return True
+            pruned = self.fast_prune_past_turns()
+            if pruned:
+                stats = self._get_context_size_info()
+                current_tokens = stats["tokens"]
+
+            if current_tokens >= roll_threshold:
+                logger.warning(
+                    "Context remains saturated after Phase 1 (%d/%d tokens, %.1f%% >= %.1f%%). Triggering Phase 2 rollover.",
+                    current_tokens,
+                    self.context_max_tokens,
+                    (current_tokens / max(1, self.context_max_tokens)) * 100,
+                    roll_threshold_ratio * 100,
+                )
+                await self._auto_roll_session(dispatcher, memory_mgr)
+                return True
+
         return False
 
     async def abort_current_turn(self) -> bool:
@@ -419,22 +533,64 @@ class CecioEngine:
     async def _auto_roll_session(self, dispatcher, memory_mgr) -> None:
         try:
             logger.info(f"Rolling session {self.session_id}")
-            
+
+            # Check if session has <= 1 message or no assistant response
+            has_assistant = any(m.get("role") == "assistant" for m in self.context_window)
+            if len(self.context_window) <= 1 and not has_assistant:
+                logger.info(
+                    f"Session {self.session_id} has {len(self.context_window)} message(s) without assistant response. Discarding without summarization."
+                )
+                sess_dir = (self._sessions_dir / self.current_agent) if self._sessions_dir is not None else (Path("sessions") / self.current_agent)
+                target_file = sess_dir / f"{self.session_id}.jsonl"
+                if target_file.exists():
+                    try:
+                        target_file.unlink()
+                        logger.info(f"Deleted discarded session file: {target_file}")
+                    except Exception as e:
+                        logger.warning(f"Could not delete session file {target_file}: {e}")
+
+                stale_summary = sess_dir / f"{self.session_id}.summary.md"
+                if stale_summary.exists():
+                    stale_summary.unlink(missing_ok=True)
+
+                self.context_window = []
+                self.session_id = self._generate_session_id()
+                self._update_session_writer(self.current_agent, self.session_id)
+                self.exact_context_tokens = 0 
+                self.estimated_context_tokens = 0
+                logger.info(f"New session started: {self.session_id}")
+                self._print(f"✅ Session rolled (discarded empty/unanswered). New ID: {self.session_id}")
+                return
+
             tool_registry_obj = dispatcher.get_tool_config("summarize_session")
             if tool_registry_obj:
                 import inspect
-                roll_args = {"session_id": self.session_id, "context_messages": self.context_window}
+                roll_args = {"session_id": self.session_id, "context_messages": self.context_window, "update_memory": False}
                 if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
                     summary_result = await tool_registry_obj.func(roll_args, self.current_agent)
                 else:
                     summary_result = await tool_registry_obj.func(roll_args)
-                    
-                memory_mgr.append_session_summary(
-                    self.current_agent,
-                    self.session_id,
-                    summary_result,
-                    max_rolling=3
-                )
+
+                is_success = True
+                if hasattr(summary_result, "success"):
+                    is_success = bool(summary_result.success)
+                    summary_text = str(getattr(summary_result, "output", ""))
+                else:
+                    summary_text = str(summary_result)
+                    if summary_text.startswith("❌"):
+                        is_success = False
+
+                if is_success and summary_text.strip():
+                    memory_mgr.append_session_summary(
+                        self.current_agent,
+                        self.session_id,
+                        summary_text,
+                        max_rolling=3
+                    )
+                else:
+                    logger.warning(
+                        f"Auto-roll summarization failed for {self.session_id}: {summary_text}. Skipping memory append."
+                    )
             else:
                 logger.debug("summarize_session tool not available, rolling without summary.")
                 
@@ -456,7 +612,7 @@ class CecioEngine:
             await asyncio.to_thread(self._session_writer.append, entry)
 
     def _update_session_writer(self, agent: str, session_id: str) -> None:
-        self._session_writer = SessionWriter(agent, session_id, base_dir=self._sessions_dir)
+        self._session_writer = SessionWriter(agent, session_id, base_dir=self._sessions_dir, parent_agent=self.parent_agent, parent_session_id=self.parent_session_id)
 
     async def close(self) -> None:
         """Close engine resources including persistent HTTP client."""

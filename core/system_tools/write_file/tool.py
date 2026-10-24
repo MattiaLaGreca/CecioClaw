@@ -15,50 +15,10 @@ from typing import Any, Dict, List, Optional, Union
 from core.common import Paths
 from core.common.async_io import atomic_write_text, safe_read_text
 from core.common.exceptions import SecurityAccessDeniedError
-from core.common.path_resolver import SecurityGuard, SecurityEscalationRequired, _get_agent_allowed_dirs
 from core.dispatcher.base_tool import BaseTool, ToolResult
+from core.security import SecurityGuard, SecurityService, SecurityEscalationRequired
 
 logger = logging.getLogger("cecioclaw.tools.write_file")
-
-TOP_LEVEL_DIRS = {"agents", "core", "docs", "logs", "main_workspace", "sessions", "test", "tools"}
-
-
-def _resolve_safe_path(path: Union[str, Path], agent_name: str) -> Path:
-    """Risolve e valida il percorso garantendo la protezione sandbox tramite Paths.assert_safe."""
-    raw_str = str(path or "").strip()
-    if not raw_str or raw_str in (".", "./"):
-        allowed = _get_agent_allowed_dirs(agent_name) if agent_name else []
-        base = allowed[0] if allowed else Paths.root
-        return Paths.assert_safe(base, agent_name=agent_name)
-
-    # 0. Protezione direttive di sistema in sola lettura per subagenti
-    if "subagent_directive.md" in Path(raw_str).name.lower() or "subagent_directive.md" in Path(raw_str).as_posix().lower():
-        if not agent_name or agent_name.startswith("sub_") or agent_name.lower() in ("general_worker", "generico", "generic_worker"):
-            raise SecurityAccessDeniedError("Accesso negato: 'subagent_directive.md' è un file di sistema in sola lettura per i subagenti.")
-
-    # 1. Verifica sicurezza rispetto a ROOT
-    is_safe, resolved, err_msg = SecurityGuard.check_safety(raw_str, agent_name=agent_name)
-    if is_safe and resolved:
-        return resolved
-
-    # Se bloccato per pattern riservato o percorso esterno alla root, fallisce subito
-    if err_msg and ("riservato e protetto" in err_msg or "esterno alla root" in err_msg):
-        raise SecurityAccessDeniedError(err_msg)
-
-    # Se il percorso punta esplicitamente a una cartella top-level (es. agents/AltroAgente) o è assoluto
-    parts = Path(raw_str).parts
-    if Path(raw_str).is_absolute() or (parts and parts[0].lower() in TOP_LEVEL_DIRS):
-        raise SecurityAccessDeniedError(err_msg or f"Accesso negato per il percorso '{raw_str}'.")
-
-    # 2. Se percorso relativo semplice, prova rispetto a working_dir dell'agente
-    if agent_name:
-        allowed = _get_agent_allowed_dirs(agent_name)
-        if allowed:
-            agent_base = allowed[0]
-            return Paths.assert_safe(raw_str, base=agent_base, agent_name=agent_name)
-
-    # Fallback su assert_safe
-    return Paths.assert_safe(raw_str, agent_name=agent_name)
 
 
 class WriteFileTool(BaseTool):
@@ -197,7 +157,7 @@ class WriteFileTool(BaseTool):
         """Esegue la scrittura controllata del file con verifica sandbox e creazione cartelle.
 
         Args:
-            args: Argomenti strutturati contenenti 'path', 'content', e opzionali 'mode', 'start_line', 'end_line'.
+            args: Argomenti strutturati contenenti 'path', 'content', e opzionali 'mode', 'start_line', 'end_line', 'allow_escalation'.
             agent_name: Nome dell'agente chiamante. Defaults to "default".
 
         Returns:
@@ -213,57 +173,50 @@ class WriteFileTool(BaseTool):
         content_str = str(content)
 
         raw_mode = str(args.get("mode", "overwrite")).strip().lower()
-        # Protezione immutabile dei prompt di sistema e identità
-        target_name = Path(path).name.lower()
-        if target_name in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
-            if target_name == "subagent_directive.md" and (
-                not agent_name or agent_name.startswith("sub_") or agent_name.lower() in ("general_worker", "generico", "generic_worker")
-            ):
-                msg = "❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza ('subagent_directive.md' è in sola lettura per i subagenti)."
-            else:
-                msg = "❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza."
-            return ToolResult(
-                success=False,
-                output=msg,
-                error="SystemPromptImmutable",
-            )
 
-        # Validazione di sicurezza Sandbox con supporto Privilege Escalation
+        # Validazione di sicurezza Sandbox tramite SecurityService
         allow_escalation = bool(args.get("allow_escalation", False))
-        if allow_escalation:
-            is_safe, resolved, err_msg = SecurityGuard.check_safety(path, agent_name=None)
-            if not is_safe:
-                return ToolResult(success=False, output=f"❌ {err_msg}", error=err_msg)
-            target_path = resolved
-        else:
-            try:
-                target_path = _resolve_safe_path(path, agent_name)
-            except SecurityAccessDeniedError as e:
-                if Path(path).name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
-                    return ToolResult(
-                        success=False,
-                        output="❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
-                        error="SystemPromptImmutable",
-                    )
-                # Se è fuori sandbox ma all'interno della root di progetto, segnala escalation
-                raw_path = Path(path)
-                resolved = (Paths.root / raw_path).resolve() if not raw_path.is_absolute() else raw_path.resolve()
-                escalation_eligible = Paths.root.resolve() in resolved.parents or resolved == Paths.root.resolve()
-                if args.get("require_escalation") and escalation_eligible:
-                    raise SecurityEscalationRequired(path=resolved, operation="write", reason=str(e))
+        auth_res = SecurityService.resolve_and_authorize(
+            path=path,
+            agent_name=agent_name,
+            operation="write",
+            allow_escalation=allow_escalation,
+        )
+
+        if not auth_res.is_authorized:
+            if auth_res.error_type == "ImmutableSystemPrompt":
                 return ToolResult(
                     success=False,
-                    output=f"❌ {e}",
-                    error=str(e),
-                    data={"escalation_required": escalation_eligible, "path": str(resolved), "operation": "write", "reason": str(e)} if escalation_eligible else None
+                    output=f"❌ {auth_res.error_message}",
+                    error="SystemPromptImmutable",
                 )
-
-        if target_path.name.lower() in ("instructions.md", "agent.md", "identity.md", "subagent_directive.md"):
+            if auth_res.escalation_eligible:
+                if args.get("require_escalation"):
+                    raise SecurityEscalationRequired(
+                        path=auth_res.resolved_path or path,
+                        operation="write",
+                        reason=auth_res.error_message or "",
+                    )
+                return ToolResult(
+                    success=False,
+                    output=f"❌ {auth_res.error_message}",
+                    error=auth_res.error_message,
+                    data={
+                        "escalation_required": True,
+                        "path": str(auth_res.resolved_path),
+                        "operation": "write",
+                        "reason": auth_res.error_message,
+                    },
+                )
             return ToolResult(
                 success=False,
-                output="❌ Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
-                error="SystemPromptImmutable",
+                output=f"❌ {auth_res.error_message}",
+                error=auth_res.error_message or "AccessDenied",
             )
+
+        target_path = auth_res.resolved_path
+        if target_path is None:
+            return ToolResult(success=False, output=f"❌ Impossibile risolvere il percorso '{path}'.", error="InvalidPath")
 
         if target_path.exists() and target_path.is_dir():
             err = f"Il percorso '{path}' è una cartella esistente, non un file."

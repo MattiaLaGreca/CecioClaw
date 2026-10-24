@@ -9,7 +9,7 @@ from typing import Optional, Any, Callable, Dict, List
 from core.common import normalize_tool_arguments, Paths
 from core.common.async_io import safe_read_text, atomic_write_text
 from core.dispatcher.base_tool import ToolResult
-from core.security.security_guard import SecurityEscalationRequired
+from core.security import SecurityEscalationRequired, SecurityService
 
 logger = logging.getLogger("cecioclaw.engine.executor")
 
@@ -609,14 +609,17 @@ class EngineExecutor:
 
                         if approved:
                             # Auto-backup pre-edit
-                            if e.operation in ("write", "edit", "append") and e.path.exists() and e.path.is_file():
+                            if e.operation in ("write", "edit", "append"):
                                 try:
-                                    backup_dir = Paths.root / ".backups" / "pre_edit"
-                                    backup_dir.mkdir(parents=True, exist_ok=True)
-                                    backup_file = backup_dir / f"{int(time.time())}_{e.path.name}"
-                                    content_prev = await safe_read_text(e.path)
-                                    await atomic_write_text(backup_file, content_prev)
-                                    logger.info(f"Auto-backup pre-edit creato: {backup_file}")
+                                    backup_file = SecurityService.create_pre_edit_backup(e.path, max_backups=100)
+                                    if backup_file:
+                                        logger.info(f"Auto-backup pre-edit creato: {backup_file}")
+
+
+
+
+
+
                                 except Exception as bkp_err:
                                     logger.error(f"Failed to create pre-edit backup: {bkp_err}")
 

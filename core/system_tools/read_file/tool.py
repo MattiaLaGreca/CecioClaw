@@ -14,45 +14,12 @@ from typing import Any, Dict, List, Optional, Union
 from core.common import Paths
 from core.common.async_io import safe_read_text
 from core.common.exceptions import SecurityAccessDeniedError
-from core.common.path_resolver import SecurityGuard, _get_agent_allowed_dirs
 from core.dispatcher.base_tool import BaseTool, ToolResult
+from core.security import SecurityGuard, SecurityService, SecurityEscalationRequired
 
 logger = logging.getLogger("cecioclaw.tools.read_file")
 
-TOP_LEVEL_DIRS = {"agents", "core", "docs", "logs", "main_workspace", "sessions", "test", "tools"}
-
-
-def _resolve_safe_path(path: Union[str, Path], agent_name: str) -> Path:
-    """Risolve e valida il percorso garantendo la protezione sandbox tramite Paths.assert_safe."""
-    raw_str = str(path or "").strip()
-    if not raw_str or raw_str in (".", "./"):
-        allowed = _get_agent_allowed_dirs(agent_name) if agent_name else []
-        base = allowed[0] if allowed else Paths.root
-        return Paths.assert_safe(base, agent_name=agent_name)
-
-    # 1. Verifica sicurezza rispetto a ROOT
-    is_safe, resolved, err_msg = SecurityGuard.check_safety(raw_str, agent_name=agent_name)
-    if is_safe and resolved:
-        return resolved
-
-    # Se bloccato per pattern riservato o percorso esterno alla root, fallisce subito
-    if err_msg and ("riservato e protetto" in err_msg or "esterno alla root" in err_msg):
-        raise SecurityAccessDeniedError(err_msg)
-
-    # Se il percorso punta esplicitamente a una cartella top-level (es. agents/AltroAgente) o è assoluto
-    parts = Path(raw_str).parts
-    if Path(raw_str).is_absolute() or (parts and parts[0].lower() in TOP_LEVEL_DIRS):
-        raise SecurityAccessDeniedError(err_msg or f"Accesso negato per il percorso '{raw_str}'.")
-
-    # 2. Se percorso relativo semplice, prova rispetto a working_dir dell'agente
-    if agent_name:
-        allowed = _get_agent_allowed_dirs(agent_name)
-        if allowed:
-            agent_base = allowed[0]
-            return Paths.assert_safe(raw_str, base=agent_base, agent_name=agent_name)
-
-    # Fallback su assert_safe
-    return Paths.assert_safe(raw_str, agent_name=agent_name)
+MAX_FILE_SIZE: int = 10 * 1024 * 1024  # 10 MB guardrail
 
 
 class ReadFileTool(BaseTool):
@@ -166,7 +133,7 @@ class ReadFileTool(BaseTool):
         """Esegue la lettura controllata del file con verifica sandbox.
 
         Args:
-            args: Argomenti strutturati contenenti 'path', e opzionali 'offset', 'limit'.
+            args: Argomenti strutturati contenenti 'path', e opzionali 'offset', 'limit', 'allow_escalation'.
             agent_name: Nome dell'agente chiamante. Defaults to "default".
 
         Returns:
@@ -189,18 +156,58 @@ class ReadFileTool(BaseTool):
         except (ValueError, TypeError):
             limit = 200
 
-        # Verifica di sicurezza Sandbox
-        try:
-            target_path = _resolve_safe_path(path, agent_name)
-        except SecurityAccessDeniedError as e:
-            return ToolResult(success=False, output=f"❌ {e}", error=str(e))
+        # Verifica di sicurezza e autorizzazione Sandbox tramite SecurityService
+        allow_escalation = bool(args.get("allow_escalation", False))
+        auth_res = SecurityService.resolve_and_authorize(
+            path=path,
+            agent_name=agent_name,
+            operation="read",
+            allow_escalation=allow_escalation,
+        )
 
-        if not target_path.exists():
+        if not auth_res.is_authorized:
+            if auth_res.escalation_eligible:
+                if args.get("require_escalation"):
+                    raise SecurityEscalationRequired(
+                        path=auth_res.resolved_path or path,
+                        operation="read",
+                        reason=auth_res.error_message or "",
+                    )
+                return ToolResult(
+                    success=False,
+                    output=f"❌ {auth_res.error_message}",
+                    error=auth_res.error_message,
+                    data={
+                        "escalation_required": True,
+                        "path": str(auth_res.resolved_path),
+                        "operation": "read",
+                        "reason": auth_res.error_message,
+                    },
+                )
+            return ToolResult(
+                success=False,
+                output=f"❌ {auth_res.error_message}",
+                error=auth_res.error_message or "AccessDenied",
+            )
+
+        target_path = auth_res.resolved_path
+        if target_path is None or not target_path.exists():
             return ToolResult(success=False, output=f"❌ File non trovato: '{path}'.", error="File not found")
 
         if target_path.is_dir():
             err = f"Il percorso '{path}' è una cartella, non un file. Usa 'list_directory' per esplorarla."
             return ToolResult(success=False, output=f"❌ {err}", error=err)
+
+        # Guardrail > 10 MB
+        try:
+            if target_path.stat().st_size > MAX_FILE_SIZE:
+                return ToolResult(
+                    success=False,
+                    output="❌ File troppo grande (>10 MB). Usa offset e limit o strumenti specifici.",
+                    error="FileTooLarge",
+                )
+        except OSError:
+            pass
 
         try:
             content = await safe_read_text(target_path, encoding="utf-8")

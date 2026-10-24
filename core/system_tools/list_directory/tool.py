@@ -2,7 +2,7 @@
 
 Sandboxed inspection of directory contents within authorized agent workspaces,
 featuring optional recursive tree traversal (max_depth), icons (📁/📄), size formatting,
-and strict SecurityGuard exclusion of forbidden or hidden system paths.
+and strict SecurityGuard enforcement of forbidden or hidden system paths.
 """
 
 from __future__ import annotations
@@ -15,12 +15,10 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from core.common import Paths
 from core.common.exceptions import SecurityAccessDeniedError
-from core.common.path_resolver import DEFAULT_FORBIDDEN_PATTERNS, SecurityGuard, _get_agent_allowed_dirs
 from core.dispatcher.base_tool import BaseTool, ToolResult
+from core.security import SecurityGuard, SecurityService, SecurityEscalationRequired
 
 logger = logging.getLogger("cecioclaw.tools.list_directory")
-
-TOP_LEVEL_DIRS = {"agents", "core", "docs", "logs", "main_workspace", "sessions", "test", "tools"}
 
 SYSTEM_IGNORED_NAMES: Set[str] = {
     "__pycache__",
@@ -28,39 +26,6 @@ SYSTEM_IGNORED_NAMES: Set[str] = {
     ".git",
     ".backups",
 }
-
-
-def _resolve_safe_path(path: Union[str, Path], agent_name: str) -> Path:
-    """Risolve e valida il percorso garantendo la protezione sandbox tramite Paths.assert_safe."""
-    raw_str = str(path or "").strip()
-    if not raw_str or raw_str in (".", "./"):
-        allowed = _get_agent_allowed_dirs(agent_name) if agent_name else []
-        base = allowed[0] if allowed else Paths.root
-        return Paths.assert_safe(base, agent_name=agent_name)
-
-    # 1. Verifica sicurezza rispetto a ROOT
-    is_safe, resolved, err_msg = SecurityGuard.check_safety(raw_str, agent_name=agent_name)
-    if is_safe and resolved:
-        return resolved
-
-    # Se bloccato per pattern riservato o percorso esterno alla root, fallisce subito
-    if err_msg and ("riservato e protetto" in err_msg or "esterno alla root" in err_msg):
-        raise SecurityAccessDeniedError(err_msg)
-
-    # Se il percorso punta esplicitamente a una cartella top-level (es. agents/AltroAgente) o è assoluto
-    parts = Path(raw_str).parts
-    if Path(raw_str).is_absolute() or (parts and parts[0].lower() in TOP_LEVEL_DIRS):
-        raise SecurityAccessDeniedError(err_msg or f"Accesso negato per il percorso '{raw_str}'.")
-
-    # 2. Se percorso relativo semplice, prova rispetto a working_dir dell'agente
-    if agent_name:
-        allowed = _get_agent_allowed_dirs(agent_name)
-        if allowed:
-            agent_base = allowed[0]
-            return Paths.assert_safe(raw_str, base=agent_base, agent_name=agent_name)
-
-    # Fallback su assert_safe
-    return Paths.assert_safe(raw_str, agent_name=agent_name)
 
 
 def _format_size(size_bytes: int) -> str:
@@ -74,16 +39,14 @@ def _format_size(size_bytes: int) -> str:
 
 
 def _is_forbidden_or_hidden(entry: Path, agent_name: str) -> bool:
-    """Controlla se un elemento figlio è nascosto, di sistema o vietato."""
+    """Controlla se un elemento figlio è nascosto, di sistema o vietato tramite SecurityGuard."""
     name = entry.name
     if name in SYSTEM_IGNORED_NAMES:
         return True
     if name.startswith(".env") or name.startswith(".git"):
         return True
-    if "contabilità" in name.lower():
-        return True
 
-    # Verifica di sicurezza tramite Paths.is_safe
+    # Verifica di sicurezza dinamica tramite Paths.is_safe / SecurityGuard (Zero-Hardcoding)
     if not Paths.is_safe(entry, agent_name=agent_name):
         return True
 
@@ -230,13 +193,42 @@ class ListDirectoryTool(BaseTool):
         except (ValueError, TypeError):
             max_depth = 2
 
-        # Validazione di sicurezza Sandbox
-        try:
-            target_path = _resolve_safe_path(path_str, agent_name)
-        except SecurityAccessDeniedError as e:
-            return ToolResult(success=False, output=f"❌ {e}", error=str(e))
+        # Validazione di sicurezza Sandbox tramite SecurityService
+        allow_escalation = bool(args.get("allow_escalation", False))
+        auth_res = SecurityService.resolve_and_authorize(
+            path=path_str,
+            agent_name=agent_name,
+            operation="list",
+            allow_escalation=allow_escalation,
+        )
 
-        if not target_path.exists():
+        if not auth_res.is_authorized:
+            if auth_res.escalation_eligible:
+                if args.get("require_escalation"):
+                    raise SecurityEscalationRequired(
+                        path=auth_res.resolved_path or path_str,
+                        operation="list",
+                        reason=auth_res.error_message or "",
+                    )
+                return ToolResult(
+                    success=False,
+                    output=f"❌ {auth_res.error_message}",
+                    error=auth_res.error_message,
+                    data={
+                        "escalation_required": True,
+                        "path": str(auth_res.resolved_path),
+                        "operation": "list",
+                        "reason": auth_res.error_message,
+                    },
+                )
+            return ToolResult(
+                success=False,
+                output=f"❌ {auth_res.error_message}",
+                error=auth_res.error_message or "AccessDenied",
+            )
+
+        target_path = auth_res.resolved_path
+        if target_path is None or not target_path.exists():
             return ToolResult(success=False, output=f"❌ Cartella non trovata: '{path_str}'.", error="Directory not found")
 
         if not target_path.is_dir():

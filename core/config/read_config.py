@@ -146,11 +146,12 @@ class ConfigStore:
 
         with lock:
             if path in cache:
-                return cache[path]
+                val = cache[path]
+                return copy.deepcopy(val) if isinstance(val, (dict, list)) else val
 
             value = self._resolve(path)
-            cache[path] = value
-            return value
+            cache[path] = copy.deepcopy(value) if isinstance(value, (dict, list)) else value
+            return copy.deepcopy(value) if isinstance(value, (dict, list)) else value
 
     def get_default(self, path: str, default: Any = None) -> Any:
         """Come get(), ma ritorna `default` se il percorso non esiste."""

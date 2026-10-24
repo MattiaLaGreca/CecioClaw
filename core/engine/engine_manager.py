@@ -197,13 +197,24 @@ class CecioEngine:
                             if role not in ("system", "user", "assistant", "tool", "user_tool"):
                                 continue
                                 
-                            msg = {"role": role, "content": str(data.get("content", ""))}
+                            raw_content = data.get("content")
+                            content_str = "" if raw_content is None else str(raw_content)
+                            msg = {"role": role, "content": content_str}
                             if "name" in data:
                                 msg["name"] = data["name"]
                             if "tool_calls" in data:
                                 msg["tool_calls"] = data["tool_calls"]
                             if "tool_call_id" in data:
                                 msg["tool_call_id"] = data["tool_call_id"]
+                            if "reasoning" in data and data["reasoning"]:
+                                msg["reasoning"] = data["reasoning"]
+                                raw_pth = self.agent_config.get("preserve_thinking_in_history")
+                                if raw_pth is None:
+                                    raw_pth = self.config.get_default("global.preserve_thinking_in_history", True)
+                                preserve_pth = raw_pth.lower() in ("true", "1", "yes", "on") if isinstance(raw_pth, str) else bool(raw_pth)
+                                if preserve_pth and "<think>" not in content_str and "<thought>" not in content_str:
+                                    r_text = data["reasoning"]
+                                    msg["content"] = f"<think>\n{r_text}\n</think>\n\n{content_str}" if content_str else f"<think>\n{r_text}\n</think>"
                                 
                             if role != "user_tool":
                                 self.context_window.append(msg)

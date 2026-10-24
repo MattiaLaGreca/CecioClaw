@@ -5,9 +5,10 @@ import json
 import asyncio
 import logging
 import time
+import threading
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Dict
 
 logger = logging.getLogger("cecioclaw.common.async_io")
 
@@ -47,36 +48,49 @@ async def safe_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
     return await asyncio.to_thread(_sync_read_text, Path(path), encoding)
 
 
+_path_locks: Dict[Path, threading.Lock] = {}
+_path_locks_lock = threading.Lock()
+
+
+def _get_path_lock(path: Path) -> threading.Lock:
+    resolved = Path(path).resolve()
+    with _path_locks_lock:
+        if resolved not in _path_locks:
+            _path_locks[resolved] = threading.Lock()
+        return _path_locks[resolved]
+
+
 def _sync_atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
     """Synchronously write text to a temporary file and atomically replace target."""
     target_path = Path(path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target_path.with_name(f"{target_path.name}.tmp.{uuid.uuid4().hex}")
-    try:
-        with open(tmp_path, "w", encoding=encoding) as f:
-            f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
+    with _get_path_lock(target_path):
+        try:
+            with open(tmp_path, "w", encoding=encoding) as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
 
-        last_error: Optional[Exception] = None
-        for attempt in range(3):
-            try:
-                os.replace(tmp_path, target_path)
-                last_error = None
-                break
-            except (PermissionError, OSError) as err:
-                last_error = err
-                if attempt < 2:
-                    time.sleep(0.05)
+            last_error: Optional[Exception] = None
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_path, target_path)
+                    last_error = None
+                    break
+                except (PermissionError, OSError) as err:
+                    last_error = err
+                    if attempt < 2:
+                        time.sleep(0.05)
 
-        if last_error is not None:
-            raise last_error
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+            if last_error is not None:
+                raise last_error
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
 
 
 async def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:

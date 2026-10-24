@@ -124,6 +124,9 @@ class ListDirectoryTool(BaseTool):
         "required": []
     }
 
+    def get_primary_parameter(self) -> str:
+        return "path"
+
     def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
         """Converte comandi CLI o testuali nel dizionario dei parametri del tool.
 

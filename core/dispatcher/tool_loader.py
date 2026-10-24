@@ -52,12 +52,16 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 if module_name in sys.modules:
                     module = sys.modules[module_name]
                 else:
-                    spec = util.spec_from_file_location(module_name, tool_py)
-                    if not spec or not spec.loader:
-                        continue
-                    module = util.module_from_spec(spec)
-                    sys.modules[module_name] = module
-                    spec.loader.exec_module(module)
+                    try:
+                        import importlib
+                        module = importlib.import_module(module_name)
+                    except Exception:
+                        spec = util.spec_from_file_location(module_name, tool_py)
+                        if not spec or not spec.loader:
+                            continue
+                        module = util.module_from_spec(spec)
+                        sys.modules[module_name] = module
+                        spec.loader.exec_module(module)
                 
                 tool_class = None
                 # Prioritize BaseTool subclasses

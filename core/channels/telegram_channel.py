@@ -219,7 +219,7 @@ class TelegramChannel(BaseChannel):
     def smart_chunk_text(cls, text: str, max_chars: int = 4000) -> List[str]:
         """Semantically chunk text for Telegram preserving markdown blocks, HTML, and quotes.
 
-        Splits on paragraph breaks (\n\n), line breaks (\n), and sentences.
+        Splits on paragraph breaks (\n\n), line breaks (\n), and words/sentences.
         Preserves HTML tag integrity and properly closes/reopens code blocks and quote blocks across chunks.
         """
         if not text:
@@ -227,6 +227,7 @@ class TelegramChannel(BaseChannel):
         if len(text) <= max_chars:
             return [text]
 
+        chunk_step = max(50, max_chars - 100)
         raw_paragraphs = text.split("\n\n")
         units: List[Tuple[str, str]] = []
 
@@ -247,37 +248,64 @@ class TelegramChannel(BaseChannel):
                             if len(sent) + len(sent_sep) <= max_chars:
                                 units.append((sent, sent_sep))
                             else:
-                                for start_idx in range(0, len(sent), max_chars - 100):
-                                    sub = sent[start_idx : start_idx + (max_chars - 100)]
-                                    sub_sep = "" if start_idx + (max_chars - 100) >= len(sent) else " "
-                                    units.append((sub, sub_sep))
+                                words = sent.split(" ")
+                                sub_accum = ""
+                                for w in words:
+                                    if len(sub_accum) + len(w) + 1 <= chunk_step:
+                                        sub_accum = f"{sub_accum} {w}" if sub_accum else w
+                                    else:
+                                        if sub_accum:
+                                            units.append((sub_accum, " "))
+                                        if len(w) > chunk_step:
+                                            for start_idx in range(0, len(w), chunk_step):
+                                                units.append((w[start_idx : start_idx + chunk_step], " "))
+                                            sub_accum = ""
+                                        else:
+                                            sub_accum = w
+                                if sub_accum:
+                                    units.append((sub_accum, sent_sep))
 
         chunks: List[str] = []
         current_chunk = ""
         in_code_block = False
         code_block_lang = ""
         in_quote = False
+        open_html_tags: List[Tuple[str, str]] = []
+        tag_pattern = re.compile(r"<(/?)([a-zA-Z0-9_\-]+)(?:\s+[^>]*)?>")
 
         for unit_text, sep in units:
+            if in_quote and not unit_text.startswith(">"):
+                unit_text = "\n".join(
+                    f"> {l}" if not l.startswith(">") and l.strip() else l
+                    for l in unit_text.splitlines()
+                )
             addition = unit_text + sep
-            tentative_len = len(current_chunk) + len(addition) + (4 if in_code_block else 0)
+
+            closing_tags_len = sum(len(f"</{t[0]}>") for t in open_html_tags)
+            tentative_len = len(current_chunk) + len(addition) + (4 if in_code_block else 0) + closing_tags_len
 
             if tentative_len > max_chars and current_chunk:
                 chunk_to_emit = current_chunk
                 if in_code_block:
                     chunk_to_emit += "\n```"
+                if open_html_tags:
+                    chunk_to_emit += "".join(f"</{t[0]}>" for t in reversed(open_html_tags))
 
                 chunks.append(chunk_to_emit.strip())
 
                 current_chunk = ""
                 if in_code_block:
                     current_chunk += f"```{code_block_lang}\n"
+                if open_html_tags:
+                    current_chunk += "".join(t[1] for t in open_html_tags)
                 if in_quote and not unit_text.startswith(">"):
-                    unit_text = f"> {unit_text}"
+                    unit_text = "\n".join(
+                        f"> {l}" if not l.startswith(">") and l.strip() else l
+                        for l in unit_text.splitlines()
+                    )
                     addition = unit_text + sep
 
-            code_fence_matches = list(re.finditer(r"```([a-zA-Z0-9_\-]*)", addition))
-            for match in code_fence_matches:
+            for match in re.finditer(r"```([a-zA-Z0-9_\-]*)", addition):
                 if not in_code_block:
                     in_code_block = True
                     code_block_lang = match.group(1).strip()
@@ -285,17 +313,29 @@ class TelegramChannel(BaseChannel):
                     in_code_block = False
                     code_block_lang = ""
 
+            for m in tag_pattern.finditer(addition):
+                is_close, tname = m.group(1) == "/", m.group(2).lower()
+                if m.group(0).endswith("/>") or tname in ("br", "hr", "img"):
+                    continue
+                if is_close:
+                    for idx in range(len(open_html_tags) - 1, -1, -1):
+                        if open_html_tags[idx][0] == tname:
+                            open_html_tags.pop(idx)
+                            break
+                else:
+                    open_html_tags.append((tname, m.group(0)))
+
             lines_in_unit = addition.strip().split("\n")
-            if lines_in_unit and all(l.startswith(">") or not l.strip() for l in lines_in_unit):
-                in_quote = True
-            elif lines_in_unit and not lines_in_unit[-1].startswith(">"):
-                in_quote = False
+            if lines_in_unit:
+                in_quote = lines_in_unit[-1].startswith(">")
 
             current_chunk += addition
 
         if current_chunk.strip():
             if in_code_block and not current_chunk.rstrip().endswith("```"):
                 current_chunk += "\n```"
+            if open_html_tags:
+                current_chunk += "".join(f"</{t[0]}>" for t in reversed(open_html_tags))
             chunks.append(current_chunk.strip())
 
         return [c for c in chunks if c]

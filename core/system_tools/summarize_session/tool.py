@@ -64,6 +64,9 @@ class SummarizeSessionTool(BaseTool):
         "required": []
     }
 
+    def get_primary_parameter(self) -> str:
+        return "session_id"
+
     def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
         """Parse CLI arguments into structured dictionary.
         

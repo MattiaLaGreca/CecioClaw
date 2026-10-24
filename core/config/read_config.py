@@ -199,14 +199,27 @@ class ConfigStore:
 
     def has(self, path: str) -> bool:
         """Verifica se un percorso esiste nel config (senza fallback template)."""
-        try:
-            self._navigate(self._raw, path)
-            return True
-        except ConfigKeyError:
-            return False
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            with lock:
+                try:
+                    self._navigate(self._raw, path)
+                    return True
+                except ConfigKeyError:
+                    return False
+        else:
+            try:
+                self._navigate(self._raw, path)
+                return True
+            except ConfigKeyError:
+                return False
 
     def has_in_template(self, path: str) -> bool:
         """Verifica se un percorso esiste nel template (inclusi placeholder)."""
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            with lock:
+                return self._get_template_value(path) is not _MISSING
         return self._get_template_value(path) is not _MISSING
 
     def keys(self, path: str) -> List[str]:
@@ -216,6 +229,11 @@ class ConfigStore:
 
     def structure(self, path: str = "", max_depth: int = 3) -> Dict[str, Any]:
         """Ritorna una struttura ad albero del percorso (per debugging)."""
+        lock = getattr(self, "_lock", None)
+        if lock is not None:
+            with lock:
+                data = self._resolve(path) if path else self._raw
+                return self._build_tree(data, max_depth, 0)
         data = self._resolve(path) if path else self._raw
         return self._build_tree(data, max_depth, 0)
 
@@ -322,6 +340,14 @@ class ConfigStore:
 
     def on_reload(self, callback: Callable[[Optional[Dict[str, Any]]], Any]) -> None:
         """Alias thread-safe per registrare una callback di reload."""
+        self.on_config_reload(callback)
+
+    def on_change(self, callback: Callable[[Optional[Dict[str, Any]]], Any]) -> None:
+        """Alias thread-safe per registrare una callback di cambio configurazione."""
+        self.on_config_reload(callback)
+
+    def add_on_change(self, callback: Callable[[Optional[Dict[str, Any]]], Any]) -> None:
+        """Alias thread-safe per registrare una callback di cambio configurazione."""
         self.on_config_reload(callback)
 
     def start_watching(

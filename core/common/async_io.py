@@ -104,6 +104,45 @@ async def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -
     await asyncio.to_thread(_sync_atomic_write_text, Path(path), content, encoding)
 
 
+def _sync_append_text_atomic(path: Path, content: str, encoding: str = "utf-8") -> None:
+    """Synchronously append text to a target file protected by path lock with retries."""
+    target_path = Path(path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    with _get_path_lock(target_path):
+        last_error: Optional[Exception] = None
+        for attempt in range(5):
+            try:
+                with open(target_path, "a", encoding=encoding) as f:
+                    f.write(content)
+                    f.flush()
+                    try:
+                        os.fsync(f.fileno())
+                    except OSError:
+                        pass
+                last_error = None
+                break
+            except (PermissionError, OSError) as err:
+                last_error = err
+                time.sleep(0.02 * (2 ** attempt))
+
+        if last_error is not None:
+            raise last_error
+
+
+async def append_text_atomic(path: Path, content: str, encoding: str = "utf-8") -> None:
+    """Append text to a file atomically without blocking the event loop.
+
+    Args:
+        path: Destination file path.
+        content: Text content to append.
+        encoding: File encoding, defaults to utf-8.
+    """
+    await asyncio.to_thread(_sync_append_text_atomic, Path(path), content, encoding)
+
+
+atomic_append_text = append_text_atomic
+
+
 def _sync_atomic_write_json(path: Path, data: Any, indent: int) -> None:
     """Synchronously serialize data to JSON and atomically write to file."""
     content = json.dumps(data, indent=indent, ensure_ascii=False)

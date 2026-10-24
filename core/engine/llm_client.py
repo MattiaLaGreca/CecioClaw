@@ -318,9 +318,31 @@ class LLMClient:
         else:
             show_thinking = bool(raw_st)
 
+        # Sanitize messages to guarantee strict schema compliance with OpenAI/Ollama/Anthropic
+        clean_messages: List[Dict[str, Any]] = []
+        for m in messages:
+            clean_m = {"role": m.get("role", "user")}
+            content = m.get("content")
+            if content is None or str(content).strip() == "None":
+                if m.get("role") == "assistant" and m.get("tool_calls"):
+                    clean_m["content"] = None
+                else:
+                    clean_m["content"] = ""
+            else:
+                clean_m["content"] = str(content)
+
+            if "name" in m and m["name"]:
+                clean_m["name"] = m["name"]
+            if "tool_calls" in m and m["tool_calls"]:
+                clean_m["tool_calls"] = m["tool_calls"]
+            if "tool_call_id" in m and m["tool_call_id"]:
+                clean_m["tool_call_id"] = m["tool_call_id"]
+
+            clean_messages.append(clean_m)
+
         payload: Dict[str, Any] = {
             "model": model_id,
-            "messages": messages,
+            "messages": clean_messages,
             "stream": True,
             "stream_options": {"include_usage": True},
             "enable_thinking": show_thinking

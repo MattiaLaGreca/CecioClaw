@@ -198,7 +198,7 @@ class CecioEngine:
                                 continue
                                 
                             raw_content = data.get("content")
-                            content_str = "" if raw_content is None else str(raw_content)
+                            content_str = "" if (raw_content is None or str(raw_content).strip() == "None") else str(raw_content)
                             msg = {"role": role, "content": content_str}
                             if "name" in data:
                                 msg["name"] = data["name"]
@@ -415,8 +415,8 @@ class CecioEngine:
         from core.engine.llm_client import extract_thinking
 
         for msg in self.context_window[:latest_user_idx]:
-            # 1. Prune thinking from past assistant messages if not preserve_thinking_in_history
-            if not preserve_pth and msg.get("role") == "assistant" and msg.get("content"):
+            # 1. Prune thinking from past assistant messages during saturation
+            if msg.get("role") == "assistant" and msg.get("content"):
                 clean_c, had_think = extract_thinking(msg["content"])
                 if had_think or clean_c != msg["content"]:
                     msg["content"] = clean_c

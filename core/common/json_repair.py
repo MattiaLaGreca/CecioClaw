@@ -211,8 +211,50 @@ def _get_primary_param_from_tool(tool: Any) -> Optional[str]:
     return None
 
 
+def _populate_tool_param_cache() -> None:
+    """Populate primary parameter cache for all discovered tools and aliases without hardcoding."""
+    import importlib
+    from pathlib import Path
+    try:
+        from core.common.path_resolver import Paths
+        root_dir = Paths.root
+    except Exception:
+        root_dir = Path(__file__).resolve().parent.parent.parent
+
+    for search_dir in (root_dir / "core" / "system_tools", root_dir / "tools"):
+        if not search_dir.exists():
+            continue
+        for tool_file in search_dir.glob("*/tool.py"):
+            folder_name = tool_file.parent.name
+            rel_mod = f"{'core.system_tools' if 'system_tools' in tool_file.parts else 'tools'}.{folder_name}.tool"
+            try:
+                mod = importlib.import_module(rel_mod)
+                for attr_name in dir(mod):
+                    attr = getattr(mod, attr_name, None)
+                    if isinstance(attr, type) and hasattr(attr, "execute"):
+                        t_name = getattr(attr, "name", "") or attr.__name__.lower().replace("tool", "")
+                        aliases = getattr(attr, "aliases", []) or []
+                        alias = getattr(attr, "alias", None)
+                        all_names = {t_name.lower()}
+                        if alias:
+                            all_names.add(str(alias).lower())
+                        for a in aliases:
+                            all_names.add(str(a).lower())
+                        try:
+                            inst = attr()
+                            param = _get_primary_param_from_tool(inst)
+                        except Exception:
+                            param = _get_primary_param_from_tool(attr)
+                        if param:
+                            for n in all_names:
+                                if n not in _TOOL_PRIMARY_PARAM_CACHE:
+                                    _TOOL_PRIMARY_PARAM_CACHE[n] = param
+            except Exception:
+                pass
+
+
 def _resolve_tool_primary_param(tool_name: Optional[str]) -> Optional[str]:
-    """Dynamically resolve primary parameter for a tool name without hardcoding."""
+    """Dynamically resolve primary parameter for a tool name or alias without hardcoding."""
     if not tool_name:
         return None
     name_clean = str(tool_name).strip().lower()
@@ -240,8 +282,14 @@ def _resolve_tool_primary_param(tool_name: Optional[str]) -> Optional[str]:
                         except Exception:
                             param = _get_primary_param_from_tool(attr)
                         if param:
-                            _TOOL_PRIMARY_PARAM_CACHE[name_clean] = param
+                            for n in all_names:
+                                _TOOL_PRIMARY_PARAM_CACHE[n] = param
                             return param
+
+    # Populate cache from tool directories
+    _populate_tool_param_cache()
+    if name_clean in _TOOL_PRIMARY_PARAM_CACHE:
+        return _TOOL_PRIMARY_PARAM_CACHE[name_clean]
 
     # Dynamic import fallback
     for prefix in ("core.system_tools", "tools"):

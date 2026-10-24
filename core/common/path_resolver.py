@@ -207,8 +207,20 @@ class SecurityGuard:
                 except re.error:
                     pass
 
-            # Se contiene separatori di percorso, verifica come percorso relativo alla root
-            if "/" in pat or "\\" in pat:
+            # Se contiene separatori di percorso, verifica con fnmatch e come percorso relativo alla root
+            if '/' in pat or '\\' in pat:
+                pat_norm = pat.replace('\\', '/').strip('/')
+                rel_to_root = ''
+                try:
+                    rel_to_root = resolved.relative_to(root_resolved).as_posix()
+                except Exception:
+                    pass
+                if rel_to_root and fnmatch.fnmatchcase(rel_to_root.casefold(), pat_norm.casefold()):
+                    return (
+                        False,
+                        resolved,
+                        f"Accesso negato: il percorso '{path}' è riservato e protetto da policy di sicurezza ({pattern}).",
+                    )
                 pat_resolved = (root_resolved / pat).resolve()
                 if _is_subpath(resolved, pat_resolved):
                     return (

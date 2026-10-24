@@ -11,6 +11,8 @@ from typing import Dict, Any, Optional
 import logging
 from core.common import Paths
 
+from core.common.async_io import _get_path_lock
+
 logger = logging.getLogger("cecioclaw.engine.session")
 
 
@@ -55,10 +57,11 @@ class SessionWriter:
         if "timestamp" not in entry_to_write:
             entry_to_write["timestamp"] = datetime.now(timezone.utc).isoformat()
 
-        with self._sync_lock:
-            sess_dir = self._base_dir / self._agent
-            sess_dir.mkdir(parents=True, exist_ok=True)
-            jsonl_path = sess_dir / f"{self._session_id}.jsonl"
+        sess_dir = self._base_dir / self._agent
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        jsonl_path = sess_dir / f"{self._session_id}.jsonl"
+
+        with self._sync_lock, _get_path_lock(jsonl_path):
 
             max_retries = 3
             retry_delay = 0.05

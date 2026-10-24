@@ -12,9 +12,80 @@ This module contains all pure calculation logic:
 
 import os
 import json
+import shutil
+import logging
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Any, Optional, Tuple
+import yaml
+
+logger = logging.getLogger("cecioclaw.tools.finanza")
+
+try:
+    from core.common.async_io import (
+        _sync_read_text,
+        _sync_atomic_write_text,
+        _get_path_lock,
+    )
+except ImportError:
+    import threading
+    import uuid
+    import time
+
+    _local_locks: Dict[Path, threading.RLock] = {}
+    _local_locks_lock = threading.Lock()
+
+    def _get_path_lock(path: Path) -> threading.RLock:
+        resolved = Path(path).resolve()
+        with _local_locks_lock:
+            if resolved not in _local_locks:
+                _local_locks[resolved] = threading.RLock()
+            return _local_locks[resolved]
+
+    def _sync_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
+        file_path = Path(path)
+        try:
+            return file_path.read_text(encoding=encoding)
+        except UnicodeDecodeError:
+            try:
+                return file_path.read_text(encoding="cp1252")
+            except UnicodeDecodeError:
+                return file_path.read_text(encoding="latin-1")
+
+    def _sync_atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
+        target_path = Path(path)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = target_path.with_name(f"{target_path.name}.tmp.{uuid.uuid4().hex}")
+        with _get_path_lock(target_path):
+            try:
+                with open(tmp_path, "w", encoding=encoding) as f:
+                    f.write(content)
+                    f.flush()
+                    os.fsync(f.fileno())
+                last_error = None
+                for attempt in range(3):
+                    try:
+                        os.replace(tmp_path, target_path)
+                        last_error = None
+                        break
+                    except (PermissionError, OSError) as err:
+                        last_error = err
+                        if attempt < 2:
+                            time.sleep(0.05)
+                if last_error is not None:
+                    raise last_error
+            finally:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+
+try:
+    from core.common.path_resolver import Paths
+    DEFAULT_ROOT = Paths.root
+except ImportError:
+    DEFAULT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 # ============================================================================
@@ -57,39 +128,112 @@ CONFIG = {
 }
 
 
-def get_data_paths(base_dir: Optional[Path] = None) -> Dict[str, Path]:
+def load_finanza_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
     """
-    Restituisce i percorsi ai file di dati.
+    Carica la configurazione del tool Finanza da YAML.
     
     Args:
-        base_dir: Directory base del progetto (default: cerca dalla root)
+        config_path: Percorso del file config.yaml (default: tools/finanza/config.yaml)
+        
+    Returns:
+        Dizionario con le impostazioni caricate o vuoto se non reperibile.
+    """
+    if config_path is None:
+        config_path = Path(__file__).resolve().parent / "config.yaml"
+    else:
+        config_path = Path(config_path)
+
+    if config_path.exists():
+        try:
+            content = _sync_read_text(config_path, encoding="utf-8-sig")
+            data = yaml.safe_load(content)
+            if isinstance(data, dict):
+                return data
+        except Exception as e:
+            logger.warning("Impossibile caricare config finanza da %s: %s", config_path, e)
+    return {}
+
+
+def get_max_backups(config_path: Optional[Path] = None) -> int:
+    """
+    Restituisce il numero massimo di backup da mantenere (default: 5).
+    """
+    cfg = load_finanza_config(config_path)
+    val = cfg.get("max_backups", 5)
+    try:
+        val_int = int(val)
+        return val_int if val_int > 0 else 5
+    except (ValueError, TypeError):
+        return 5
+
+
+def get_data_paths(base_dir: Optional[Path] = None) -> Dict[str, Path]:
+    """
+    Restituisce i percorsi ai file di dati del tool Finanza.
+    
+    Args:
+        base_dir: Directory base facoltativa (usata per test o override).
+                  Se None, carica config.yaml o ricorre al default Paths.root / main_workspace/data/Contabilità.
     
     Returns:
         Dict con chiavi 'csv', 'categories', 'state'
     """
-    if base_dir is None:
-        # Cerca la root del progetto (CecioClaw/)
-        current = Path(__file__).resolve()
-        for parent in current.parents:
-            if (parent / 'config.yaml').exists():
-                base_dir = parent
-                break
-        if base_dir is None:
-            base_dir = Path.cwd()
-    
-    csv_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'transactions.csv'
-    if (base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'categories.json').exists():
-        categories_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'categories.json'
-    elif (base_dir / 'categories.json').exists():
-        categories_path = base_dir / 'categories.json'
-    elif (base_dir / 'tools' / 'finanza' / 'categories.json').exists():
-        categories_path = base_dir / 'tools' / 'finanza' / 'categories.json'
-    elif base_dir != Path.cwd() and not (base_dir / 'config.yaml').exists():
-        categories_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'categories.json'
+    if base_dir is not None:
+        base_path = Path(base_dir)
+        if (base_path / 'transactions.csv').exists() or (base_path / 'state.json').exists():
+            data_dir = base_path
+            categories_path = (
+                base_path / 'categories.json'
+                if (base_path / 'categories.json').exists()
+                else (Path(__file__).parent / 'categories.json')
+            )
+        else:
+            data_dir = base_path / 'main_workspace' / 'data' / 'Contabilità'
+            if (data_dir / 'categories.json').exists():
+                categories_path = data_dir / 'categories.json'
+            elif (base_path / 'categories.json').exists():
+                categories_path = base_path / 'categories.json'
+            elif (base_path / 'tools' / 'finanza' / 'categories.json').exists():
+                categories_path = base_path / 'tools' / 'finanza' / 'categories.json'
+            elif base_path != Path.cwd() and not (base_path / 'config.yaml').exists():
+                categories_path = data_dir / 'categories.json'
+            else:
+                categories_path = Path(__file__).parent / 'categories.json'
+
+        return {
+            'csv': data_dir / 'transactions.csv',
+            'categories': categories_path,
+            'state': data_dir / 'state.json'
+        }
+
+    # base_dir is None: caricamento autonomo e incapsulato da tools/finanza/config.yaml
+    cfg = load_finanza_config()
+    raw_data_dir = cfg.get("data_dir")
+
+    try:
+        from core.common.path_resolver import Paths
+        root_dir = Paths.root
+    except ImportError:
+        root_dir = DEFAULT_ROOT
+
+    if raw_data_dir:
+        p = Path(raw_data_dir)
+        data_dir = p if p.is_absolute() else (root_dir / p).resolve()
     else:
-        categories_path = Path(__file__).parent / 'categories.json'
-    state_path = base_dir / 'main_workspace' / 'data' / 'Contabilità' / 'state.json'
-    
+        data_dir = (root_dir / "main_workspace" / "data" / "Contabilità").resolve()
+
+    csv_path = data_dir / "transactions.csv"
+    state_path = data_dir / "state.json"
+
+    if (data_dir / "categories.json").exists():
+        categories_path = data_dir / "categories.json"
+    elif (root_dir / "categories.json").exists():
+        categories_path = root_dir / "categories.json"
+    elif (Path(__file__).parent / "categories.json").exists():
+        categories_path = Path(__file__).parent / "categories.json"
+    else:
+        categories_path = data_dir / "categories.json"
+
     return {
         'csv': csv_path,
         'categories': categories_path,
@@ -130,7 +274,7 @@ def parse_csv_line(line: str) -> List[str]:
 
 def load_csv(csv_path: Path) -> Dict[str, Any]:
     """
-    Load and parse transactions CSV.
+    Load and parse transactions CSV using resilient I/O with encoding fallback.
     
     Args:
         csv_path: Path to transactions.csv
@@ -144,7 +288,7 @@ def load_csv(csv_path: Path) -> Dict[str, Any]:
     if not csv_path.exists():
         raise FileNotFoundError(f"CSV not found: {csv_path}")
     
-    csv_content = csv_path.read_text(encoding='utf-8')
+    csv_content = _sync_read_text(csv_path, encoding='utf-8-sig')
     
     # Remove BOM if present
     if csv_content.startswith('\ufeff'):
@@ -505,8 +649,8 @@ def normalize_date(date_str: str) -> Optional[str]:
     if not date_str:
         return None
     
-    # ISO: YYYY-MM-DD
     import re
+    # ISO: YYYY-MM-DD
     iso_match = re.match(r'^(\d{4})-(\d{1,2})-(\d{1,2})$', date_str)
     if iso_match:
         y, m, d = int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3))
@@ -563,7 +707,7 @@ def get_previous_month_key(current_month_key: str) -> str:
 
 
 # ============================================================================
-# CSV WRITING
+# CSV & BACKUP WRITING
 # ============================================================================
 
 def build_csv_line(tx: Dict[str, Any]) -> str:
@@ -583,36 +727,71 @@ def build_csv_line(tx: Dict[str, Any]) -> str:
     return f"{tx['id']},{tx['data']},{tx['tipo']},{tx['categoria']},{tx['importo']:.2f},{desc}"
 
 
-def write_transactions_csv(csv_path: Path, header_line: str, transactions: List[Dict[str, Any]]) -> None:
+def rotate_backups(file_path: Path, max_backups: Optional[int] = None) -> None:
     """
-    Write transactions to CSV atomically.
+    Esegue la rotazione FIFO dei backup per il file specificato.
+    File creati: file.bak (più recente), file.bak.1, file.bak.2, ..., file.bak.(max_backups-1).
+    """
+    if max_backups is None:
+        max_backups = get_max_backups()
+    if max_backups <= 0:
+        return
+
+    path_obj = Path(file_path)
+    if not path_obj.exists() or path_obj.stat().st_size == 0:
+        return
+
+    bak_base = path_obj.with_name(f"{path_obj.name}.bak")
+
+    # Ruota i file esistenti a ritroso
+    for i in range(max_backups - 1, 0, -1):
+        src = bak_base if i == 1 else path_obj.with_name(f"{path_obj.name}.bak.{i-1}")
+        dst = path_obj.with_name(f"{path_obj.name}.bak.{i}")
+        if src.exists():
+            try:
+                shutil.copy2(src, dst)
+            except Exception as e:
+                logger.warning("Errore durante la rotazione backup da %s a %s: %s", src, dst, e)
+
+    # Copia il file sorgente attuale nel backup primario (.bak)
+    try:
+        shutil.copy2(path_obj, bak_base)
+    except Exception as e:
+        logger.warning("Errore durante la creazione del backup primario %s: %s", bak_base, e)
+
+
+def write_transactions_csv(
+    csv_path: Path,
+    header_line: str,
+    transactions: List[Dict[str, Any]],
+    max_backups: Optional[int] = None
+) -> None:
+    """
+    Write transactions to CSV atomically with backup rotation and lock protection.
     
     Args:
         csv_path: Path to CSV file
         header_line: Header line string
         transactions: List of transaction dicts
+        max_backups: Numero massimo di copie di backup da mantenere
     
     Raises:
         IOError: If write fails
     """
-    tmp_path = csv_path.with_suffix('.csv.tmp')
-    
-    try:
-        output_lines = [header_line] + [build_csv_line(tx) for tx in transactions]
-        csv_content = '\n'.join(output_lines) + '\n'
-        csv_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path.write_text(csv_content, encoding='utf-8')
-        
-        # Atomic replace (rename fails on Windows if dest exists)
-        tmp_path.replace(csv_path)
-    except Exception as e:
-        # Cleanup tmp file if exists
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-        raise IOError(f"Cannot write CSV: {e}")
+    target_path = Path(csv_path)
+    output_lines = [header_line] + [build_csv_line(tx) for tx in transactions]
+    csv_content = '\n'.join(output_lines) + '\n'
+
+    with _get_path_lock(target_path):
+        try:
+            # 1. Backup preventivo con rotazione FIFO se il file esiste e non è vuoto
+            if target_path.exists() and target_path.stat().st_size > 0:
+                rotate_backups(target_path, max_backups=max_backups)
+
+            # 2. Scrittura atomica protetta dal Core
+            _sync_atomic_write_text(target_path, csv_content, encoding='utf-8')
+        except Exception as e:
+            raise IOError(f"Cannot write CSV: {e}") from e
 
 
 # ============================================================================
@@ -720,7 +899,10 @@ def validate_amount(importo: Any) -> bool:
     Raises:
         ValueError: If amount is invalid
     """
-    num = float(importo)
+    try:
+        num = float(importo)
+    except (ValueError, TypeError):
+        raise ValueError(f'Importo non valido: "{importo}" (deve essere un numero > 0)')
     if num <= 0:
         raise ValueError(f'Importo non valido: "{importo}" (deve essere > 0)')
     return True
@@ -742,6 +924,18 @@ def fmt_euro(num: float) -> str:
     sign = '-' if num < 0 else ''
     abs_val = abs(num)
     return f"{sign}€{abs_val:,.2f}".replace(',', ' ').replace('.', ',')
+
+
+def format_currency_eur(amount: float) -> str:
+    """
+    Format number as Italian Euro currency string (e.g. 1.234,50 €).
+    """
+    if amount is None:
+        return "0,00 €"
+    sign = "-" if amount < 0 else ""
+    abs_val = abs(amount)
+    formatted = f"{abs_val:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{sign}{formatted} €"
 
 
 def pct_str(num: float) -> str:

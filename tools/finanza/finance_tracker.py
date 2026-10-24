@@ -27,43 +27,7 @@ try:
         get_data_paths,
         load_csv,
         write_transactions_csv,
-        normalize_category,
-        format_category,
-        get_effective_type,
-        validate_category,
-        validate_amount,
-        get_portfolio_snapshot,
-        calc_annual_data,
-        calc_monthly_stats,
-        calc_expenses_by_category,
-        calc_cash_balance,
-        calc_emergency_fund,
-        calc_cash_allocation,
-        calc_investment_pl,
-        calc_concentration_risk,
-        calc_expected_total,
-        calc_investment_cost_basis,
-        parse_market_values_from_state,
-        get_current_month_key,
-        get_previous_month_key,
-        round2,
-        fmt_euro,
-        pct_str,
-        TYPE_LABELS,
-        TYPE_LABELS_PLURAL,
-        CONFIG
-    )
-except ImportError:
-    # Fallback for direct execution (not as package)
-    import sys
-    from pathlib import Path
-    _ft_dir = Path(__file__).parent
-    if str(_ft_dir) not in sys.path:
-        sys.path.insert(0, str(_ft_dir))
-    from lib import (
-        get_data_paths,
-        load_csv,
-        write_transactions_csv,
+        normalize_date,
         normalize_category,
         format_category,
         get_effective_type,
@@ -89,6 +53,48 @@ except ImportError:
         TYPE_LABELS,
         TYPE_LABELS_PLURAL,
         CONFIG,
+        format_currency_eur,
+        rotate_backups
+    )
+except ImportError:
+    # Fallback for direct execution (not as package)
+    import sys
+    from pathlib import Path
+    _ft_dir = Path(__file__).parent
+    if str(_ft_dir) not in sys.path:
+        sys.path.insert(0, str(_ft_dir))
+    from lib import (
+        get_data_paths,
+        load_csv,
+        write_transactions_csv,
+        normalize_date,
+        normalize_category,
+        format_category,
+        get_effective_type,
+        validate_category,
+        validate_amount,
+        get_portfolio_snapshot,
+        calc_annual_data,
+        calc_monthly_stats,
+        calc_expenses_by_category,
+        calc_cash_balance,
+        calc_emergency_fund,
+        calc_cash_allocation,
+        calc_investment_pl,
+        calc_concentration_risk,
+        calc_expected_total,
+        calc_investment_cost_basis,
+        parse_market_values_from_state,
+        get_current_month_key,
+        get_previous_month_key,
+        round2,
+        fmt_euro,
+        pct_str,
+        TYPE_LABELS,
+        TYPE_LABELS_PLURAL,
+        CONFIG,
+        format_currency_eur,
+        rotate_backups,
     )
 
 
@@ -102,6 +108,25 @@ class FinanceTracker:
         self.base_dir = base_dir
         self.data_paths = get_data_paths(base_dir)
         self.categories = self._load_categories()
+
+    @staticmethod
+    def _is_expected_flag(val: Any) -> bool:
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, (int, float)):
+            return bool(val)
+        if isinstance(val, str):
+            return val.strip().lower() in ('true', '1', 'yes', 'si', 'previsto', 'prevista', 'expected')
+        return False
+
+    def _get_cash_balance(self, transactions: Optional[List[Dict]] = None) -> float:
+        """Calcola il saldo cassa attuale comprensivo di offset."""
+        if transactions is None:
+            _, transactions = self._load_transactions()
+        state = self._load_state()
+        offset_base = state.get('offset', {}).get('base', 0)
+        return calc_cash_balance(transactions, offset_base)
+
     
     def _safe_load_accounting_json(self, path: Path, default_factory: Any) -> Dict:
         """Safely load a JSON accounting file with corruption protection and backup restoration."""
@@ -191,6 +216,10 @@ class FinanceTracker:
 
 Comandi disponibili:
   /balance              → Dashboard rapida
+  /entrata <importo> <categoria> [data] [descrizione] → Registra un'entrata
+  /uscita <importo> <categoria> [data] [descrizione]  → Registra un'uscita
+  /investimento <importo> <piattaforma> [data] [desc] → Registra un investimento
+  /annulla (o /undo)                                   → Annulla l'ultima transazione
   /report               → Report completo portafoglio
   /add <data> <tipo> <categoria> <importo> [descrizione] → Aggiungi transazione
   /categories           → Lista categorie
@@ -429,6 +458,7 @@ Comandi disponibili:
         category: Optional[str] = None,
         amount: Optional[Union[float, int, str]] = None,
         description: str = "",
+        expected: bool = False,
         **kwargs
     ) -> str:
         """Add a new transaction."""
@@ -476,6 +506,13 @@ Comandi disponibili:
 
         data_str = str(data_str).strip()
         tipo = str(tipo).lower().strip()
+        exp_flag = False
+        if pos_args and isinstance(pos_args[0], dict):
+            exp_flag = self._is_expected_flag(pos_args[0].get('expected', False))
+        else:
+            exp_flag = self._is_expected_flag(expected or kwargs.get('expected', False))
+        if exp_flag:
+            tipo = 'expected'
         categoria_raw = str(categoria_raw).lower().replace('-', '_').replace(' ', '_').strip()
         descrizione = str(descrizione).strip('"')
 
@@ -543,6 +580,10 @@ Comandi disponibili:
         ]
         if descrizione:
             lines.append(f'📝 Descrizione: "{descrizione}"')
+
+        current_balance = self._get_cash_balance(transactions)
+        lines.append('')
+        lines.append(f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}')
 
         return '\n'.join(lines)
 
@@ -798,6 +839,10 @@ Comandi disponibili:
         type_names = {'income': 'Entrata', 'expense': 'Uscita'}
         lines.append('')
         lines.append(f'{type_names.get(eff_type, eff_type)} "{tx["categoria"]}" registrata come effettiva!')
+
+        current_balance = self._get_cash_balance(transactions)
+        lines.append('')
+        lines.append(f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}')
 
         return '\n'.join(lines)
 
@@ -1170,13 +1215,16 @@ Comandi disponibili:
         except IOError as e:
             return f'🦔 Errore: {e}'
 
+        current_balance = self._get_cash_balance(filtered)
         lines = [
             '✅ Transazione rimossa con successo!',
             f'📝 ID rimosso: {tx_id}',
             f'📅 Data: {tx_found["data"]}',
             f'💰 Tipo: {tx_found["tipo"].upper()}',
             f'🏷️ Categoria: {tx_found["categoria"]}',
-            f'💸 Importo: €{tx_found["importo"]:.2f}'
+            f'💸 Importo: €{tx_found["importo"]:.2f}',
+            '',
+            f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}'
         ]
         return '\n'.join(lines)
 
@@ -1325,6 +1373,394 @@ Comandi disponibili:
 
         lines.append('\n✅ Valori aggiornati in state.json (cronologia conservata)\n')
         return '\n'.join(lines)
+
+
+    async def cmd_entrata(
+        self,
+        *pos_args,
+        amount: Optional[Union[float, int, str]] = None,
+        category: Optional[str] = None,
+        date: Optional[str] = None,
+        description: str = "",
+        expected: bool = False,
+        **kwargs
+    ) -> str:
+        """Registra un'entrata contabile (income o expected)."""
+        importo_val = None
+        cat_val = None
+        date_val = None
+        desc_val = ""
+        exp_flag = False
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                importo_val = first.get('amount') if 'amount' in first else first.get('importo')
+                cat_val = first.get('category') or first.get('categoria')
+                date_val = first.get('date') or first.get('data')
+                desc_val = first.get('description') or first.get('descrizione', '')
+                exp_flag = self._is_expected_flag(first.get('expected', False))
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) >= 1:
+                    importo_val = raw_list[0]
+                if len(raw_list) >= 2:
+                    cat_val = raw_list[1]
+                if len(raw_list) >= 3:
+                    cand_date = normalize_date(str(raw_list[2]))
+                    if cand_date:
+                        date_val = cand_date
+                        desc_val = ' '.join(str(x) for x in raw_list[3:]).strip('"')
+                    else:
+                        desc_val = ' '.join(str(x) for x in raw_list[2:]).strip('"')
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) >= 1:
+                    importo_val = raw_list[0]
+                if len(raw_list) >= 2:
+                    cat_val = raw_list[1]
+                if len(raw_list) >= 3:
+                    cand_date = normalize_date(str(raw_list[2]))
+                    if cand_date:
+                        date_val = cand_date
+                        desc_val = ' '.join(str(x) for x in raw_list[3:]).strip('"')
+                    else:
+                        desc_val = ' '.join(str(x) for x in raw_list[2:]).strip('"')
+        else:
+            importo_val = amount if amount is not None else kwargs.get('importo')
+            cat_val = category or kwargs.get('categoria')
+            date_val = date or kwargs.get('data')
+            desc_val = description or kwargs.get('descrizione', '')
+            exp_flag = self._is_expected_flag(expected or kwargs.get('expected', False))
+
+        if importo_val is None or cat_val is None:
+            return '🦔 Usage: /entrata <importo> <categoria> [data] [descrizione]'
+
+        try:
+            validate_amount(importo_val)
+            importo = float(str(importo_val).replace(',', '.'))
+        except ValueError as e:
+            return f'🦔 Errore: {e}'
+
+        categoria_raw = str(cat_val).lower().replace('-', '_').replace(' ', '_').strip()
+        try:
+            validate_category(categoria_raw, 'income', self.categories)
+        except ValueError as e:
+            return f'🦔 Errore: {e}'
+
+        if not date_val:
+            normalized_date = datetime.now().strftime('%Y-%m-%d')
+        else:
+            normalized_date = normalize_date(str(date_val))
+            if not normalized_date:
+                return '🦔 Errore: formato data non valido. Usa YYYY-MM-DD o GG/MM/AAAA'
+
+        tipo = 'expected' if exp_flag else 'income'
+        descrizione = str(desc_val).strip('"')
+
+        header, transactions = self._load_transactions()
+        max_id = max((t['id'] for t in transactions if isinstance(t.get('id'), int)), default=0)
+        new_id = max_id + 1
+
+        transactions.append({
+            'id': new_id,
+            'data': normalized_date,
+            'tipo': tipo,
+            'categoria': categoria_raw,
+            'importo': importo,
+            'descrizione': descrizione
+        })
+        transactions.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
+
+        try:
+            write_transactions_csv(self.data_paths['csv'], header, transactions)
+        except IOError as e:
+            return f'🦔 Errore: {e}'
+
+        current_balance = self._get_cash_balance(transactions)
+        status_label = " (PREVISTA)" if exp_flag else ""
+        lines = [
+            f'✅ Entrata{status_label} registrata con successo!',
+            f'📝 ID: {new_id}',
+            f'📅 Data: {normalized_date}',
+            f'💰 Tipo: {tipo.upper()}',
+            f'🏷️ Categoria: {categoria_raw}',
+            f'💸 Importo: €{importo:.2f}'
+        ]
+        if descrizione:
+            lines.append(f'📝 Descrizione: "{descrizione}"')
+
+        lines.append('')
+        lines.append(f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}')
+        return '\n'.join(lines)
+
+    async def cmd_uscita(
+        self,
+        *pos_args,
+        amount: Optional[Union[float, int, str]] = None,
+        category: Optional[str] = None,
+        date: Optional[str] = None,
+        description: str = "",
+        expected: bool = False,
+        **kwargs
+    ) -> str:
+        """Registra un'uscita contabile (expense o expected)."""
+        importo_val = None
+        cat_val = None
+        date_val = None
+        desc_val = ""
+        exp_flag = False
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                importo_val = first.get('amount') if 'amount' in first else first.get('importo')
+                cat_val = first.get('category') or first.get('categoria')
+                date_val = first.get('date') or first.get('data')
+                desc_val = first.get('description') or first.get('descrizione', '')
+                exp_flag = self._is_expected_flag(first.get('expected', False))
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) >= 1:
+                    importo_val = raw_list[0]
+                if len(raw_list) >= 2:
+                    cat_val = raw_list[1]
+                if len(raw_list) >= 3:
+                    cand_date = normalize_date(str(raw_list[2]))
+                    if cand_date:
+                        date_val = cand_date
+                        desc_val = ' '.join(str(x) for x in raw_list[3:]).strip('"')
+                    else:
+                        desc_val = ' '.join(str(x) for x in raw_list[2:]).strip('"')
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) >= 1:
+                    importo_val = raw_list[0]
+                if len(raw_list) >= 2:
+                    cat_val = raw_list[1]
+                if len(raw_list) >= 3:
+                    cand_date = normalize_date(str(raw_list[2]))
+                    if cand_date:
+                        date_val = cand_date
+                        desc_val = ' '.join(str(x) for x in raw_list[3:]).strip('"')
+                    else:
+                        desc_val = ' '.join(str(x) for x in raw_list[2:]).strip('"')
+        else:
+            importo_val = amount if amount is not None else kwargs.get('importo')
+            cat_val = category or kwargs.get('categoria')
+            date_val = date or kwargs.get('data')
+            desc_val = description or kwargs.get('descrizione', '')
+            exp_flag = self._is_expected_flag(expected or kwargs.get('expected', False))
+
+        if importo_val is None or cat_val is None:
+            return '🦔 Usage: /uscita <importo> <categoria> [data] [descrizione]'
+
+        try:
+            validate_amount(importo_val)
+            importo = float(str(importo_val).replace(',', '.'))
+        except ValueError as e:
+            return f'🦔 Errore: {e}'
+
+        categoria_raw = str(cat_val).lower().replace('-', '_').replace(' ', '_').strip()
+        try:
+            validate_category(categoria_raw, 'expense', self.categories)
+        except ValueError as e:
+            return f'🦔 Errore: {e}'
+
+        if not date_val:
+            normalized_date = datetime.now().strftime('%Y-%m-%d')
+        else:
+            normalized_date = normalize_date(str(date_val))
+            if not normalized_date:
+                return '🦔 Errore: formato data non valido. Usa YYYY-MM-DD o GG/MM/AAAA'
+
+        tipo = 'expected' if exp_flag else 'expense'
+        descrizione = str(desc_val).strip('"')
+
+        header, transactions = self._load_transactions()
+        max_id = max((t['id'] for t in transactions if isinstance(t.get('id'), int)), default=0)
+        new_id = max_id + 1
+
+        transactions.append({
+            'id': new_id,
+            'data': normalized_date,
+            'tipo': tipo,
+            'categoria': categoria_raw,
+            'importo': importo,
+            'descrizione': descrizione
+        })
+        transactions.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
+
+        try:
+            write_transactions_csv(self.data_paths['csv'], header, transactions)
+        except IOError as e:
+            return f'🦔 Errore: {e}'
+
+        current_balance = self._get_cash_balance(transactions)
+        status_label = " (PREVISTA)" if exp_flag else ""
+        lines = [
+            f'✅ Uscita{status_label} registrata con successo!',
+            f'📝 ID: {new_id}',
+            f'📅 Data: {normalized_date}',
+            f'💰 Tipo: {tipo.upper()}',
+            f'🏷️ Categoria: {categoria_raw}',
+            f'💸 Importo: €{importo:.2f}'
+        ]
+        if descrizione:
+            lines.append(f'📝 Descrizione: "{descrizione}"')
+
+        lines.append('')
+        lines.append(f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}')
+        return '\n'.join(lines)
+
+    async def cmd_investimento(
+        self,
+        *pos_args,
+        amount: Optional[Union[float, int, str]] = None,
+        category: Optional[str] = None,
+        platform: Optional[str] = None,
+        date: Optional[str] = None,
+        description: str = "",
+        **kwargs
+    ) -> str:
+        """Registra un investimento verso una piattaforma abilitata."""
+        importo_val = None
+        cat_val = None
+        date_val = None
+        desc_val = ""
+
+        if pos_args:
+            first = pos_args[0]
+            if isinstance(first, dict):
+                importo_val = first.get('amount') if 'amount' in first else first.get('importo')
+                cat_val = first.get('category') or first.get('categoria') or first.get('platform') or first.get('piattaforma')
+                date_val = first.get('date') or first.get('data')
+                desc_val = first.get('description') or first.get('descrizione', '')
+            elif isinstance(first, (list, tuple)):
+                raw_list = list(first)
+                if len(raw_list) >= 1:
+                    importo_val = raw_list[0]
+                if len(raw_list) >= 2:
+                    cat_val = raw_list[1]
+                if len(raw_list) >= 3:
+                    cand_date = normalize_date(str(raw_list[2]))
+                    if cand_date:
+                        date_val = cand_date
+                        desc_val = ' '.join(str(x) for x in raw_list[3:]).strip('"')
+                    else:
+                        desc_val = ' '.join(str(x) for x in raw_list[2:]).strip('"')
+            else:
+                raw_list = list(pos_args)
+                if len(raw_list) >= 1:
+                    importo_val = raw_list[0]
+                if len(raw_list) >= 2:
+                    cat_val = raw_list[1]
+                if len(raw_list) >= 3:
+                    cand_date = normalize_date(str(raw_list[2]))
+                    if cand_date:
+                        date_val = cand_date
+                        desc_val = ' '.join(str(x) for x in raw_list[3:]).strip('"')
+                    else:
+                        desc_val = ' '.join(str(x) for x in raw_list[2:]).strip('"')
+        else:
+            importo_val = amount if amount is not None else kwargs.get('importo')
+            cat_val = category or platform or kwargs.get('categoria') or kwargs.get('piattaforma')
+            date_val = date or kwargs.get('data')
+            desc_val = description or kwargs.get('descrizione', '')
+
+        if importo_val is None or cat_val is None:
+            return '🦔 Usage: /investimento <importo> <piattaforma> [data] [descrizione]'
+
+        try:
+            validate_amount(importo_val)
+            importo = float(str(importo_val).replace(',', '.'))
+        except ValueError as e:
+            return f'🦔 Errore: {e}'
+
+        categoria_raw = str(cat_val).lower().replace('-', '_').replace(' ', '_').strip()
+        try:
+            validate_category(categoria_raw, 'invested', self.categories)
+        except ValueError as e:
+            return f'🦔 Errore: {e}'
+
+        if not date_val:
+            normalized_date = datetime.now().strftime('%Y-%m-%d')
+        else:
+            normalized_date = normalize_date(str(date_val))
+            if not normalized_date:
+                return '🦔 Errore: formato data non valido. Usa YYYY-MM-DD o GG/MM/AAAA'
+
+        descrizione = str(desc_val).strip('"')
+
+        header, transactions = self._load_transactions()
+        max_id = max((t['id'] for t in transactions if isinstance(t.get('id'), int)), default=0)
+        new_id = max_id + 1
+
+        transactions.append({
+            'id': new_id,
+            'data': normalized_date,
+            'tipo': 'invested',
+            'categoria': categoria_raw,
+            'importo': importo,
+            'descrizione': descrizione
+        })
+        transactions.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
+
+        try:
+            write_transactions_csv(self.data_paths['csv'], header, transactions)
+        except IOError as e:
+            return f'🦔 Errore: {e}'
+
+        current_balance = self._get_cash_balance(transactions)
+        lines = [
+            '✅ Investimento registrato con successo!',
+            f'📝 ID: {new_id}',
+            f'📅 Data: {normalized_date}',
+            f'💰 Tipo: INVESTED',
+            f'🏷️ Piattaforma: {categoria_raw}',
+            f'💸 Importo: €{importo:.2f}'
+        ]
+        if descrizione:
+            lines.append(f'📝 Descrizione: "{descrizione}"')
+
+        lines.append('')
+        lines.append(f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}')
+        return '\n'.join(lines)
+
+    async def cmd_annulla(self, *args, **kwargs) -> str:
+        """Annulla l'ultima transazione inserita in ordine di ID."""
+        header, transactions = self._load_transactions()
+        if not transactions:
+            return '🦔 Nessuna transazione presente da annullare.'
+
+        last_tx = max(transactions, key=lambda t: t.get('id', 0))
+        remaining = [t for t in transactions if t.get('id') != last_tx.get('id')]
+        remaining.sort(key=lambda t: (t.get('data', ''), t.get('id', 0)))
+
+        try:
+            write_transactions_csv(self.data_paths['csv'], header, remaining)
+        except IOError as e:
+            return f'🦔 Errore: {e}'
+
+        current_balance = self._get_cash_balance(remaining)
+        lines = [
+            '✅ Ultima transazione annullata con successo!',
+            f'📝 ID rimosso: {last_tx["id"]}',
+            f'📅 Data: {last_tx["data"]}',
+            f'💰 Tipo: {last_tx["tipo"].upper()}',
+            f'🏷️ Categoria: {last_tx["categoria"]}',
+            f'💸 Importo: €{last_tx["importo"]:.2f}'
+        ]
+        if last_tx.get('descrizione'):
+            lines.append(f'📝 Descrizione: "{last_tx["descrizione"]}"')
+
+        lines.append('')
+        lines.append(f'💰 Saldo cassa attuale: {format_currency_eur(current_balance)}')
+        return '\n'.join(lines)
+
+    async def cmd_undo(self, *args, **kwargs) -> str:
+        """Alias per cmd_annulla."""
+        return await self.cmd_annulla(*args, **kwargs)
 
     async def get_help(self) -> str:
         """Get help text."""

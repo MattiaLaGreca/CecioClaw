@@ -48,15 +48,15 @@ async def safe_read_text(path: Path, encoding: str = "utf-8-sig") -> str:
     return await asyncio.to_thread(_sync_read_text, Path(path), encoding)
 
 
-_path_locks: Dict[Path, threading.Lock] = {}
+_path_locks: Dict[Path, threading.RLock] = {}
 _path_locks_lock = threading.Lock()
 
 
-def _get_path_lock(path: Path) -> threading.Lock:
+def _get_path_lock(path: Path) -> threading.RLock:
     resolved = Path(path).resolve()
     with _path_locks_lock:
         if resolved not in _path_locks:
-            _path_locks[resolved] = threading.Lock()
+            _path_locks[resolved] = threading.RLock()
         return _path_locks[resolved]
 
 

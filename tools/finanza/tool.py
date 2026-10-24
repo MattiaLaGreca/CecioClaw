@@ -12,8 +12,10 @@ import inspect
 
 try:
     from .finance_tracker import FinanceTracker
+    from .lib import normalize_date
 except ImportError:
     from tools.finanza.finance_tracker import FinanceTracker
+    from tools.finanza.lib import normalize_date
 from core.dispatcher.base_tool import BaseTool, ToolResult
 
 logger = getLogger("cecioclaw.tools.finanza")
@@ -31,7 +33,11 @@ class FinanzaTool(BaseTool):
       - last: Mostra le ultime transazioni. Parametri opzionali: 'limit', 'type'.
     
     Transazioni:
-      - add: Aggiunge una transazione. Parametri obbligatori: 'date', 'type', 'category', 'amount'. Parametro opzionale: 'description'.
+      - entrata: Registra un'entrata. Parametri: 'amount', 'category', 'date' (opzionale), 'description' (opzionale), 'expected' (opzionale).
+      - uscita: Registra una spesa. Parametri: 'amount', 'category', 'date' (opzionale), 'description' (opzionale), 'expected' (opzionale).
+      - investimento: Registra un investimento. Parametri: 'amount', 'category', 'date' (opzionale), 'description' (opzionale).
+      - annulla (o undo): Annulla l'ultima transazione inserita.
+      - add: Aggiunge una transazione generica. Parametri obbligatori: 'date', 'type', 'category', 'amount'. Parametri opzionali: 'description', 'expected'.
       - edit: Modifica una transazione per ID. Parametro obbligatorio: 'id'. Parametri opzionali: 'date', 'type', 'category', 'amount', 'description'.
       - confirm: Converte un movimento 'expected' in effettivo. Parametro obbligatorio: 'id'. Parametri opzionali: 'date', 'amount', 'description'.
       - remove: Elimina una transazione per ID. Parametro obbligatorio: 'id'.
@@ -68,7 +74,7 @@ class FinanzaTool(BaseTool):
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["balance", "report", "last", "add", "edit", "remove", "confirm", "categories", "add-category", "update-portfolio", "help"],
+                "enum": ["balance", "report", "last", "add", "entrata", "uscita", "investimento", "annulla", "undo", "edit", "remove", "confirm", "categories", "add-category", "update-portfolio", "help"],
                 "description": "L'azione da eseguire."
             },
             "id": {"type": "integer", "description": "ID univoco incrementale della transazione"},
@@ -79,7 +85,8 @@ class FinanzaTool(BaseTool):
             "description": {"type": "string", "description": "Descrizione della transazione"},
             "limit": {"type": "integer", "description": "Numero di transazioni da mostrare (per last)"},
             "platform": {"type": "string", "description": "Nome piattaforma di investimento (es. bitpanda, moneyfarm)"},
-            "value": {"type": "number", "description": "Valore di mercato della piattaforma (per update-portfolio)"}
+            "value": {"type": "number", "description": "Valore di mercato della piattaforma (per update-portfolio)"},
+            "expected": {"type": "boolean", "description": "Se true, registra la transazione come movimento previsto anziché effettivo"}
         },
         "required": ["action"]
     }
@@ -114,8 +121,65 @@ class FinanzaTool(BaseTool):
 
         action_token = tokens[0].lower().replace("-", "_")
 
-        if action_token in ("balance", "report", "categories", "help"):
+        if action_token in ("balance", "report", "categories", "help", "annulla", "undo"):
             return {"action": action_token}
+
+        if action_token == "entrata":
+            d: Dict[str, Any] = {"action": "entrata"}
+            if len(tokens) > 1:
+                try:
+                    d["amount"] = float(tokens[1])
+                except ValueError:
+                    d["amount"] = tokens[1]
+            if len(tokens) > 2:
+                d["category"] = tokens[2]
+            if len(tokens) > 3:
+                cand_date = normalize_date(tokens[3])
+                if cand_date:
+                    d["date"] = tokens[3]
+                    if len(tokens) > 4:
+                        d["description"] = " ".join(tokens[4:])
+                else:
+                    d["description"] = " ".join(tokens[3:])
+            return d
+
+        if action_token == "uscita":
+            d = {"action": "uscita"}
+            if len(tokens) > 1:
+                try:
+                    d["amount"] = float(tokens[1])
+                except ValueError:
+                    d["amount"] = tokens[1]
+            if len(tokens) > 2:
+                d["category"] = tokens[2]
+            if len(tokens) > 3:
+                cand_date = normalize_date(tokens[3])
+                if cand_date:
+                    d["date"] = tokens[3]
+                    if len(tokens) > 4:
+                        d["description"] = " ".join(tokens[4:])
+                else:
+                    d["description"] = " ".join(tokens[3:])
+            return d
+
+        if action_token in ("investimento", "invested"):
+            d = {"action": "investimento"}
+            if len(tokens) > 1:
+                try:
+                    d["amount"] = float(tokens[1])
+                except ValueError:
+                    d["amount"] = tokens[1]
+            if len(tokens) > 2:
+                d["category"] = tokens[2]
+            if len(tokens) > 3:
+                cand_date = normalize_date(tokens[3])
+                if cand_date:
+                    d["date"] = tokens[3]
+                    if len(tokens) > 4:
+                        d["description"] = " ".join(tokens[4:])
+                else:
+                    d["description"] = " ".join(tokens[3:])
+            return d
 
         if action_token == "add":
             d: Dict[str, Any] = {"action": "add"}

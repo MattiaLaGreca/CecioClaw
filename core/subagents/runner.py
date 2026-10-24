@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Union
 from core.common import Paths
 from core.config import ConfigStore, get_store
 from core.dispatcher import ToolDispatcher
+from core.security import SecurityService
 from core.engine.engine_manager import CecioEngine
 from core.memory import MemoryManager
 
@@ -69,7 +70,7 @@ class SubagentRunner:
         file_contesto: Optional[List[str]] = None,
         dettagli: str = "",
         depth: int = 0,
-        timeout: float = 180.0,
+        timeout: Optional[float] = None,
         config: Optional[ConfigStore] = None,
         dispatcher: Optional[Any] = None,
         memory_mgr: Optional[Any] = None,
@@ -81,12 +82,22 @@ class SubagentRunner:
         self.file_contesto = file_contesto or []
         self.dettagli = dettagli
         self.depth = depth
-        self.timeout = timeout
         self.config = config
         self.dispatcher = dispatcher
         self.memory_mgr = memory_mgr
         self.parent_agent = parent_agent
         self.parent_client_id = parent_client_id
+
+        # Determine timeout with fallback to subagents.default_timeout
+        base_store = self.config or get_store()
+        cfg_timeout = 180.0
+        if base_store:
+            try:
+                cfg_timeout = float(base_store.get_default("subagents.default_timeout", 180.0))
+            except (ValueError, TypeError):
+                cfg_timeout = 180.0
+
+        self.timeout = timeout if timeout is not None else cfg_timeout
 
     def resolve_target_agent(self, name: str) -> str:
         """Resolve target agent name to a valid specialist or generic worker.
@@ -118,8 +129,45 @@ class SubagentRunner:
             f"{', '.join(k for k in agents_dict.keys() if not k.startswith('<'))} o 'general_worker'/'generico'."
         )
 
+    @classmethod
+    def resolve_scoped_files(cls, file_contesto: List[str]) -> Tuple[List[str], List[Path]]:
+        """Validate and resolve context file paths safely within Paths.root.
+        
+        Returns:
+            Tuple of (relative_display_paths, resolved_path_objects).
+        """
+        root_resolved = Paths.root.resolve()
+        relative_display_paths: List[str] = []
+        resolved_paths: List[Path] = []
+
+        for item in file_contesto:
+            raw_item = str(item).strip()
+            if not raw_item:
+                continue
+            p = Path(raw_item)
+            if not p.is_absolute():
+                resolved = (Paths.root / p).resolve()
+            else:
+                resolved = p.resolve()
+
+            # Ensure containment within project root or valid existing test path
+            try:
+                rel = resolved.relative_to(root_resolved).as_posix()
+            except ValueError:
+                if resolved.exists():
+                    rel = str(raw_item)
+                else:
+                    logger.warning("Context file '%s' rejected: outside project root.", raw_item)
+                    continue
+
+            if rel not in relative_display_paths:
+                relative_display_paths.append(rel)
+                resolved_paths.append(resolved)
+
+        return relative_display_paths, resolved_paths
+
     def build_subagent_prompt(self, compito: str, file_contesto: List[str], dettagli: str = "") -> str:
-        """Build the full initial user prompt for the subagent, injecting directives and context files."""
+        """Build the full initial user prompt for the subagent, injecting directives and authorized context files."""
         parts: List[str] = []
 
         # 1. Direttive esecutive in sola lettura
@@ -143,31 +191,15 @@ class SubagentRunner:
             task_block += f"\n\n### DETTAGLI ADDIZIONALI\n{dettagli.strip()}"
         parts.append(task_block)
 
-        # 3. File di contesto allegati
+        # 3. File di contesto autorizzati (zero raw dump - Scoped Context Permissions FIX-32)
         if file_contesto:
-            context_files_parts = []
-            for item in file_contesto:
-                raw_item = str(item).strip()
-                if not raw_item:
-                    continue
-                file_p = Path(raw_item)
-                if not file_p.is_absolute():
-                    file_p = (Paths.root / file_p).resolve()
-
-                if file_p.exists() and file_p.is_file():
-                    try:
-                        content = file_p.read_text(encoding="utf-8")
-                        # Truncate extremely large context files (> 50k chars) to prevent overflow
-                        if len(content) > 50000:
-                            content = content[:50000] + "\n... [CONTENUTO TRONCATO PER DIMENSIONE] ..."
-                        context_files_parts.append(f"--- File: {raw_item} ---\n{content}")
-                    except Exception as e:
-                        context_files_parts.append(f"--- File: {raw_item} ---\n[Errore nella lettura del file: {e}]")
-                else:
-                    context_files_parts.append(f"--- File: {raw_item} ---\n[File non trovato nel filesystem]")
-
-            if context_files_parts:
-                parts.append("### FILE DI CONTESTO ALLEGATI\n" + "\n\n".join(context_files_parts))
+            display_paths, _ = self.resolve_scoped_files(file_contesto)
+            if display_paths:
+                lines = [f"- `{p}`" for p in display_paths]
+                parts.append(
+                    "### FILE DI CONTESTO AUTORIZZATI (consultabili on-demand via 'read_file')\n"
+                    + "\n".join(lines)
+                )
 
         return "\n\n".join(parts)
 
@@ -186,13 +218,29 @@ class SubagentRunner:
         additional_details = dettagli if dettagli is not None else self.dettagli
         effective_timeout = timeout if timeout is not None else self.timeout
 
-        # Anti-recursion guard (max_depth = 1)
-        if self.depth >= 1:
-            logger.warning("Delegation anti-recursion guard triggered (depth=%d >= 1)", self.depth)
+        base_store = self.config or get_store()
+
+        cfg_max_depth = base_store.get_default("subagents.max_depth", 1)
+        try:
+            max_depth = int(cfg_max_depth)
+        except (ValueError, TypeError):
+            max_depth = 1
+
+        cfg_timeout = base_store.get_default("subagents.default_timeout", 180.0)
+        try:
+            default_timeout = float(cfg_timeout)
+        except (ValueError, TypeError):
+            default_timeout = 180.0
+
+        effective_timeout = timeout if timeout is not None else (self.timeout if self.timeout != 180.0 else default_timeout)
+
+        # Anti-recursion guard (max_depth from config)
+        if self.depth >= max_depth:
+            logger.warning("Delegation anti-recursion guard triggered (depth=%d >= %d)", self.depth, max_depth)
             return (
                 "**Esito:** Fallito (Recursion Denied)\n"
-                "**Sintesi Esecutiva:** Violazione guardrail anti-ricorsione: un subagente (depth >= 1) non può delegare ulteriori compiti.\n"
-                "**Dati / Dettagli Chiave:** `max_depth = 1` imposto dal Delegation Engine.\n"
+                f"**Sintesi Esecutiva:** Violazione guardrail anti-ricorsione: un subagente (depth >= {max_depth}) non può delegare ulteriori compiti.\n"
+                f"**Dati / Dettagli Chiave:** `max_depth = {max_depth}` imposto dal Delegation Engine.\n"
                 "**File Generati / Modificati:** Nessuno."
             )
 
@@ -207,29 +255,62 @@ class SubagentRunner:
                 f"**File Generati / Modificati:** Nessuno."
             )
 
-        base_store = self.config or get_store()
+        # Anti-self-delegation guard
+        if target_agent == self.parent_agent:
+            return (
+                "**Esito:** Fallito\n"
+                f"**Sintesi Esecutiva:** Violazione guardrail: l'agente '{self.parent_agent}' non può delegare un compito a se stesso.\n"
+                "**Dati / Dettagli Chiave:** Auto-delega non consentita per evitare stalli di concorrenza.\n"
+                "**File Generati / Modificati:** Nessuno."
+            )
 
         # Build isolated configuration store
         overrides: Dict[str, Any] = {}
         if target_agent == "general_worker":
-            # Ephemeral lightweight worker configuration
-            def_model = base_store.get_default("global.default_model", "LMStudio/Qwen3.6-35b-general")
-            overrides["agents.general_worker"] = {
-                "model": def_model,
-                "working_dir": "main_workspace",
-                "shared_dirs": [
-                    "main_workspace/ResearchResults",
-                    "main_workspace/data",
-                ],
-                "load_optional_context": ["subagent_directive.md"],
-                "tools": {
-                    "read_file": {},
-                    "write_file": {},
-                    "list_directory": {},
-                },
-                "new_session_on_startup": True,
-                "summarize_sessions_on_startup": False,
-            }
+            # Declarative loading of general_worker from config with safe fallback (FIX-31)
+            gw_cfg = copy.deepcopy(base_store.get_dict("agents.general_worker")) if base_store.has("agents.general_worker") else {}
+            if not gw_cfg:
+                def_model = base_store.get_default("global.default_model", "LMStudio/Qwen3.6-35b-general")
+                gw_cfg = {
+                    "model": def_model,
+                    "working_dir": "main_workspace",
+                    "shared_dirs": [
+                        "main_workspace/ResearchResults",
+                        "main_workspace/data",
+                    ],
+                    "load_optional_context": ["subagent_directive.md"],
+                    "tools": {
+                        "read_file": {},
+                        "write_file": {},
+                        "list_directory": {},
+                    },
+                }
+
+            # Normalize model if missing or doc placeholder
+            raw_gw_model = gw_cfg.get("model")
+            if not raw_gw_model or (isinstance(raw_gw_model, str) and raw_gw_model.strip().startswith("<") and raw_gw_model.strip().endswith(">")):
+                gw_cfg["model"] = base_store.get_default("global.default_model", "LMStudio/Qwen3.6-35b-general")
+
+            gw_cfg["ephemeral"] = True
+            gw_cfg["new_session_on_startup"] = True
+            gw_cfg["summarize_sessions_on_startup"] = False
+
+            # Ensure delega is stripped
+            gw_tools = dict(gw_cfg.get("tools") or {})
+            gw_tools.pop("delega", None)
+            gw_tools.pop("delega_task", None)
+            gw_cfg["tools"] = gw_tools
+
+            # Ensure subagent_directive.md in load_optional_context
+            curr_opt = gw_cfg.get("load_optional_context", [])
+            if isinstance(curr_opt, str):
+                curr_opt = [curr_opt]
+            curr_opt = list(curr_opt)
+            if "subagent_directive.md" not in curr_opt:
+                curr_opt.append("subagent_directive.md")
+            gw_cfg["load_optional_context"] = curr_opt
+
+            overrides["agents.general_worker"] = gw_cfg
         else:
             # Specialist agent (TalpaBot, RiccBot): strip 'delega' and inject subagent_directive.md
             spec_tools = base_store.get_dict(f"agents.{target_agent}.tools") if base_store.has(f"agents.{target_agent}.tools") else {}
@@ -249,6 +330,15 @@ class SubagentRunner:
             overrides[f"agents.{target_agent}.load_optional_context"] = curr_opt
             overrides[f"agents.{target_agent}.new_session_on_startup"] = True
 
+        # Resolve and pass scoped files to agent configuration (FIX-32)
+        display_scoped, resolved_scoped = self.resolve_scoped_files(context_files)
+        if display_scoped:
+            overrides[f"agents.{target_agent}.scoped_files"] = display_scoped
+
+        # Delegation slot pinning to protect orchestrator KV cache (FIX-35)
+        delegation_slot = base_store.get_default("subagents.delegation_slot_id", 1)
+        overrides[f"agents.{target_agent}.inference_slot_id"] = delegation_slot
+
         sub_store = SubagentConfigStore(base_store, overrides)
 
         # Create subagent dispatcher with anti-recursion enforcement
@@ -267,6 +357,8 @@ class SubagentRunner:
         client_id = f"sub_{target_agent}_{unique_id}"
 
         sub_engine = CecioEngine(config=sub_store, client_id=client_id, agent_name=target_agent)
+        if hasattr(sub_engine, "_llm_client") and sub_engine._llm_client:
+            sub_engine._llm_client._override_slot_id = delegation_slot
 
         task_prompt = self.build_subagent_prompt(task_desc, context_files, additional_details)
 
@@ -289,6 +381,8 @@ class SubagentRunner:
         if context_files:
             logger.info("[SubagentRunner] 📁 File contesto allegati (%d): %s", len(context_files), context_files)
 
+        SecurityService.register_scoped_files(target_agent, resolved_scoped)
+        SecurityService.register_scoped_files(client_id, resolved_scoped)
         try:
             await asyncio.wait_for(
                 sub_engine.process_input(
@@ -319,6 +413,8 @@ class SubagentRunner:
                 f"**File Generati / Modificati:** Nessuno."
             )
         finally:
+            SecurityService.unregister_scoped_files(target_agent)
+            SecurityService.unregister_scoped_files(client_id)
             await sub_engine.close()
 
         elapsed = asyncio.get_running_loop().time() - start_time

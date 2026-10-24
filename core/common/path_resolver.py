@@ -121,6 +121,44 @@ class SecurityEscalationRequired(Exception):
         super().__init__(self.reason)
 
 
+def _get_agent_scoped_files(agent_name: str) -> list[Path]:
+    """Recupera la lista di file di contesto autorizzati (scoped_files) per l'agente."""
+    lookup_agent = agent_name
+    if agent_name and str(agent_name).startswith("sub_"):
+        parts = str(agent_name).split("_")
+        if len(parts) >= 3:
+            lookup_agent = "_".join(parts[1:-1])
+        elif len(parts) == 2:
+            lookup_agent = parts[1]
+
+    results: list[Path] = []
+    try:
+        from core.security.security_service import SecurityService
+        for sf in SecurityService.get_scoped_files(agent_name):
+            if sf not in results:
+                results.append(sf)
+        if lookup_agent != agent_name:
+            for sf in SecurityService.get_scoped_files(lookup_agent):
+                if sf not in results:
+                    results.append(sf)
+    except Exception:
+        pass
+
+    try:
+        from core.config import get_store
+        store = get_store()
+        cfg_files = store.get_default(f"agents.{lookup_agent}.scoped_files", default=[])
+        if isinstance(cfg_files, list):
+            for cf in cfg_files:
+                p = (ROOT / cf).resolve() if not Path(cf).is_absolute() else Path(cf).resolve()
+                if p not in results:
+                    results.append(p)
+    except Exception:
+        pass
+
+    return results
+
+
 # ------------------------------------------------------------------
 # 3. SecurityGuard — Guardrail di sicurezza e privacy
 # ------------------------------------------------------------------
@@ -136,6 +174,7 @@ class SecurityGuard:
         *,
         base: Optional[Path] = None,
         agent_name: Optional[str] = None,
+        operation: str = "read",
     ) -> tuple[bool, Optional[Path], Optional[str]]:
         """Esegue i controlli di sicurezza su un percorso.
 
@@ -172,7 +211,11 @@ class SecurityGuard:
         if agent_name:
             allowed_dirs = _get_agent_allowed_dirs(agent_name)
             in_sandbox = any(_is_subpath(resolved, d) for d in allowed_dirs)
-            if not in_sandbox:
+            in_scoped = False
+            if (operation or "read").lower() in ("read", "list"):
+                scoped_files = _get_agent_scoped_files(agent_name)
+                in_scoped = any(resolved == sf or resolved.resolve() == sf.resolve() for sf in scoped_files)
+            if not in_sandbox and not in_scoped:
                 return (
                     False,
                     resolved,

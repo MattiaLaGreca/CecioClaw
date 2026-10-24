@@ -131,6 +131,7 @@ providers:
 #   preserve_thinking_in_loop      — (opzionale, default: false) Se true, preserva il reasoning nei passaggi intermedi dei tool.
 #   new_session_on_startup         — (opzionale, default: false) Crea una nuova sessione a ogni boot.
 #   summarize_sessions_on_startup  — (opzionale, default: false) Sintetizza vecchie sessioni nella memoria a lungo termine.
+#   ephemeral                      — (opzionale, default: false) Se true, abilita ciclo di vita completamente stateless (zero memory.md, zero summarization).
 #
 # Flag dei Tool ('tools:'):
 #   gate_before_use    — (opzionale, default: false) Richiede approvazione utente prima di eseguire il tool.
@@ -141,6 +142,22 @@ providers:
 #   Tool disponibili: cerca_memoria (recall), chiedi_oracolo (oracolo), delega (delega_task), fetch_web_page (read_web_page, web_fetch), finanza, heartbeat, list_directory (ls, dir), read_file, routine, summarize_session, timer, web_search, write_file.
 # </DOC:agents>
 agents:
+  general_worker:
+    description: "Worker generico usa-e-getta per task delegati isolati (analisi, estrazione, riformattazione)"
+    model: "<DOC: Modello LLM per il worker delegato. Default: fallback sul modello globale>"
+    working_dir: "main_workspace"
+    shared_dirs:
+      - "main_workspace/ResearchResults"
+      - "main_workspace/data"
+    ephemeral: true
+    new_session_on_startup: true
+    summarize_sessions_on_startup: false
+    load_optional_context:
+      - "subagent_directive.md"
+    tools:
+      read_file: {}
+      write_file: {}
+      list_directory: {}
   <agent_name>:
     model: ""
     fallback_model: ""
@@ -167,6 +184,18 @@ agents:
         keep_to_context: true
         show_output_chars: 0
         no_agent_response: false
+
+# <DOC:subagents>
+# ── Subagents ─────────────────────────────────────────────────────────────────
+# Parametri di orchestrazione per la delega multi-agente e i worker effimeri.
+#   delegation_slot_id — (opzionale, default: 1) Slot di inferenza dedicato per i subagenti delegati (preserva KV Cache slot 0).
+#   default_timeout    — (opzionale, default: 180) Timeout massimo in secondi per l'esecuzione di un subagente.
+#   max_depth          — (opzionale, default: 1) Profondità massima dell'albero di delega (anti-ricorsione).
+# </DOC:subagents>
+subagents:
+  delegation_slot_id: 1
+  default_timeout: 180
+  max_depth: 1
 
 # <DOC:scheduler>
 # ══════════════════════════════════════════════════════════════════════════════

@@ -220,9 +220,10 @@ def test_build_subagent_prompt_injection(tmp_path):
     assert "### DETTAGLI ADDIZIONALI" in prompt
     assert "Massima precisione numerica" in prompt
 
-    # 4.3 Verifica iniezione contenuto file di contesto
-    assert "### FILE DI CONTESTO ALLEGATI" in prompt
-    assert "CONTENUTO_SPECIALE_DI_PROVA_12345" in prompt
+    # 4.3 Verifica elenco file autorizzati (zero dump grezzo di contenuto - FIX-32)
+    assert "### FILE DI CONTESTO AUTORIZZATI (consultabili on-demand via 'read_file')" in prompt
+    assert "appunti_tecnici.txt" in prompt
+    assert "CONTENUTO_SPECIALE_DI_PROVA_12345" not in prompt
 
 
 # ─── 5. Test Anti-Ricorsione (max_depth = 1) ────────────────────────────────

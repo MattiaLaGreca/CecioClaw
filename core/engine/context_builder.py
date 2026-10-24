@@ -146,14 +146,33 @@ class ContextBuilder:
                         except Exception as e:
                             logger.warning(f"Failed to read {filename}: {e}")
 
-            # 5c. Shared directories (working directories)
+            # 5c. Perimetro Filesystem Esplicito e Dichiarativo (FIX-33)
+            # Standardized declarative section for ALL agents listing working_dir, shared_dirs, scoped_files
+            raw_workdir = agent_config.get("working_dir") or agent_config.get("working_directory") or f"agents/{current_agent}"
+            scoped_files = agent_config.get("scoped_files", [])
+            if isinstance(scoped_files, str):
+                scoped_files = [scoped_files]
+            elif not isinstance(scoped_files, list):
+                scoped_files = []
+
+            fs_lines: List[str] = [
+                "### Cartelle di Lavoro Condivise (shared_dirs)",
+                f"- **working_dir:** `{raw_workdir}`",
+            ]
             if shared_dirs:
-                dirs_list = "\n".join(f"- `{sd}`" for sd in shared_dirs)
-                parts.append(
-                    f"### Cartelle di Lavoro Condivise (shared_dirs)\n"
-                    f"{dirs_list}\n"
-                    f"*(I file in queste cartelle sono accessibili tramite i tool 'list_directory', 'read_file' e 'write_file')*"
-                )
+                fs_lines.append("- **shared_dirs:**")
+                for sd in shared_dirs:
+                    fs_lines.append(f"- `{sd}`")
+            else:
+                fs_lines.append("- **shared_dirs:** *(nessuna)*")
+
+            if scoped_files:
+                fs_lines.append("- **scoped_files:**")
+                for sf in scoped_files:
+                    fs_lines.append(f"- `{sf}`")
+
+            fs_lines.append("*(I file in queste cartelle sono accessibili tramite i tool 'list_directory', 'read_file' e 'write_file')*")
+            parts.append("\n".join(fs_lines))
 
             # 6. Long-term Memory (Knowledge base & lessons learned - placed at the end before conversation)
             # Automatic exclusion for ephemeral agents (FIX-48)

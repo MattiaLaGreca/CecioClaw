@@ -113,9 +113,13 @@ class LLMClient:
 
     def get_agent_slot_id(self) -> Optional[Any]:
         """Recupera l'inference_slot_id per l'agente corrente da config."""
+        if hasattr(self, "_override_slot_id") and self._override_slot_id is not None:
+            return self._override_slot_id
         try:
-            from core.config import get_store
-            store = get_store()
+            store = getattr(self._engine, "config", None)
+            if store is None:
+                from core.config import get_store
+                store = get_store()
             current_agent = getattr(self._engine, "current_agent", None)
             if current_agent:
                 return store.get_default(f"agents.{current_agent}.inference_slot_id", default=None)

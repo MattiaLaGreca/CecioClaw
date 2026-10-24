@@ -17,6 +17,7 @@ from .llm_client import LLMClient
 from .executor import EngineExecutor
 from .token_estimator import TokenEstimator
 from .telemetry import GenerationMetrics
+from .concurrency import AgentConcurrencyQueue
 
 logger = getLogger("cecioclaw.engine")
 
@@ -89,7 +90,11 @@ class CecioEngine:
             raise EngineError(f"Agent '{agent_name}' not found in config.")
 
         self.agent_config = self._normalize_agent_config(agent_data)
-        self.model_key = agent_data.get("model") or self.config.get_default("global.default_model", "")
+        raw_model = agent_data.get("model")
+        if not raw_model or (isinstance(raw_model, str) and raw_model.strip().startswith("<") and raw_model.strip().endswith(">")):
+            self.model_key = self.config.get_default("global.default_model", "")
+        else:
+            self.model_key = raw_model
         self.fallback_model_key = agent_data.get("fallback_model")
 
         if "/" in self.model_key:
@@ -168,11 +173,20 @@ class CecioEngine:
         
     def _init_session_state(self) -> None:
         """Initialize session state, potentially resuming the last session."""
-        new_session = self.agent_config.get("new_session_on_startup", True)
-        if isinstance(new_session, str):
-            new_session = new_session.lower() == "true"
+        is_ephemeral = self.agent_config.get("ephemeral", False)
+        if isinstance(is_ephemeral, str):
+            is_ephemeral = is_ephemeral.lower() in ("true", "1", "yes", "on")
         else:
-            new_session = bool(new_session)
+            is_ephemeral = bool(is_ephemeral)
+
+        if is_ephemeral:
+            new_session = True
+        else:
+            new_session = self.agent_config.get("new_session_on_startup", True)
+            if isinstance(new_session, str):
+                new_session = new_session.lower() == "true"
+            else:
+                new_session = bool(new_session)
             
         sess_dir = (self._sessions_dir / self.current_agent) if self._sessions_dir is not None else (Path("sessions") / self.current_agent)
         if not new_session and sess_dir.exists():
@@ -241,6 +255,16 @@ class CecioEngine:
             Count of sessions successfully summarized.
         """
         async with self._turn_lock:
+            is_ephemeral = self.agent_config.get("ephemeral", False)
+            if isinstance(is_ephemeral, str):
+                is_ephemeral = is_ephemeral.lower() in ("true", "1", "yes", "on")
+            else:
+                is_ephemeral = bool(is_ephemeral)
+
+            if is_ephemeral:
+                logger.debug("Agent '%s' is ephemeral: bypassing startup session summarization.", self.current_agent)
+                return 0
+
             do_summarize = self.agent_config.get("summarize_sessions_on_startup", False)
             if isinstance(do_summarize, str):
                 do_summarize = do_summarize.lower() == "true"
@@ -339,6 +363,13 @@ class CecioEngine:
         if work_dir:
             raw["working_dir"] = work_dir
             raw["working_directory"] = work_dir
+
+        raw_ephemeral = raw.get("ephemeral", False)
+        if isinstance(raw_ephemeral, str):
+            raw["ephemeral"] = raw_ephemeral.lower() in ("true", "1", "yes", "on")
+        else:
+            raw["ephemeral"] = bool(raw_ephemeral)
+
         return raw
 
     def _print(self, *args: Any, **kwargs: Any) -> None:
@@ -367,7 +398,10 @@ class CecioEngine:
                 print(text)
 
     def _generate_session_id(self) -> str:
-        return f"{int(time.time())}_{self.client_id}"
+        cand = f"{int(time.time())}_{self.client_id}"
+        if hasattr(self, "session_id") and self.session_id == cand:
+            cand = f"{int(time.time() * 1000)}_{self.client_id}"
+        return cand
 
     def _get_context_size_info(
         self,
@@ -521,29 +555,48 @@ class CecioEngine:
             reply_callback: Optional async callback for streaming response tokens.
             gate_callback: Optional approval gate callback for dangerous operations.
         """
-        async with self._turn_lock:
-            self._current_task = asyncio.current_task()
-            self._abort_requested = False
-            try:
-                if raw_text.startswith("/"):
-                    handled = await self._router.route(raw_text, dispatcher, memory_mgr, reply_callback)
-                    if handled:
-                        return
-                        
-                await self._executor.process_input(
-                    raw_text,
-                    dispatcher,
-                    memory_mgr,
-                    reply_callback=reply_callback,
-                    gate_callback=gate_callback,
-                )
-            finally:
-                self._current_task = None
+        target_agent = self.current_agent or self.fixed_agent or "default"
+        async with AgentConcurrencyQueue.acquire(target_agent):
+            async with self._turn_lock:
+                self._current_task = asyncio.current_task()
                 self._abort_requested = False
+                try:
+                    if raw_text.startswith("/"):
+                        handled = await self._router.route(raw_text, dispatcher, memory_mgr, reply_callback)
+                        if handled:
+                            return
+                            
+                    await self._executor.process_input(
+                        raw_text,
+                        dispatcher,
+                        memory_mgr,
+                        reply_callback=reply_callback,
+                        gate_callback=gate_callback,
+                    )
+                finally:
+                    self._current_task = None
+                    self._abort_requested = False
 
     async def _auto_roll_session(self, dispatcher, memory_mgr) -> None:
         try:
             logger.info(f"Rolling session {self.session_id}")
+
+            is_ephemeral = self.agent_config.get("ephemeral", False)
+            if isinstance(is_ephemeral, str):
+                is_ephemeral = is_ephemeral.lower() in ("true", "1", "yes", "on")
+            else:
+                is_ephemeral = bool(is_ephemeral)
+
+            if is_ephemeral:
+                logger.info("Agent '%s' is ephemeral: auto-rolling session without summarization or memory update.", self.current_agent)
+                self.context_window = []
+                self.session_id = self._generate_session_id()
+                self._update_session_writer(self.current_agent, self.session_id)
+                self.exact_context_tokens = 0 
+                self.estimated_context_tokens = 0
+                logger.info(f"New session started: {self.session_id}")
+                self._print(f"✅ Session rolled (ephemeral agent). New ID: {self.session_id}")
+                return
 
             # Check if session has <= 1 message or no assistant response
             has_assistant = any(m.get("role") == "assistant" for m in self.context_window)
@@ -624,6 +677,19 @@ class CecioEngine:
 
     def _update_session_writer(self, agent: str, session_id: str) -> None:
         self._session_writer = SessionWriter(agent, session_id, base_dir=self._sessions_dir, parent_agent=self.parent_agent, parent_session_id=self.parent_session_id)
+
+
+    def initialize_session(self) -> None:
+        """Initialize session state (explicit alias for _init_session_state)."""
+        self._init_session_state()
+
+    async def summarize_past_sessions(self, dispatcher: Any, memory_mgr: Any) -> int:
+        """Summarize past sessions on startup (explicit alias for startup_tasks)."""
+        return await self.startup_tasks(dispatcher, memory_mgr)
+
+    async def roll_session(self, dispatcher: Any, memory_mgr: Any) -> None:
+        """Roll current session into a new one (explicit alias for _auto_roll_session)."""
+        await self._auto_roll_session(dispatcher, memory_mgr)
 
     async def close(self) -> None:
         """Close engine resources including persistent HTTP client."""

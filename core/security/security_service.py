@@ -7,6 +7,8 @@ and pre-edit atomic backup lifecycle management.
 
 from __future__ import annotations
 
+import threading
+
 import fnmatch
 import logging
 import re
@@ -64,6 +66,73 @@ class PathAuthResult:
 
 class SecurityService:
     """Centralized security service for authorization, sandboxing, and backup lifecycle."""
+
+    _scoped_files_registry: Dict[str, List[Path]] = {}
+    _registry_lock = threading.Lock()
+
+    @classmethod
+    def register_scoped_files(cls, agent_name: str, files: List[Union[str, Path]]) -> None:
+        """Register authorized scoped context files for an agent."""
+        if not agent_name:
+            return
+        resolved: List[Path] = []
+        for f in files:
+            p = Path(f)
+            if not p.is_absolute():
+                p = (Paths.root / p).resolve()
+            else:
+                p = p.resolve()
+            if p not in resolved:
+                resolved.append(p)
+        with cls._registry_lock:
+            cls._scoped_files_registry[agent_name] = resolved
+
+    @classmethod
+    def unregister_scoped_files(cls, agent_name: str) -> None:
+        """Unregister authorized scoped context files for an agent."""
+        if not agent_name:
+            return
+        with cls._registry_lock:
+            cls._scoped_files_registry.pop(agent_name, None)
+
+    @classmethod
+    def get_scoped_files(cls, agent_name: str) -> List[Path]:
+        """Get all authorized scoped context files for an agent."""
+        if not agent_name:
+            return []
+        with cls._registry_lock:
+            scoped = list(cls._scoped_files_registry.get(agent_name, []))
+
+        # Check lookup without sub_ prefix
+        lookup_agent = agent_name
+        if str(agent_name).startswith("sub_"):
+            parts = str(agent_name).split("_")
+            if len(parts) >= 3:
+                lookup_agent = "_".join(parts[1:-1])
+            elif len(parts) == 2:
+                lookup_agent = parts[1]
+            if lookup_agent != agent_name:
+                with cls._registry_lock:
+                    for sf in cls._scoped_files_registry.get(lookup_agent, []):
+                        if sf not in scoped:
+                            scoped.append(sf)
+
+        try:
+            from core.config import get_store
+            store = get_store()
+            cfg_scoped = store.get_default(f"agents.{lookup_agent}.scoped_files", default=[])
+            if isinstance(cfg_scoped, list):
+                for item in cfg_scoped:
+                    p = Path(item)
+                    if not p.is_absolute():
+                        p = (Paths.root / p).resolve()
+                    else:
+                        p = p.resolve()
+                    if p not in scoped:
+                        scoped.append(p)
+        except Exception:
+            pass
+        return scoped
 
     @classmethod
     def resolve_and_authorize(
@@ -148,6 +217,7 @@ class SecurityService:
         guard_safe, guard_resolved, guard_err = SecurityGuard.check_safety(
             raw_str,
             agent_name=agent_name if not allow_escalation else None,
+            operation=op,
         )
         if guard_safe and guard_resolved:
             return PathAuthResult(
@@ -203,6 +273,27 @@ class SecurityService:
                 error_message=None,
                 error_type=None,
             )
+
+        # Check scoped context files (read-only authorization for specific files outside regular sandbox)
+        if op in ("read", "list"):
+            scoped_files = cls.get_scoped_files(agent_name)
+            root_candidate = (Paths.root / raw_path).resolve()
+            if any(resolved == sf or resolved.resolve() == sf.resolve() for sf in scoped_files):
+                return PathAuthResult(
+                    is_authorized=True,
+                    resolved_path=resolved,
+                    escalation_eligible=False,
+                    error_message=None,
+                    error_type=None,
+                )
+            if any(root_candidate == sf or root_candidate.resolve() == sf.resolve() for sf in scoped_files):
+                return PathAuthResult(
+                    is_authorized=True,
+                    resolved_path=root_candidate,
+                    escalation_eligible=False,
+                    error_message=None,
+                    error_type=None,
+                )
 
         # Fuori sandbox ma dentro Paths.root e non viola pattern vietati -> escalation eligible!
         return PathAuthResult(

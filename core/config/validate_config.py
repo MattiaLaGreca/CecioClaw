@@ -141,6 +141,27 @@ def validate_config(config_path: str | Path, template_path: Optional[str | Path]
     else:
         agents_dict = agents_cfg
 
+    # 3b. Sezione 'subagents' (opzionale)
+    if "subagents" in data:
+        sub_cfg = data.get("subagents")
+        if not isinstance(sub_cfg, dict):
+            errors.append("La sezione 'subagents' deve essere un dizionario.")
+        else:
+            if "default_timeout" in sub_cfg:
+                try:
+                    to_val = float(sub_cfg["default_timeout"])
+                    if to_val <= 0:
+                        errors.append("Il campo 'subagents.default_timeout' deve essere un numero positivo.")
+                except (ValueError, TypeError):
+                    errors.append("Il campo 'subagents.default_timeout' deve essere un valore numerico.")
+            if "max_depth" in sub_cfg:
+                try:
+                    md_val = int(sub_cfg["max_depth"])
+                    if md_val < 1:
+                        errors.append("Il campo 'subagents.max_depth' deve essere un intero >= 1.")
+                except (ValueError, TypeError):
+                    errors.append("Il campo 'subagents.max_depth' deve essere un intero.")
+
     # 4. Coerenza relazionale
     # A. default_agent deve esistere in agents
     if default_agent and agents_dict:
@@ -174,44 +195,46 @@ def validate_config(config_path: str | Path, template_path: Optional[str | Path]
             # model dell'agente (se specificato)
             ag_model = agent_data.get("model")
             if ag_model and isinstance(ag_model, str) and ag_model.strip():
-                ag_parts = ag_model.strip().split("/")
-                if len(ag_parts) != 2 or not ag_parts[0].strip() or not ag_parts[1].strip():
-                    errors.append(
-                        f"L'agente '{agent_name}' specifica un modello non valido '{ag_model}' (formato atteso: 'provider/modello')."
-                    )
-                else:
-                    p_name, m_name = ag_parts[0].strip(), ag_parts[1].strip()
-                    if p_name not in providers_dict:
+                if not (ag_model.strip().startswith("<") and ag_model.strip().endswith(">")):
+                    ag_parts = ag_model.strip().split("/")
+                    if len(ag_parts) != 2 or not ag_parts[0].strip() or not ag_parts[1].strip():
                         errors.append(
-                            f"L'agente '{agent_name}' utilizza il modello '{ag_model}', ma il provider '{p_name}' non esiste in 'providers'."
+                            f"L'agente '{agent_name}' specifica un modello non valido '{ag_model}' (formato atteso: 'provider/modello')."
                         )
                     else:
-                        prov_models = providers_dict[p_name].get("models") if isinstance(providers_dict[p_name], dict) else None
-                        if isinstance(prov_models, dict) and m_name not in prov_models:
+                        p_name, m_name = ag_parts[0].strip(), ag_parts[1].strip()
+                        if p_name not in providers_dict:
                             errors.append(
-                                f"L'agente '{agent_name}' utilizza il modello '{ag_model}', ma il modello '{m_name}' non esiste nel provider '{p_name}'."
+                                f"L'agente '{agent_name}' utilizza il modello '{ag_model}', ma il provider '{p_name}' non esiste in 'providers'."
                             )
+                        else:
+                            prov_models = providers_dict[p_name].get("models") if isinstance(providers_dict[p_name], dict) else None
+                            if isinstance(prov_models, dict) and m_name not in prov_models:
+                                errors.append(
+                                    f"L'agente '{agent_name}' utilizza il modello '{ag_model}', ma il modello '{m_name}' non esiste nel provider '{p_name}'."
+                                )
 
             # fallback_model dell'agente (se specificato)
             ag_fb = agent_data.get("fallback_model")
             if ag_fb and isinstance(ag_fb, str) and ag_fb.strip():
-                fb_parts = ag_fb.strip().split("/")
-                if len(fb_parts) != 2 or not fb_parts[0].strip() or not fb_parts[1].strip():
-                    errors.append(
-                        f"L'agente '{agent_name}' specifica un fallback_model non valido '{ag_fb}' (formato atteso: 'provider/modello')."
-                    )
-                else:
-                    p_name, m_name = fb_parts[0].strip(), fb_parts[1].strip()
-                    if p_name not in providers_dict:
+                if not (ag_fb.strip().startswith("<") and ag_fb.strip().endswith(">")):
+                    fb_parts = ag_fb.strip().split("/")
+                    if len(fb_parts) != 2 or not fb_parts[0].strip() or not fb_parts[1].strip():
                         errors.append(
-                            f"L'agente '{agent_name}' definisce fallback_model='{ag_fb}', ma il provider '{p_name}' non esiste in 'providers'."
+                            f"L'agente '{agent_name}' specifica un fallback_model non valido '{ag_fb}' (formato atteso: 'provider/modello')."
                         )
                     else:
-                        prov_models = providers_dict[p_name].get("models") if isinstance(providers_dict[p_name], dict) else None
-                        if isinstance(prov_models, dict) and m_name not in prov_models:
+                        p_name, m_name = fb_parts[0].strip(), fb_parts[1].strip()
+                        if p_name not in providers_dict:
                             errors.append(
-                                f"L'agente '{agent_name}' definisce fallback_model='{ag_fb}', ma il modello '{m_name}' non esiste nel provider '{p_name}'."
+                                f"L'agente '{agent_name}' definisce fallback_model='{ag_fb}', ma il provider '{p_name}' non esiste in 'providers'."
                             )
+                        else:
+                            prov_models = providers_dict[p_name].get("models") if isinstance(providers_dict[p_name], dict) else None
+                            if isinstance(prov_models, dict) and m_name not in prov_models:
+                                errors.append(
+                                    f"L'agente '{agent_name}' definisce fallback_model='{ag_fb}', ma il modello '{m_name}' non esiste nel provider '{p_name}'."
+                                )
 
     return errors
 

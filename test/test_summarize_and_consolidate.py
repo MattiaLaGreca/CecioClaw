@@ -12,7 +12,7 @@ from core.config import ConfigStore
 from core.dispatcher import ToolDispatcher
 from core.dispatcher.base_tool import BaseTool
 from core.memory import MemoryManager
-from tools.summarize_session.tool import SummarizeSessionTool
+from core.system_tools.summarize_session.tool import SummarizeSessionTool
 from tools.finanza.lib import write_transactions_csv
 
 
@@ -30,6 +30,8 @@ def temp_workspace(tmp_path):
 
     # Ensure tools directory exists in temp_workspace for ToolDispatcher
     shutil.copytree(saved_root / "tools", tmp_path / "tools", dirs_exist_ok=True)
+    if (saved_root / "core" / "system_tools").exists():
+        shutil.copytree(saved_root / "core" / "system_tools", tmp_path / "core" / "system_tools", dirs_exist_ok=True)
     
     config_data = {
         "global": {
@@ -354,3 +356,31 @@ async def test_command_router_consolidate(temp_workspace):
     routed_alias = await engine._router.route("/promuovi_memoria", dispatcher, mem_mgr, reply_callback=callback)
     assert routed_alias is True
     assert any("Memoria consolidata" in m for m in captured)
+
+
+@pytest.mark.asyncio
+async def test_summarize_discards_single_unanswered_session(temp_workspace):
+    """Verify single-message session without assistant response is discarded and deleted."""
+    tmp_path, store = temp_workspace
+
+    sess_id = "test_single_unanswered"
+    sess_dir = tmp_path / "sessions" / "BradiBot"
+    sess_file = sess_dir / f"{sess_id}.jsonl"
+
+    # Only 1 user message, no assistant response
+    events = [{"role": "user", "content": "mostrami le ultime transazioni"}]
+    with open(sess_file, "w", encoding="utf-8") as f:
+        for e in events:
+            f.write(json.dumps(e) + "\n")
+
+    tool = SummarizeSessionTool()
+    result = await tool.execute(
+        {"session_id": sess_id, "mode": "auto"},
+        agent_name="BradiBot"
+    )
+
+    # Must be marked failed/discarded and session file deleted
+    assert result.success is False
+    assert "eliminata a priori" in result.output
+    assert not sess_file.exists()
+

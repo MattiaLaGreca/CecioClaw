@@ -10,7 +10,7 @@ import pytest
 from core.scheduler import BackgroundScheduler, TimerEntry
 from core.dispatcher import ToolDispatcher
 from core.engine.commands import CommandRouter
-from tools.timer.tool import TimerTool
+from core.system_tools.timer.tool import TimerTool
 
 
 # -----------------------------------------------------------------------------

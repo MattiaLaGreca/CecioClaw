@@ -5,6 +5,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+inference_monitor/.cache/
 
 # ==============================================================================
 # 2. File di Configurazione Personali & Segreti
@@ -19,6 +20,8 @@ __pycache__/
 # ==============================================================================
 main_workspace/Contabilità/
 main_workspace/data/
+main_workspace/ResearchResults/*.md
+!main_workspace/ResearchResults/.gitkeep
 
 # ==============================================================================
 # 4. Log e Sessioni di Runtime

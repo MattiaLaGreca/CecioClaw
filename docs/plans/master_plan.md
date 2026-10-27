@@ -216,6 +216,28 @@ Per garantire massima pulizia e zero regressioni:
 
 ---
 
+### Milestone 10: Efficienza KV-Cache su Sessioni Lunghe & Skill-Tuning dei Tool
+*Obiettivo: Garantire zero-thrashing della cache su conversazioni da 100k+ token e massimizzare l'affidabilità dei tool tramite tuning descrittivo.*
+
+- [ ] **M10.1 — KV-Cache Zero-Thrashing & System Prompt Freezing**
+  - **Congelamento System Prompt**: Durante una sessione attiva (anche da 100.000+ token), il System Prompt generato al turno 1 rimane rigidamente immutabile.
+  - **Notifiche Append-Only in Chat**:
+    * Se scatta un nuovo giorno durante la sessione, non si rigenera il System Prompt (per non invalidare la cache): si inietta una direttiva append-only in chat (`{"role": "system", "content": "📅 Cambio giorno: oggi è YYYY-MM-DD (Giorno)"}`).
+    * Se l'agente o l'utente aggiornano `blackboard.md`, l'aggiornamento viene notificato in-chat come evento di sistema in avanti, preservando al 100% la cache prefill esistente.
+- [ ] **M10.2 — Skill-Tuning dei Tool Critici (`finanza`, `delega`, `cerca_memoria`, `web_search`)**
+  - Ottimizzazione ad alta densità delle definizioni di Function Calling (`tools/*/tool.json` o schemi `BaseTool`):
+    * **`finanza`**: Enforzamento `enum` per tipi (`income`, `expense`, `invested`), categorie per ciascun tipo, regola fissa su ripetizioni e divieto esplicito di `balance` a vuoto.
+    * **`delega`**: Criteri di routing mirati (`TalpaBot` per ricerca/web, `RiccBot` per contabilità, `general_worker` per file) e gestione chiara di `file_contesto`.
+    * **`cerca_memoria`**: Specifiche stringenti per query concise e keyword mirate.
+    * **`web_search`**: Indicazioni su quando impostare `fetch_content: false` vs `true`.
+  - Rimozione di ambiguità e allucinazioni senza appesantire `instructions.md`.
+- [ ] **M10.3 — Reflex Layer / Laya Integration (Architettura Discreta)**
+  - Suggerimento riflessivo non forzato con ranking top-K (3-5 scelte plausibili e probabilità).
+  - Nessuna rigenerazione a ogni step nei passaggi intermedi delle catene di tool (l'agente si arrangia dopo il primo tool fino al nuovo messaggio utente).
+  - Trasparenza totale nei log di contesto e debug separato.
+
+---
+
 ## 💡 Backlog Tecnico & Idee Future
 Idee e miglioramenti tracciati per le evoluzioni successive:
 1. **Comando di Sistema `/diagnostica`:** Stato di raggiungibilità provider (LM Studio, Gemini), saturazione token sessione attiva, prossimi job scheduler su CLI e Telegram.

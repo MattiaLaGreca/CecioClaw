@@ -233,8 +233,15 @@ class MemoryManager:
             summary: Summary content.
             max_rolling: Maximum number of closed sessions to retain (default: 3).
         """
-        if not summary or not summary.strip():
+        if hasattr(summary, "success") and not summary.success:
+            raise ValidationError(f"Cannot append failed summary to memory: {getattr(summary, 'error', summary)}")
+
+        summary_clean = str(summary.output if hasattr(summary, "output") else summary).strip()
+        if not summary_clean:
             raise ValidationError("Cannot append empty summary to memory")
+
+        if summary_clean.startswith("❌"):
+            raise ValidationError(f"Cannot append failed summary to memory: {summary_clean}")
 
         agent_path = self._agent_path(agent_name)
         mem_path = agent_path / "memory.md"
@@ -244,7 +251,6 @@ class MemoryManager:
 
         current = mem_path.read_text(encoding="utf-8")
 
-        summary_clean = str(summary.output if hasattr(summary, "output") else summary).strip()
         if not summary_clean.startswith(f"### Session {session_id}") and not summary_clean.startswith(f"### {session_id}"):
             new_block = f"### Session {session_id}\n{summary_clean}"
         else:
@@ -432,3 +438,78 @@ class MemoryManager:
         """Append session summary to agent memory asynchronously, serialized by agent lock."""
         async with self.get_agent_lock(agent_name):
             await asyncio.to_thread(self.append_session_summary, agent_name, session_id, summary, max_rolling)
+
+    def get_memory_status(self, agent_name: str) -> Dict[str, Any]:
+        """Inspect and return comprehensive status of agent's memory and sessions.
+
+        Args:
+            agent_name: Name of the agent.
+
+        Returns:
+            Dictionary with breakdown of memory.md, sections, rolling buffer, and disk archives.
+        """
+        agent_path = self._agent_path(agent_name)
+        mem_path = agent_path / "memory.md"
+        exists = mem_path.exists()
+        content = mem_path.read_text(encoding="utf-8") if exists else ""
+        char_count = len(content)
+        est_tokens = max(1, char_count // 4) if char_count > 0 else 0
+
+        def _extract_bullet_items(section_name: str) -> List[str]:
+            pattern = rf"^## {re.escape(section_name)}\s*$([\s\S]*?)(?=^## |\Z)"
+            m = re.search(pattern, content, re.MULTILINE)
+            if not m:
+                return []
+            body = m.group(1).strip()
+            items: List[str] = []
+            for line in body.splitlines():
+                s = line.strip()
+                if s.startswith(("-", "*")) and len(s) > 2:
+                    items.append(s.lstrip("-* ").strip())
+            return items
+
+        general_items = _extract_bullet_items("Generale")
+        lessons_items = _extract_bullet_items("Lezioni Apprese")
+        closed_sessions = self.get_closed_sessions(agent_name)
+
+        # Inspect sessions directory: sessions/<agent_name>/
+        sess_dir = (Paths.sessions / agent_name).resolve()
+        summaries_count = 0
+        summarized_logs_count = 0
+        pending_sessions: List[str] = []
+
+        if sess_dir.exists():
+            for p in sess_dir.iterdir():
+                if not p.is_file():
+                    continue
+                if p.name.endswith(".summary.md"):
+                    summaries_count += 1
+                elif p.name.endswith(".jsonl.summarized"):
+                    summarized_logs_count += 1
+                elif p.name.endswith(".jsonl"):
+                    if not p.stem.startswith(("test_", "tmp_")):
+                        pending_sessions.append(p.stem)
+
+        return {
+            "agent_name": agent_name,
+            "memory_path": str(mem_path),
+            "exists": exists,
+            "char_count": char_count,
+            "estimated_tokens": est_tokens,
+            "general_count": len(general_items),
+            "general_items": general_items,
+            "lessons_count": len(lessons_items),
+            "lessons_items": lessons_items,
+            "closed_sessions_count": len(closed_sessions),
+            "closed_sessions": closed_sessions,
+            "archived_summaries_count": summaries_count,
+            "archived_logs_count": summarized_logs_count,
+            "pending_sessions_count": len(pending_sessions),
+            "pending_sessions": sorted(pending_sessions, reverse=True),
+        }
+
+    async def get_memory_status_async(self, agent_name: str) -> Dict[str, Any]:
+        """Inspect and return comprehensive status of agent's memory asynchronously."""
+        async with self.get_agent_lock(agent_name):
+            return await asyncio.to_thread(self.get_memory_status, agent_name)
+

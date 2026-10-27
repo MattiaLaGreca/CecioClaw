@@ -22,9 +22,9 @@ from core.common import Paths
 from core.dispatcher.base_tool import BaseTool
 from core.dispatcher.dispatcher import ToolDispatcher
 from core.dispatcher.tool_loader import load_all_tools
-from tools.read_file.tool import ReadFileTool
-from tools.write_file.tool import WriteFileTool
-from tools.list_directory.tool import ListDirectoryTool
+from core.system_tools.read_file.tool import ReadFileTool
+from core.system_tools.write_file.tool import WriteFileTool
+from core.system_tools.list_directory.tool import ListDirectoryTool
 
 
 # ---------------------------------------------------------------------------

@@ -350,7 +350,7 @@ class Paths:
     routines_template = ROOT / "routines_template.yaml"
     heartbeat = ROOT / "heartbeat.yaml"
     heartbeat_template = ROOT / "heartbeat_template.yaml"
-    timers = ROOT / "timers.json"
+    timers = ROOT / "sessions" / "timers.json"
     requirements = ROOT / "requirements.txt"
 
     @staticmethod

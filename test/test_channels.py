@@ -9,6 +9,8 @@ Covers:
 
 import asyncio
 import json
+import os
+import sys
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -501,6 +503,49 @@ async def test_telegram_channel_authorization_and_handlers():
     assert "annullato" in query_update.callback_query.edit_message_text.call_args[0][0]
 
 
+@pytest.mark.asyncio
+async def test_telegram_channel_restart_confirm_callback(tmp_path, monkeypatch):
+    """Verify restart_confirm callback saves notify file, invokes restart_callback, and does not deadlock during channel stop."""
+    monkeypatch.setattr(Paths, "logs", tmp_path)
+    mock_store = MagicMock(spec=ConfigStore)
+    mock_store.get_dict.return_value = {
+        "telegram_allowed_users": ["99999"],
+        "telegram_allowed_chats": ["-100123"],
+    }
+    tg = TelegramChannel(config_store=mock_store)
+    bound_engines = {}
+    _, btn_handler = tg._create_handlers("BradiBot", bound_engines)
+
+    restart_called = False
+
+    async def mock_restart():
+        nonlocal restart_called
+        restart_called = True
+
+    monkeypatch.setattr(CommandRouter, "restart_callback", mock_restart)
+
+    query_update = MagicMock()
+    query_update.callback_query.data = "restart_confirm_-100123"
+    query_update.callback_query.answer = AsyncMock()
+    query_update.callback_query.edit_message_text = AsyncMock()
+    context = MagicMock()
+
+    await btn_handler(query_update, context)
+
+    # Allow event loop to run scheduled task
+    await asyncio.sleep(0.01)
+
+    assert restart_called
+    notify_file = tmp_path / "restart_notify.json"
+    assert notify_file.exists()
+    content = json.loads(notify_file.read_text(encoding="utf-8"))
+    assert content["chat_id"] == "-100123"
+    assert content["agent_name"] == "BradiBot"
+
+    # Verify that stopping tg channel executes cleanly without error
+    await tg.stop()
+
+
 # =====================================================================
 # 4. main.py Orchestrator Tests
 # =====================================================================
@@ -576,4 +621,57 @@ async def test_main_orchestrator_keyboard_interrupt():
         assert exit_code == 0
         mock_chan_mgr.stop_all.assert_called_once()
         mock_store.stop_watching.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_main_orchestrator_restart_flow(monkeypatch):
+    """Verify main() properly detects restart_requested and invokes os.execv with [sys.executable] + sys.argv."""
+    import inspect
+    root_main = _load_root_main()
+
+    execv_called_with = None
+
+    def mock_execv(executable, args):
+        nonlocal execv_called_with
+        execv_called_with = (executable, args)
+
+    monkeypatch.setattr(root_main.os, "execv", mock_execv)
+
+    with patch.object(root_main, "check_dependencies", return_value=True), \
+         patch.object(root_main, "get_store") as mock_get_store, \
+         patch.object(root_main, "ToolDispatcher") as mock_dispatcher_cls, \
+         patch.object(root_main, "MemoryManager"), \
+         patch.object(root_main, "BackgroundScheduler") as mock_sched_cls, \
+         patch.object(root_main, "ChannelManager") as mock_chan_mgr_cls:
+
+        mock_store = MagicMock()
+        mock_store.get_default.return_value = "INFO"
+        mock_get_store.return_value = mock_store
+
+        mock_disp = MagicMock()
+        mock_disp.load_tools = AsyncMock()
+        mock_dispatcher_cls.return_value = mock_disp
+
+        mock_sched = MagicMock()
+        mock_sched.start = AsyncMock()
+        mock_sched.stop = AsyncMock()
+        mock_sched_cls.return_value = mock_sched
+
+        mock_chan_mgr = MagicMock()
+
+        async def mock_start_all():
+            if CommandRouter.restart_callback:
+                res = CommandRouter.restart_callback()
+                if inspect.isawaitable(res):
+                    await res
+
+        mock_chan_mgr.start_all = AsyncMock(side_effect=mock_start_all)
+        mock_chan_mgr.stop_all = AsyncMock()
+        mock_chan_mgr_cls.return_value = mock_chan_mgr
+
+        await root_main.main()
+
+        assert execv_called_with is not None
+        assert execv_called_with[0] == sys.executable
+        assert execv_called_with[1][0] == sys.executable
 

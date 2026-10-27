@@ -78,14 +78,32 @@ async def main() -> int:
     ))
     config.start_watching(poll_interval=2)
 
+    restart_requested = False
+
     async def do_restart():
+        nonlocal restart_requested
         logger.info("Restarting application...")
         print("🔄 Restarting CecioClaw...")
-        await scheduler.stop()
-        await channel_mgr.stop_all()
-        config.stop_watching()
-        await asyncio.sleep(0.5)
-        os.execv(sys.executable, ["python"] + sys.argv)
+        restart_requested = True
+        try:
+            await scheduler.stop()
+        except Exception as e:
+            logger.error("Error stopping scheduler during restart: %s", e)
+        try:
+            await channel_mgr.stop_all()
+        except Exception as e:
+            logger.error("Error stopping channels during restart: %s", e)
+        try:
+            config.stop_watching()
+        except Exception as e:
+            logger.error("Error stopping config watcher during restart: %s", e)
+
+        # Allow brief moment for any pending events / socket cleanup
+        await asyncio.sleep(0.2)
+        if restart_requested:
+            logger.info("Spawning new process for restart via do_restart...")
+            args = [sys.executable] + sys.argv
+            os.execv(sys.executable, args)
 
     CommandRouter.restart_callback = do_restart
 
@@ -96,6 +114,16 @@ async def main() -> int:
         config.stop_watching()
 
     setup_graceful_shutdown(loop, handle_shutdown)
+
+    # Pre-warm Laya Reflex Layer if enabled before signaling system ready
+    try:
+        from core.engine.reflex_layer import ReflexLayer
+        reflex_inst = ReflexLayer.get_instance()
+        if reflex_inst.is_enabled():
+            logger.info("Pre-warming Laya Reflex Model before starting channels...")
+            await reflex_inst.warmup()
+    except Exception as e:
+        logger.warning("Could not pre-warm Laya Reflex Layer: %s", e)
 
     try:
         await scheduler.start()
@@ -111,6 +139,12 @@ async def main() -> int:
         await scheduler.stop()
         await channel_mgr.stop_all()
         config.stop_watching()
+
+    if restart_requested:
+        logger.info("Spawning new process for restart via main exit...")
+        args = [sys.executable] + sys.argv
+        os.execv(sys.executable, args)
+
     return 0
 
 

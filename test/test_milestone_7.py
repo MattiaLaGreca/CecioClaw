@@ -12,7 +12,7 @@ from core.engine.llm_client import LLMClient
 from core.engine.executor import EngineExecutor
 from core.security.security_guard import SecurityEscalationRequired, SecurityGuard
 from tools.chiedi_oracolo.tool import ChiediOracoloTool, ORACLE_SYSTEM_PROMPT
-from tools.write_file.tool import WriteFileTool
+from core.system_tools.write_file.tool import WriteFileTool
 
 
 # ─────────────────────────────────────────────────────────────────────────────

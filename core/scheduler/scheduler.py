@@ -486,12 +486,12 @@ class BackgroundScheduler:
         # Storage paths
         if storage_path:
             self.storage_path = Path(storage_path)
-        elif (Paths.root / "timers.json").exists():
-            self.storage_path = Paths.root / "timers.json"
         elif (Paths.sessions / "timers.json").exists():
             self.storage_path = Paths.sessions / "timers.json"
-        else:
+        elif (Paths.root / "timers.json").exists():
             self.storage_path = Paths.root / "timers.json"
+        else:
+            self.storage_path = Paths.timers
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
 
         if routines_path:

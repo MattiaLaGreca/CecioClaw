@@ -39,6 +39,7 @@ class TelegramChannel(BaseChannel):
             debug_chat_id: Optional Telegram chat ID for system and debug notifications.
         """
         self._config_store = config_store
+        self._config = config_store
         self._dispatcher = dispatcher
         self._memory_mgr = memory_mgr
         self._debug_chat_id = str(debug_chat_id) if debug_chat_id is not None else None
@@ -621,7 +622,7 @@ class TelegramChannel(BaseChannel):
                             logger.debug("Failed to send with HTML, retrying plain text: %s", e)
                             await message.reply_text(text_chunk, reply_markup=markup)
 
-                    show_tg_telemetry = self._config.get_default("channels.telegram.show_telemetry", False)
+                    show_tg_telemetry = self._config_store.get_default("channels.telegram.show_telemetry", False) if self._config_store else False
                     if show_tg_telemetry and getattr(tg_eng, "last_generation_metrics", None):
                         if not clean_text.startswith("🔧") and not clean_text.startswith("❌"):
                             clean_text += f"\n\n{tg_eng.last_generation_metrics.format_telegram()}"

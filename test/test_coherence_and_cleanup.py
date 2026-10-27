@@ -156,7 +156,7 @@ async def test_engine_sessions_dir_isolation_and_startup_filtering(tmp_path):
     (agent_dir / "test_dummy.jsonl").write_text("{}", encoding="utf-8")
     (agent_dir / "tmp_dummy.jsonl").write_text("{}", encoding="utf-8")
     normal_sess = agent_dir / "old_prod_sess.jsonl"
-    normal_sess.write_text("{}", encoding="utf-8")
+    normal_sess.write_text('{"role": "user", "content": "hi"}\n{"role": "assistant", "content": "ok"}\n', encoding="utf-8")
 
     # Enable summarize_sessions_on_startup
     engine.agent_config["summarize_sessions_on_startup"] = True

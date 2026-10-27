@@ -85,7 +85,12 @@ class LoggerManager:
         """Get the directory of the current run."""
         if cls._current_run_dir:
             return cls._current_run_dir
-        return fallback_dir or (Path(__file__).parent.parent.parent / "logs")
+        base = fallback_dir or (Path(__file__).parent.parent.parent / "logs")
+        if base.exists():
+            runs = [d for d in base.iterdir() if d.is_dir() and d.name.startswith("run_")]
+            if runs:
+                return max(runs, key=lambda d: d.name)
+        return base
 
     @classmethod
     def get_api_debug_log_path(cls, fallback_dir: Optional[Path] = None) -> Path:

@@ -222,7 +222,7 @@ async def test_config_store_async_and_sync_callback_dispatching():
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def test_all_9_system_tools_backward_compatible_import_stubs():
-    """Verify all 9 system tools are importable from tools.<name> and tools.<name>.tool with full compatibility."""
+    """Verify all 9 system tools are importable from core.system_tools.<name>.tool with full compatibility."""
     tool_modules = [
         ("cerca_memoria", "CercaMemoriaTool"),
         ("delega", "DelegaTool"),
@@ -236,19 +236,10 @@ def test_all_9_system_tools_backward_compatible_import_stubs():
     ]
 
     for mod_name, class_name in tool_modules:
-        pkg_mod = __import__(f"tools.{mod_name}", fromlist=[class_name])
-        assert hasattr(pkg_mod, class_name), f"Package tools.{mod_name} missing {class_name}"
-
-        sub_mod = __import__(f"tools.{mod_name}.tool", fromlist=[class_name])
-        assert hasattr(sub_mod, class_name), f"Module tools.{mod_name}.tool missing {class_name}"
-
         core_mod = __import__(f"core.system_tools.{mod_name}.tool", fromlist=[class_name])
         tool_cls = getattr(core_mod, class_name)
-        stub_cls = getattr(sub_mod, class_name)
-
-        # Verify stub class is identical or subclasses core class
-        assert issubclass(stub_cls, BaseTool)
-        inst = stub_cls()
+        assert issubclass(tool_cls, BaseTool)
+        inst = tool_cls()
         assert isinstance(inst, BaseTool)
 
 

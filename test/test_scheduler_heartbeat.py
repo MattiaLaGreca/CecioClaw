@@ -31,7 +31,7 @@ from core.scheduler import (
     compute_next_heartbeat,
     is_within_active_hours,
 )
-from tools.heartbeat.tool import HeartbeatTool
+from core.system_tools.heartbeat.tool import HeartbeatTool
 
 
 # =============================================================================

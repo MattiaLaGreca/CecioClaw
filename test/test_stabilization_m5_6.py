@@ -18,10 +18,10 @@ from core.engine.executor import EngineExecutor
 from core.engine.llm_client import LLMClient
 from core.memory.memory_manager import MemoryManager, MEMORY_TEMPLATE
 from tools.finanza.tool import FinanzaTool
-from tools.heartbeat.tool import HeartbeatTool
-from tools.list_directory.tool import ListDirectoryTool
-from tools.read_file.tool import ReadFileTool
-from tools.write_file.tool import WriteFileTool
+from core.system_tools.heartbeat.tool import HeartbeatTool
+from core.system_tools.list_directory.tool import ListDirectoryTool
+from core.system_tools.read_file.tool import ReadFileTool
+from core.system_tools.write_file.tool import WriteFileTool
 
 
 # ==============================================================================
@@ -234,7 +234,7 @@ async def test_write_file_and_read_file_tool_results(tmp_path):
     target_file = tmp_path / "test_standardization.txt"
     w_tool = WriteFileTool()
 
-    with patch("tools.write_file.tool.SecurityGuard.check_safety", return_value=(True, target_file, None)):
+    with patch("core.system_tools.write_file.tool.SecurityGuard.check_safety", return_value=(True, target_file, None)):
         write_res = await w_tool.execute({
             "path": str(target_file),
             "content": "Hello standardization!"
@@ -247,7 +247,7 @@ async def test_write_file_and_read_file_tool_results(tmp_path):
 
     # Read file
     r_tool = ReadFileTool()
-    with patch("tools.read_file.tool.SecurityGuard.check_safety", return_value=(True, target_file, None)):
+    with patch("core.system_tools.read_file.tool.SecurityGuard.check_safety", return_value=(True, target_file, None)):
         read_res = await r_tool.execute({
             "path": str(target_file)
         }, agent_name="test_agent")
@@ -265,7 +265,7 @@ async def test_list_directory_tool_result(tmp_path):
     (test_sub / "file1.txt").write_text("1")
 
     tool = ListDirectoryTool()
-    with patch("tools.list_directory.tool.SecurityGuard.check_safety", return_value=(True, test_sub, None)):
+    with patch("core.system_tools.list_directory.tool.SecurityGuard.check_safety", return_value=(True, test_sub, None)):
         res = await tool.execute({"path": str(test_sub)}, agent_name="test_agent")
         assert isinstance(res, ToolResult)
         assert res.success is True
@@ -322,7 +322,8 @@ async def test_task_tracker_logs_unhandled_exception(caplog):
     task = asyncio.create_task(failing_coro())
     with caplog.at_level(logging.ERROR):
         tracker.track(task)
-        await asyncio.sleep(0.05)  # Let it complete and trigger done callback
+        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(0.02)  # Allow done callback to discard from set
 
     assert not tracker.active_tasks
     assert any("Background failure in test!" in record.message for record in caplog.records)

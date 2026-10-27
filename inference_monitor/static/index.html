@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inference Monitor — PC & LLM Analytics</title>
+<link rel="stylesheet" href="web/tokens.css">
+<link rel="stylesheet" href="web/components.css">
+<link rel="stylesheet" href="web/monitor_app.css">
+<script>
+  try {
+    const t = localStorage.getItem("infmon.theme") || "dark";
+    document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
+</head>
+<body>
+
+<header class="st-header">
+  <div class="brand-wrap">
+    <span class="st-header__brand">Inference Monitor</span>
+    <span class="brand-sub">PC &amp; LLM Analytics</span>
+  </div>
+  <nav class="st-tabs" role="tablist" aria-label="Sezioni">
+    <button class="st-tab" role="tab" id="tab-btn-monitor" aria-controls="view-monitor" aria-selected="true" data-tab="monitor">
+      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-activity"/></svg>Live Monitor</button>
+    <button class="st-tab" role="tab" id="tab-btn-runs" aria-controls="view-runs" aria-selected="false" data-tab="runs">
+      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-link"/></svg>Runs &amp; History</button>
+    <button class="st-tab" role="tab" id="tab-btn-playground" aria-controls="view-playground" aria-selected="false" data-tab="playground">
+      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-chat"/></svg>Playground</button>
+    <button class="st-tab" role="tab" id="tab-btn-system" aria-controls="view-system" aria-selected="false" data-tab="system">
+      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-info"/></svg>System &amp; Models</button>
+  </nav>
+  <span class="st-header__spacer"></span>
+
+  <button type="button" class="st-btn st-btn--secondary" id="btn-unload-vram" title="Svuota memoria video GPU (LM Studio)">
+    <svg class="st-icon st-icon--sm" style="color:var(--st-warn);"><use href="web/sprite.svg#i-stop"/></svg>
+    <span>Free VRAM</span>
+  </button>
+
+  <span class="st-pill" id="pill" data-state="idle" role="status" aria-live="polite">
+    <span class="st-pill__dot"></span><span id="pill-text">Idle</span>
+  </span>
+
+  <button class="st-btn st-btn--icon" id="theme-btn" title="Light / Dark" aria-label="Cambia tema">
+    <svg class="st-icon"><use id="theme-icon" href="web/sprite.svg#i-sun"/></svg>
+  </button>
+</header>
+
+<main>
+  <!-- ============================ VIEW 1: LIVE MONITOR ============================ -->
+  <section class="view view--monitor" id="view-monitor" role="tabpanel" aria-labelledby="tab-btn-monitor">
+    <div class="monitor-container">
+      
+      <!-- Model State Card -->
+      <div class="st-card state-card">
+        <div class="state-card__head">
+          <span class="card-title">Inference Engine State</span>
+          <span class="badges" id="state-badges">
+            <span class="st-badge on" data-s="idle">Idle</span>
+            <span class="st-badge st-badge--reading" data-s="reading">Prefill / Reading</span>
+            <span class="st-badge st-badge--generating" data-s="generating">Generating</span>
+            <span class="st-badge st-badge--error" data-s="error">Error</span>
+          </span>
+          <span class="st-header__spacer"></span>
+          <span class="muted small" id="live-active-model">Detecting model...</span>
+        </div>
+        <div class="state-card__row">
+          <span id="state-label">Waiting for inference requests</span>
+          <span class="muted" id="state-detail"></span>
+        </div>
+        <div class="st-progress" id="state-progress"><div class="st-progress__bar" id="state-bar" style="width:0%"></div></div>
+      </div>
+
+      <!-- CecioClaw Agent Status Card -->
+      <div class="st-card cecio-card" id="cecio-banner">
+        <div class="cecio-head">
+          <div class="cecio-title-wrap">
+            <span class="st-badge" id="cecio-status-badge">CecioClaw Ready</span>
+            <strong id="cecio-agent-name">BradiBot</strong>
+            <span class="muted small" id="cecio-agent-model"></span>
+          </div>
+          <span class="st-header__spacer"></span>
+          <div class="chips-wrap" id="cecio-tools-chips"></div>
+        </div>
+        <div class="cecio-body" id="cecio-live-details" style="margin-top:8px;" hidden>
+          <div class="bar-row">
+            <span class="small muted">Active Turn / Goal:</span>
+            <span class="small muted" id="cecio-turn-count"></span>
+          </div>
+          <div class="cecio-prompt-preview" id="cecio-prompt-preview" style="font-size:12px;color:var(--st-ink-soft);background:var(--st-surface-2);padding:8px 12px;border-radius:6px;margin-top:4px;"></div>
+        </div>
+      </div>
+
+      <!-- Inference Slots Matrix & Continuous Batching Router -->
+      <div class="st-card slots-card" id="slots-panel">
+        <div class="slots-head">
+          <div class="slots-title-wrap">
+            <span class="card-title">Inference Slots &amp; Continuous Batching Router</span>
+            <span class="muted small" id="slots-summary-label">5 Parallel Slots · LCP Dynamic Routing</span>
+          </div>
+          <span class="st-header__spacer"></span>
+          <span class="st-badge" id="slots-active-badge">0 / 5 Busy</span>
+        </div>
+        <div class="slots-grid" id="slots-grid">
+          <!-- Rendered dynamically by monitor_app.js -->
+        </div>
+        <div class="slots-footer muted small">
+          <span>🧠 <strong>Routing Engine:</strong> llama.cpp seleziona lo slot via <strong>Longest Common Prefix (LCP)</strong> per preservare il KV cache tra i turni; fallback su <strong>LRU eviction</strong> in caso di cache miss.</span>
+        </div>
+      </div>
+
+      <!-- 8 Metrics Sparkline Cards -->
+      <div class="metrics-grid" id="metrics-grid">
+        <!-- Rendered by monitor_app.js -->
+      </div>
+
+      <!-- Row: Context Fill & Recent Runs HUD -->
+      <div class="monitor-row">
+        <!-- Context Gauge Card -->
+        <div class="st-card ctx-card">
+          <span class="card-title">Context &amp; Hardware Memory</span>
+          <div class="ctx-gauge">
+            <svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round"
+                      stroke-dasharray="235.6 314.2" transform="rotate(135 60 60)"/>
+              <circle class="st-gauge__fill" id="ctx-fill" cx="60" cy="60" r="50" fill="none" stroke-width="10"
+                      stroke-linecap="round" stroke-dasharray="0 314.2" transform="rotate(135 60 60)"/>
+            </svg>
+            <div class="ctx-gauge__label">
+              <span class="ctx-gauge__pct" id="ctx-pct">0%</span>
+              <span class="muted" id="ctx-sub">–</span>
+            </div>
+          </div>
+          <div class="bar-row"><span>Dedicated VRAM</span><span class="muted" id="vram-text">–</span></div>
+          <div class="st-progress"><div class="st-progress__bar" id="vram-bar" style="width:0%"></div></div>
+          
+          <div class="bar-row"><span>System RAM</span><span class="muted" id="ram-text">–</span></div>
+          <div class="st-progress" id="ram-progress"><div class="st-progress__bar" id="ram-bar" style="width:0%"></div></div>
+          
+          <div class="bar-row"><span>GPU Temperature</span><span class="muted" id="temp-text">–</span></div>
+          <div class="st-progress" data-tone="warn"><div class="st-progress__bar" id="temp-bar" style="width:0%"></div></div>
+        </div>
+
+        <!-- Recent Runs Card -->
+        <div class="st-card runs-card">
+          <div class="req-head">
+            <span class="card-title">Recent Executions (Live Sniffer)</span>
+            <button class="st-btn st-btn--secondary" id="btn-see-all-runs" style="height:30px;padding:0 12px;font-size:12px;">View All</button>
+          </div>
+          <div class="table-wrap">
+            <table class="st-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Agent</th>
+                  <th>Slot / Route</th>
+                  <th class="num">KV Reuse</th>
+                  <th class="num">Prompt Tok</th>
+                  <th class="num">Output Tok</th>
+                  <th class="num">Decode Tok/s</th>
+                  <th class="num">TTFT</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="live-runs-body">
+                <tr><td colspan="9" class="muted">No executions captured yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============================ VIEW 2: RUNS & HISTORY ============================ -->
+  <section class="view view--runs" id="view-runs" role="tabpanel" aria-labelledby="tab-btn-runs" hidden>
+    <div class="runs-container">
+      <div class="runs-header-bar">
+        <div>
+          <h2>Execution History</h2>
+          <p class="muted">All calls captured from CecioClaw and local inference engines.</p>
+        </div>
+        <div class="runs-actions">
+          <input type="text" id="runs-search" class="st-input" placeholder="Filter by agent or model...">
+          <button class="st-btn st-btn--secondary" id="btn-clear-history">Clear History</button>
+        </div>
+      </div>
+
+      <div class="st-card table-card">
+        <div class="table-wrap all-table-wrap">
+          <table class="st-table">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>Source</th>
+                <th>Agent</th>
+                <th>Slot</th>
+                <th class="num">KV Reuse</th>
+                <th>Model</th>
+                <th class="num">Prompt Tok</th>
+                <th class="num">Output Tok</th>
+                <th class="num">Decode Tok/s</th>
+                <th class="num">TTFT</th>
+                <th class="num">Duration</th>
+                <th>Tools</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="all-runs-body">
+              <tr><td colspan="13" class="muted">Loading runs...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ VIEW 3: PLAYGROUND ============================ -->
+  <section class="view view--playground" id="view-playground" role="tabpanel" aria-labelledby="tab-btn-playground" hidden>
+    <div class="chat-scroll" id="play-scroll">
+      <div class="chat" id="play-chat">
+        <div class="chat-empty" id="play-empty">
+          <div class="chat-empty__title">Inference Playground</div>
+          <div class="chat-empty__sub">Direct local testing. Monitored in real-time.</div>
+        </div>
+      </div>
+    </div>
+    <div class="composer-wrap">
+      <form class="st-composer" id="play-composer">
+        <textarea id="play-input" rows="2" placeholder="Send test prompt to active model..."></textarea>
+        <div class="st-composer__bar">
+          <span class="muted small" id="play-model-pill"></span>
+          <span class="spacer"></span>
+          <button type="submit" class="st-btn st-btn--primary st-btn--send" id="play-send-btn">
+            <svg class="st-icon"><use href="web/sprite.svg#i-send"/></svg>
+          </button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============================ VIEW 4: SYSTEM & MODELS ============================ -->
+  <section class="view view--system" id="view-system" role="tabpanel" aria-labelledby="tab-btn-system" hidden>
+    <div class="system-container">
+      <div class="st-card">
+        <span class="card-title">This Machine Hardware</span>
+        <dl class="facts" id="hw-facts"></dl>
+      </div>
+
+      <div class="st-card">
+        <span class="card-title">Inference Backend</span>
+        <dl class="facts" id="engine-facts"></dl>
+      </div>
+
+      <div class="st-card">
+        <span class="card-title">VRAM Management</span>
+        <p class="muted">Eject loaded models from GPU VRAM via LM Studio native unload endpoint.</p>
+        <div style="margin-top:12px;">
+          <button class="st-btn st-btn--primary" id="btn-force-unload" style="background:var(--st-warn);color:#000;">
+            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-stop"/></svg>
+            Unload Models from VRAM
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Run Detail Modal -->
+<div class="modal-overlay" id="detail-modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h3 id="modal-title">Execution Detail</h3>
+        <span class="muted small" id="modal-subtitle"></span>
+      </div>
+      <button class="st-btn st-btn--icon" id="modal-close">
+        <svg class="st-icon"><use href="web/sprite.svg#i-chevron"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="stats-grid" id="modal-stats"></div>
+      
+      <div class="modal-section" id="modal-system-prompt-section" hidden>
+        <div class="section-head-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <label class="modal-label" style="margin:0;">System Prompt (Full Persona &amp; Instructions Context)</label>
+          <button class="st-btn st-btn--secondary" id="modal-copy-sys" style="height:24px;padding:0 8px;font-size:11px;">Copy System Prompt</button>
+        </div>
+        <pre class="code-box" id="modal-system-prompt" style="max-height:220px;"></pre>
+      </div>
+
+      <div class="modal-section" id="modal-tools-section" hidden>
+        <label class="modal-label">Tools Available / Executed</label>
+        <div class="chips-wrap" id="modal-tools"></div>
+      </div>
+
+      <div class="modal-section" id="modal-prompt-section">
+        <label class="modal-label">User Prompt / Input</label>
+        <pre class="code-box" id="modal-prompt"></pre>
+      </div>
+
+      <div class="modal-section" id="modal-thinking-section" hidden>
+        <label class="modal-label">Thinking / Reasoning Block</label>
+        <pre class="code-box thinking-box" id="modal-thinking"></pre>
+      </div>
+
+      <div class="modal-section" id="modal-response-section">
+        <label class="modal-label">Assistant Response</label>
+        <pre class="code-box" id="modal-response"></pre>
+      </div>
+
+      <div class="modal-section" id="modal-exact-request-section" hidden>
+        <div class="section-head-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <label class="modal-label" style="margin:0;">Exact API Request Body (Payload JSON)</label>
+          <button class="st-btn st-btn--secondary" id="modal-copy-req" style="height:24px;padding:0 8px;font-size:11px;">Copy Payload JSON</button>
+        </div>
+        <pre class="code-box" id="modal-exact-request" style="max-height:240px;"></pre>
+      </div>
+
+      <div class="modal-section">
+        <label class="modal-label">Raw Sniffed Event Log</label>
+        <pre class="code-box small" id="modal-raw"></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="st-toasts" id="toasts" aria-live="polite"></div>
+
+<script src="web/monitor_app.js"></script>
+</body>
+</html>

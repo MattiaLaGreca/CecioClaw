@@ -1,0 +1,195 @@
+{
+  "timestamp": "2026-10-07 21:32:54",
+  "model": "sharp-spark-x2.5-4b",
+  "url": "http://localhost:1234/v1",
+  "config": {
+    "steps": [
+      10000,
+      25000,
+      50000,
+      75000,
+      100000
+    ],
+    "cache_ctx": 50000,
+    "switch_ctx": 40000,
+    "gen_tokens": 20
+  },
+  "context_scaling": [
+    {
+      "success": true,
+      "ttft": 12.935526499999924,
+      "total_time": 14.840932000000066,
+      "decode_time": 1.9054055000001426,
+      "prompt_tokens": 12101,
+      "completion_tokens": 20,
+      "prefill_speed": 935.485695151262,
+      "decode_speed": 10.496453379607912,
+      "sample_output": "We need answer directly. Need summarize document in 5 words. Document is repeated identical sentence 3",
+      "target": 10000
+    },
+    {
+      "success": true,
+      "ttft": 31.63616359999969,
+      "total_time": 33.482270499999686,
+      "decode_time": 1.8461068999999952,
+      "prompt_tokens": 30101,
+      "completion_tokens": 20,
+      "prefill_speed": 951.4744069663458,
+      "decode_speed": 10.833608822977723,
+      "sample_output": "We need answer directly. Need summarize document in 5 words. Document is repeated identical sentence: \"",
+      "target": 25000
+    },
+    {
+      "success": true,
+      "ttft": 64.21457740000005,
+      "total_time": 66.11715239999967,
+      "decode_time": 1.902574999999615,
+      "prompt_tokens": 60755,
+      "completion_tokens": 20,
+      "prefill_speed": 946.1247345995919,
+      "decode_speed": 10.512069169417261,
+      "sample_output": "We need answer directly. Need summarize document in 5 words. Document is repeated identical sentence: \"",
+      "target": 50000
+    },
+    {
+      "success": true,
+      "ttft": 107.28012279999984,
+      "total_time": 109.2502058,
+      "decode_time": 1.9700830000001588,
+      "prompt_tokens": 91613,
+      "completion_tokens": 20,
+      "prefill_speed": 853.9606183224851,
+      "decode_speed": 10.1518565461447,
+      "sample_output": "We need answer directly. Need summarize document in 5 words. Document is repeated identical sentence: \"",
+      "target": 75000
+    },
+    {
+      "success": true,
+      "ttft": 185.7430592999999,
+      "total_time": 188.12256100000013,
+      "decode_time": 2.379501700000219,
+      "prompt_tokens": 122435,
+      "completion_tokens": 20,
+      "prefill_speed": 659.1632573589255,
+      "decode_speed": 8.405121122627548,
+      "sample_output": "We need answer directly. Need summarize document in 5 words. Document is repeated identical sentence: \"",
+      "target": 100000
+    }
+  ],
+  "cache_reuse": {
+    "cold": {
+      "success": true,
+      "ttft": 82.78412729999991,
+      "total_time": 84.75875929999984,
+      "decode_time": 1.9746319999999287,
+      "prompt_tokens": 60745,
+      "completion_tokens": 20,
+      "prefill_speed": 733.775930014546,
+      "decode_speed": 10.128469507230067,
+      "sample_output": "We need answer in Italian. User asks: \"DOMANDA 1: Qual è il focus"
+    },
+    "warm": {
+      "success": true,
+      "ttft": 2.7563991000001806,
+      "total_time": 4.713646000000153,
+      "decode_time": 1.9572468999999728,
+      "prompt_tokens": 60749,
+      "completion_tokens": 20,
+      "prefill_speed": 22039.261295650555,
+      "decode_speed": 10.218434884224509,
+      "sample_output": "We need answer in Italian? User asks \"DOMANDA 2: Elenca 3 conc"
+    },
+    "repeat": {
+      "success": true,
+      "ttft": 2.5414912000001095,
+      "total_time": 4.509159400000044,
+      "decode_time": 1.9676681999999346,
+      "prompt_tokens": 60749,
+      "completion_tokens": 20,
+      "prefill_speed": 23902.89606353836,
+      "decode_speed": 10.164315304785973,
+      "sample_output": "We need answer in Italian? User asks \"DOMANDA 2: Elenca 3 conc"
+    },
+    "partial": {
+      "success": true,
+      "ttft": 5.14791009999999,
+      "total_time": 7.284130099999857,
+      "decode_time": 2.1362199999998666,
+      "prompt_tokens": 61862,
+      "completion_tokens": 20,
+      "prefill_speed": 12016.915369209753,
+      "decode_speed": 9.362331595061018,
+      "sample_output": "We need answer in Italian. User asks: \"DOMANDA 3: Riassumi l"
+    },
+    "speedup_warm": 30.033432858106245,
+    "speedup_repeat": 32.57305289902099,
+    "verdict": "VERIFICATO E FUNZIONANTE (Il modello riutilizza la KV cache del prefisso condiviso senza ricalcolo completo)."
+  },
+  "context_switching": [
+    {
+      "success": true,
+      "ttft": 62.332183800000166,
+      "total_time": 64.26773270000012,
+      "decode_time": 1.935548899999958,
+      "prompt_tokens": 48421,
+      "completion_tokens": 20,
+      "prefill_speed": 776.8218125545583,
+      "decode_speed": 10.33298616222015,
+      "sample_output": "We need answer in Italian? User asks \"Domanda A1: Riassumi il contesto",
+      "label": "A1 (Cold A)",
+      "event_type": "Cold Prefill"
+    },
+    {
+      "success": true,
+      "ttft": 71.5534017,
+      "total_time": 73.59918010000001,
+      "decode_time": 2.0457784000000174,
+      "prompt_tokens": 55086,
+      "completion_tokens": 20,
+      "prefill_speed": 769.8585768285004,
+      "decode_speed": 9.776229918157231,
+      "sample_output": "We need answer in Italian? User asks \"Domanda B1: Riassumi il contesto",
+      "label": "B1 (Switch Cold B)",
+      "event_type": "Cold Prefill"
+    },
+    {
+      "success": true,
+      "ttft": 4.208561699999791,
+      "total_time": 6.173070800000005,
+      "decode_time": 1.964509100000214,
+      "prompt_tokens": 48421,
+      "completion_tokens": 20,
+      "prefill_speed": 11505.35585589785,
+      "decode_speed": 10.18066040009579,
+      "sample_output": "We need answer in Italian. User asks: \"Domanda A2: Qual è l'arg",
+      "label": "A2 (Switch Warm A)",
+      "event_type": "Context Switch"
+    },
+    {
+      "success": true,
+      "ttft": 3.90567639999972,
+      "total_time": 5.830664399999478,
+      "decode_time": 1.9249879999997574,
+      "prompt_tokens": 55086,
+      "completion_tokens": 20,
+      "prefill_speed": 14104.087066712425,
+      "decode_speed": 10.38967515641787,
+      "sample_output": "We need answer in Italian. User asks: \"Domanda B2: Qual è l'arg",
+      "label": "B2 (Switch Warm B)",
+      "event_type": "Context Switch"
+    },
+    {
+      "success": true,
+      "ttft": 3.798688900000343,
+      "total_time": 5.934248300000036,
+      "decode_time": 2.1355593999996927,
+      "prompt_tokens": 48417,
+      "completion_tokens": 20,
+      "prefill_speed": 12745.713396007666,
+      "decode_speed": 9.365227677583157,
+      "sample_output": "We need answer user. Need parse. User provided huge repeated blocks all same sentence. Then asks \"",
+      "label": "A3 (Switch Warm A)",
+      "event_type": "Context Switch"
+    }
+  ]
+}

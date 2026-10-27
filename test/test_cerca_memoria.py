@@ -17,7 +17,7 @@ from core.common import Paths
 from core.dispatcher.base_tool import BaseTool
 from core.dispatcher.dispatcher import ToolDispatcher
 from core.dispatcher.tool_loader import load_all_tools
-from tools.cerca_memoria.tool import CercaMemoriaTool
+from core.system_tools.cerca_memoria.tool import CercaMemoriaTool
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,156 @@
+{
+  "timestamp": "2026-10-07 21:31:22",
+  "model": "sharp-spark-x2.5-4b",
+  "url": "http://localhost:1234/v1",
+  "config": {
+    "steps": [
+      2000,
+      5000
+    ],
+    "cache_ctx": 5000,
+    "switch_ctx": 5000,
+    "gen_tokens": 25
+  },
+  "context_scaling": [
+    {
+      "success": true,
+      "ttft": 3.897915000000012,
+      "total_time": 6.1205119000001105,
+      "decode_time": 2.2225969000000987,
+      "prompt_tokens": 2522,
+      "completion_tokens": 25,
+      "prefill_speed": 647.0125695403806,
+      "decode_speed": 11.248103513506607,
+      "sample_output": "We need answer directly. Need think. User asks: \"Unique Run ID 179140148",
+      "target": 2000
+    },
+    {
+      "success": true,
+      "ttft": 6.448399800000061,
+      "total_time": 8.664571799999976,
+      "decode_time": 2.216171999999915,
+      "prompt_tokens": 6088,
+      "completion_tokens": 25,
+      "prefill_speed": 944.1101961450873,
+      "decode_speed": 11.280712868857183,
+      "sample_output": "We need answer directly. Need summarize document in 5 words. Document is repeated identical sentence 166 times? Need",
+      "target": 5000
+    }
+  ],
+  "cache_reuse": {
+    "cold": {
+      "success": true,
+      "ttft": 6.681431500000144,
+      "total_time": 8.911967900000036,
+      "decode_time": 2.2305363999998917,
+      "prompt_tokens": 6079,
+      "completion_tokens": 25,
+      "prefill_speed": 909.8349657554476,
+      "decode_speed": 11.208066364665115,
+      "sample_output": "Got it. First, the main focus of the text is the description of the core functions and operational scope of autonomous multi-agent"
+    },
+    "warm": {
+      "success": true,
+      "ttft": 2.378537999999935,
+      "total_time": 4.5932395999998334,
+      "decode_time": 2.2147015999998985,
+      "prompt_tokens": 6083,
+      "completion_tokens": 25,
+      "prefill_speed": 2557.4533600052496,
+      "decode_speed": 11.288202437746532,
+      "sample_output": "We need answer in Italian? User asks \"DOMANDA 2: Elenca 3 concetti chiave citati"
+    },
+    "repeat": {
+      "success": true,
+      "ttft": 2.2390494999999646,
+      "total_time": 4.459388000000217,
+      "decode_time": 2.2203385000002527,
+      "prompt_tokens": 6083,
+      "completion_tokens": 25,
+      "prefill_speed": 2716.777811298989,
+      "decode_speed": 11.259544434327088,
+      "sample_output": "We need answer in Italian? User asks \"DOMANDA 2: Elenca 3 concetti chiave citati"
+    },
+    "partial": {
+      "success": true,
+      "ttft": 3.208219900000131,
+      "total_time": 5.42371090000006,
+      "decode_time": 2.215490999999929,
+      "prompt_tokens": 7196,
+      "completion_tokens": 25,
+      "prefill_speed": 2242.9883936570886,
+      "decode_speed": 11.284180346478863,
+      "sample_output": "We need answer in Italian? User says \"Riassumi l'addendum.\" So need summarize the addendum. The"
+    },
+    "speedup_warm": 2.809049718776966,
+    "speedup_repeat": 2.9840481418567344,
+    "verdict": "VERIFICATO E FUNZIONANTE (Il modello riutilizza la KV cache del prefisso condiviso senza ricalcolo completo)."
+  },
+  "context_switching": [
+    {
+      "success": true,
+      "ttft": 6.660023699999783,
+      "total_time": 8.903807199999846,
+      "decode_time": 2.243783500000063,
+      "prompt_tokens": 6076,
+      "completion_tokens": 25,
+      "prefill_speed": 912.3090658071078,
+      "decode_speed": 11.141894928810776,
+      "sample_output": "We need answer in Italian? User asks \"Domanda A1: Riassumi il contesto A in 3 parole",
+      "label": "A1 (Cold A)",
+      "event_type": "Cold Prefill"
+    },
+    {
+      "success": true,
+      "ttft": 8.976717000000008,
+      "total_time": 12.077709899999718,
+      "decode_time": 3.10099289999971,
+      "prompt_tokens": 6906,
+      "completion_tokens": 25,
+      "prefill_speed": 769.3235734177645,
+      "decode_speed": 8.061933969601265,
+      "sample_output": "We need answer in Italian? User asks \"Domanda B1: Riassumi il contesto B in 3 parole",
+      "label": "B1 (Switch Cold B)",
+      "event_type": "Cold Prefill"
+    },
+    {
+      "success": true,
+      "ttft": 2.8829031000000214,
+      "total_time": 5.15974819999974,
+      "decode_time": 2.2768450999997185,
+      "prompt_tokens": 6076,
+      "completion_tokens": 25,
+      "prefill_speed": 2107.59771981235,
+      "decode_speed": 10.980105761258459,
+      "sample_output": "We need to answer the question: \"Qual è l'argomento chiave di A?\" which is Italian for \"",
+      "label": "A2 (Switch Warm A)",
+      "event_type": "Context Switch"
+    },
+    {
+      "success": true,
+      "ttft": 2.892480699999851,
+      "total_time": 5.174157899999955,
+      "decode_time": 2.2816772000001038,
+      "prompt_tokens": 6906,
+      "completion_tokens": 25,
+      "prefill_speed": 2387.569949905061,
+      "decode_speed": 10.956852266393714,
+      "sample_output": "We need answer in Italian. User asks: \"Domanda B2: Qual è l'argomento chiave di",
+      "label": "B2 (Switch Warm B)",
+      "event_type": "Context Switch"
+    },
+    {
+      "success": true,
+      "ttft": 2.870650999999725,
+      "total_time": 5.233166799999708,
+      "decode_time": 2.362515799999983,
+      "prompt_tokens": 6072,
+      "completion_tokens": 25,
+      "prefill_speed": 2115.1996533192582,
+      "decode_speed": 10.581939811788848,
+      "sample_output": "We need answer user. Need parse. User provided long repeated blocks all same sentence. Then \"Domanda A3: Dam",
+      "label": "A3 (Switch Warm A)",
+      "event_type": "Context Switch"
+    }
+  ]
+}

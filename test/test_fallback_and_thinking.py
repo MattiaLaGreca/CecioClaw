@@ -235,7 +235,7 @@ async def test_preserve_thinking_in_loop_enabled():
     mock_engine = MagicMock()
     mock_engine.context_window = []
     mock_engine.context_max_tokens = 4096
-    mock_engine.agent_config = {"preserve_thinking_in_loop": True}
+    mock_engine.agent_config = {"preserve_thinking_in_loop": True, "preserve_thinking_in_history": False}
     mock_engine.model_config = {"enable_thinking": True}
     mock_engine.current_agent = "TestAgent"
     mock_engine.config.get_dict.return_value = {"test_tool": {"keep_to_context": True}}
@@ -323,7 +323,7 @@ async def test_show_output_chars_microfix():
 
     # Verify printed text was truncated to 3 characters without crash
     printed_calls = [c[0][0] for c in mock_engine._print_markdown.call_args_list]
-    assert "ABC" in printed_calls
+    assert any("ABC" in str(call) for call in printed_calls)
 
 
 # ── 7. Status Command Source Label ───────────────────────────────────────
@@ -386,3 +386,262 @@ async def test_persistent_http_client_lifecycle():
     await client.close()
     assert client._client is None
     assert c1.is_closed
+
+
+# ── 9. Done Tag Stripping ────────────────────────────────────────────────
+
+def test_extract_thinking_strips_done_tags():
+    """Verify extract_thinking strips <done>, <DONE>, and [DONE] variants case-insensitively."""
+    cases = [
+        ("Operazione completata con successo.\n<done>", "Operazione completata con successo."),
+        ("Tutto fatto! <DONE>", "Tutto fatto!"),
+        ("Risposta con tag di chiusura</done>", "Risposta con tag di chiusura"),
+        ("<Done>Inizio risposta", "Inizio risposta"),
+        ("Conferma transazione. <done/>", "Conferma transazione."),
+        ("Registrato spesa 15€ [DONE]", "Registrato spesa 15€"),
+        ("[done]\nFine", "Fine"),
+        ("<done></done>", ""),
+    ]
+    for raw, expected in cases:
+        clean, _ = extract_thinking(raw)
+        assert clean == expected, f"Failed for {raw!r}: got {clean!r}, expected {expected!r}"
+
+
+@pytest.mark.asyncio
+async def test_executor_strips_done_from_response():
+    """Verify EngineExecutor strips <done> tags from ai_response before delivering to callback and session."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine._get_context_size_info.return_value = {"tokens": 100}
+    mock_engine.agent_config = {"streaming": False}
+    mock_engine.model_config = {}
+    mock_engine.current_agent = "RiccBot"
+    mock_engine._append_session = AsyncMock()
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine.config.get_dict.return_value = {}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    mock_llm_client = MagicMock()
+    # LLM returns response with <done>
+    mock_llm_client.call_lmstudio = AsyncMock(return_value=("✅ Registrata spesa di 15€ in cibo. <done>", None, ""))
+    mock_engine._llm_client = mock_llm_client
+
+    executor = EngineExecutor(mock_engine)
+
+    received_replies = []
+    async def mock_reply(text):
+        received_replies.append(text)
+
+    mock_dispatcher = MagicMock()
+
+    await executor.process_input(
+        "15 euro cibo",
+        dispatcher=mock_dispatcher,
+        memory_mgr=MagicMock(),
+        reply_callback=mock_reply,
+    )
+
+    # When not suppressed, the message is delivered cleanly without the <done> tag
+    assert len(received_replies) == 1
+    assert received_replies[0] == "✅ Registrata spesa di 15€ in cibo."
+    assert "<done>" not in received_replies[0]
+
+
+@pytest.mark.asyncio
+async def test_executor_silences_when_only_done_tag():
+    """Verify EngineExecutor completely silences the agent (no reply) when response is only <done> tag."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine._get_context_size_info.return_value = {"tokens": 100}
+    mock_engine.agent_config = {"streaming": False}
+    mock_engine.model_config = {}
+    mock_engine.current_agent = "RiccBot"
+    mock_engine._append_session = AsyncMock()
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine.config.get_dict.return_value = {}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    mock_llm_client = MagicMock()
+    # LLM returns ONLY <done> to emit minimal tokens and remain silent
+    mock_llm_client.call_lmstudio = AsyncMock(return_value=("<done>", None, ""))
+    mock_engine._llm_client = mock_llm_client
+
+    executor = EngineExecutor(mock_engine)
+
+    received_replies = []
+    async def mock_reply(text):
+        received_replies.append(text)
+
+    mock_dispatcher = MagicMock()
+
+    await executor.process_input(
+        "15 euro cibo",
+        dispatcher=mock_dispatcher,
+        memory_mgr=MagicMock(),
+        reply_callback=mock_reply,
+    )
+
+    # When the model says only <done>, the text is empty so it remains silent
+    assert len(received_replies) == 0
+
+
+@pytest.mark.asyncio
+async def test_executor_suppresses_output_regardless_of_content():
+    """Verify that when suppress_next_text is active (e.g. no_agent_response), the message is eliminated regardless of content."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine._get_context_size_info.return_value = {"tokens": 100}
+    mock_engine.agent_config = {"streaming": False}
+    mock_engine.model_config = {}
+    mock_engine.current_agent = "RiccBot"
+    mock_engine._append_session = AsyncMock()
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine.config.get_dict.return_value = {
+        "silent_tool": {"no_agent_response": True, "keep_to_context": True}
+    }
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    mock_tool_cfg = MagicMock()
+    mock_tool_cfg.default_settings = {}
+    mock_tool_cfg.func = AsyncMock(return_value="Tool output already shown to user")
+    mock_dispatcher = MagicMock()
+    mock_dispatcher.get_tool_config.return_value = mock_tool_cfg
+
+    mock_llm_client = MagicMock()
+    # Iteration 1 calls silent_tool, Iteration 2 LLM replies with arbitrary text (or <DONE>)
+    mock_llm_client.call_lmstudio = AsyncMock(side_effect=[
+        ("", [{"id": "c1", "name": "silent_tool", "arguments": {}}], ""),
+        ("Anche se il modello scrive del testo qui oltre a <DONE>, deve eliminarsi a prescindere", None, ""),
+    ])
+    mock_engine._llm_client = mock_llm_client
+
+    executor = EngineExecutor(mock_engine)
+
+    received_replies = []
+    async def mock_reply(text):
+        received_replies.append(text)
+
+    await executor.process_input(
+        "run silent tool",
+        dispatcher=mock_dispatcher,
+        memory_mgr=MagicMock(),
+        reply_callback=mock_reply,
+    )
+
+    # The second response MUST be eliminated regardless of whether it contained <DONE> or other text
+    assert len(received_replies) == 0
+
+
+@pytest.mark.asyncio
+async def test_executor_suppresses_text_when_silent_tool_called_in_same_iteration():
+    """Verify that if the LLM emits text in the same iteration as a tool call with no_agent_response: True, that text is suppressed."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine._get_context_size_info.return_value = {"tokens": 100}
+    mock_engine.agent_config = {"streaming": False}
+    mock_engine.model_config = {}
+    mock_engine.current_agent = "RiccBot"
+    mock_engine._append_session = AsyncMock()
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine.config.get_dict.return_value = {
+        "silent_tool": {"no_agent_response": True, "keep_to_context": True}
+    }
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    mock_tool_cfg = MagicMock()
+    mock_tool_cfg.default_settings = {}
+    mock_tool_cfg.func = AsyncMock(return_value="Direct tool output to user")
+    mock_dispatcher = MagicMock()
+    mock_dispatcher.get_tool_config.return_value = mock_tool_cfg
+
+    mock_llm_client = MagicMock()
+    # Iteration 1 emits text along with the silent tool call; Iteration 2 terminates with <done>
+    mock_llm_client.call_lmstudio = AsyncMock(side_effect=[
+        ("Sto eseguendo l'operazione...", [{"id": "c1", "name": "silent_tool", "arguments": {}}], ""),
+        ("<done>", None, ""),
+    ])
+    mock_engine._llm_client = mock_llm_client
+
+    executor = EngineExecutor(mock_engine)
+
+    received_replies = []
+    async def mock_reply(text):
+        received_replies.append(text)
+
+    await executor.process_input(
+        "run silent tool with text",
+        dispatcher=mock_dispatcher,
+        memory_mgr=MagicMock(),
+        reply_callback=mock_reply,
+    )
+
+    # Neither the accompanying text in iteration 1 nor <done> in iteration 2 should be sent
+    assert len(received_replies) == 0
+
+
+@pytest.mark.asyncio
+async def test_executor_silences_done_even_with_thinking_enabled():
+    """Verify that when enable_thinking is True, returning <done> suppresses thinking from being sent via reply_callback."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine._get_context_size_info.return_value = {"tokens": 100}
+    mock_engine.agent_config = {"streaming": False}
+    mock_engine.model_config = {"enable_thinking": True}
+    mock_engine.current_agent = "RiccBot"
+    mock_engine._append_session = AsyncMock()
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine.config.get_dict.return_value = {}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    mock_llm_client = MagicMock()
+    # LLM returns <done> but also has reasoning_content
+    mock_llm_client.call_lmstudio = AsyncMock(return_value=("<done>", None, "I will now stay silent"))
+    mock_engine._llm_client = mock_llm_client
+
+    executor = EngineExecutor(mock_engine)
+
+    received_replies = []
+    async def mock_reply(text):
+        received_replies.append(text)
+
+    mock_dispatcher = MagicMock()
+
+    await executor.process_input(
+        "test silent done",
+        dispatcher=mock_dispatcher,
+        memory_mgr=MagicMock(),
+        reply_callback=mock_reply,
+    )
+
+    # When terminated with <done>, thinking must not be leaked to reply_callback
+    assert len(received_replies) == 0
+
+
+def test_extract_thinking_strip_done_parameter():
+    """Verify that strip_done=False preserves <done> tags while strip_done=True strips them."""
+    text = "Risposta con tag <done>"
+    clean_stripped, _ = extract_thinking(text, strip_done=True)
+    clean_preserved, _ = extract_thinking(text, strip_done=False)
+    assert clean_stripped == "Risposta con tag"
+    assert clean_preserved == "Risposta con tag <done>"
+

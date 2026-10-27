@@ -21,8 +21,8 @@ from core.config import ConfigStore, get_store, reset_store
 from core.dispatcher import ToolDispatcher
 from core.dispatcher.tool_config import ToolConfig
 from core.subagents.runner import SubagentRunner, SubagentConfigStore
-from tools.delega.tool import DelegaTool
-from tools.write_file.tool import WriteFileTool
+from core.system_tools.delega.tool import DelegaTool
+from core.system_tools.write_file.tool import WriteFileTool
 
 
 @pytest.fixture(autouse=True)
@@ -354,7 +354,7 @@ async def test_delega_tool_execute_flow():
     assert "obbligatori" in missing_res
 
     # Esecuzione con parametri completi
-    with patch("tools.delega.tool.SubagentRunner") as mock_runner_cls:
+    with patch("core.system_tools.delega.tool.SubagentRunner") as mock_runner_cls:
         mock_runner_inst = MagicMock()
         mock_runner_inst.run = AsyncMock(return_value="**Esito:** Completato\nSintesi: OK")
         mock_runner_cls.return_value = mock_runner_inst

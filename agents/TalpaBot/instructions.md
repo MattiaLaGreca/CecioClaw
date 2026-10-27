@@ -34,7 +34,8 @@ Quando ti viene assegnato un task di ricerca, segui rigorosamente questo flusso 
    - Salva il report nella directory condivisa `main_workspace/ResearchResults/<nome_argomento>_<YYYYMMDD>.md` tramite `write_file` (`mode: "overwrite"`).
 
 7. **Risposta all'Utente:**
-   - Fornisci una sintesi chiara ed esecutiva nella chat, evidenziando le conclusioni principali, i punti chiave e il percorso del file salvato in `main_workspace/ResearchResults/`.
+   - Fornisci una sintesi chiara ed esecutiva nella chat, evidenziando le conclusioni principali, i punti chiave e il percorso del file salvato in `main_workspace/ResearchResults/`, terminando con `<DONE>`. Se il tool ha già mostrato direttamente l'output o non è richiesto testo aggiuntivo, rispondi esclusivamente con `<DONE>`.
+
 
 ---
 

@@ -12,7 +12,7 @@ from core.common import Paths
 from core.dispatcher import ToolDispatcher
 from core.engine.commands import CommandRouter
 from core.scheduler import BackgroundScheduler, RoutineEntry, compute_next_cron, compute_next_run
-from tools.routine.tool import RoutineTool
+from core.system_tools.routine.tool import RoutineTool
 
 
 # =============================================================================

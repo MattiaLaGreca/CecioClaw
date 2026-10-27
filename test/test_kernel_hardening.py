@@ -205,7 +205,11 @@ async def test_session_writer_jsonl_only_no_md(tmp_path):
 
     # .jsonl must exist and contain both entries
     assert jsonl_file.exists()
+    all_raw_lines = [json.loads(line) for line in jsonl_file.read_text(encoding="utf-8").strip().split("\n")]
+    assert all_raw_lines[0].get("_type") == "metadata"
+    assert all_raw_lines[0].get("session_id") == "session_m55"
     lines = [json.loads(line) for line in jsonl_file.read_text(encoding="utf-8").strip().split("\n")]
+    lines = [l for l in lines if l.get("_type") != "metadata"]
     assert len(lines) == 2
     assert lines[0]["content"] == "Messaggio sincrono"
     assert lines[1]["content"] == "Risposta asincrona"

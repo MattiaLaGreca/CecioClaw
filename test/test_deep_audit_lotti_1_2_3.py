@@ -306,16 +306,16 @@ async def test_all_system_and_external_tools_basetool_contracts():
         assert cfg.tool_instance.get_primary_parameter() == expected_primary
         assert len(cfg.tool_instance.get_reflex_criteria()) > 20
 
-    # Test backward-compatible re-exports
-    import tools.read_file.tool as shim_rf
-    import tools.write_file.tool as shim_wf
-    import tools.list_directory.tool as shim_ls
-    import tools.cerca_memoria.tool as shim_cm
+    # Verify system tools implementation
+    import core.system_tools.read_file.tool as sys_rf
+    import core.system_tools.write_file.tool as sys_wf
+    import core.system_tools.list_directory.tool as sys_ls
+    import core.system_tools.cerca_memoria.tool as sys_cm
 
-    assert issubclass(shim_rf.ReadFileTool, BaseTool)
-    assert issubclass(shim_wf.WriteFileTool, BaseTool)
-    assert issubclass(shim_ls.ListDirectoryTool, BaseTool)
-    assert issubclass(shim_cm.CercaMemoriaTool, BaseTool)
+    assert issubclass(sys_rf.ReadFileTool, BaseTool)
+    assert issubclass(sys_wf.WriteFileTool, BaseTool)
+    assert issubclass(sys_ls.ListDirectoryTool, BaseTool)
+    assert issubclass(sys_cm.CercaMemoriaTool, BaseTool)
 
 
 def test_normalize_tool_arguments_all_tools_and_aliases_zero_hardcoding():

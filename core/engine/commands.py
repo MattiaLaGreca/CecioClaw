@@ -102,6 +102,20 @@ class CommandRouter:
                 handler=self._cmd_pianifica
             ),
             SystemCommand(
+                name="memory",
+                description="Mostra lo stato della memoria a lungo termine e dell'archivio sessioni",
+                usage="/memory [status | recall <query> | search <query> | consolidate]",
+                aliases=["memoria", "ricorda"],
+                handler=self._cmd_memory
+            ),
+            SystemCommand(
+                name="debug",
+                description="Strumenti di ispezione trasparente di contesto, memoria e sistema",
+                usage="/debug [context | memory | status]",
+                aliases=["dbg", "inspect"],
+                handler=self._cmd_debug
+            ),
+            SystemCommand(
                 name="help",
                 description="Mostra questo messaggio di aiuto",
                 usage="/help",
@@ -255,7 +269,9 @@ class CommandRouter:
         """Handle /restart."""
         await self._send_output("🔄 Riavvio CecioClaw in corso...", reply_callback=reply_callback)
         if CommandRouter.restart_callback:
-            asyncio.create_task(CommandRouter.restart_callback())
+            res = CommandRouter.restart_callback()
+            if asyncio.iscoroutine(res):
+                asyncio.create_task(res)
         else:
             await self._send_output("⚠️ Callback di riavvio non configurata.", reply_callback=reply_callback)
         
@@ -287,6 +303,175 @@ class CommandRouter:
         except Exception as e:
             logger.error("Memory consolidation failed: %s", e)
             await self._send_output(f"❌ Errore durante il consolidamento: {e}", reply_callback=reply_callback)
+
+    async def _cmd_memory(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /memory [status | recall <query> | search <query> | consolidate]."""
+        agent_name = self._engine.current_agent
+        clean_args = args.strip()
+
+        # 1. Subcommand: recall or search
+        if clean_args.lower().startswith("recall") or clean_args.lower().startswith("search") or clean_args.lower().startswith("cerca"):
+            parts = clean_args.split(None, 1)
+            query = parts[1].strip() if len(parts) > 1 else ""
+            if not query:
+                await self._send_output("❌ Uso: `/memory recall <termini di ricerca>`", reply_callback=reply_callback, markdown=True)
+                return
+            await self._send_output(f"🔍 Ricerca nella memoria di **{agent_name}** per: `{query}`...", reply_callback=reply_callback, markdown=True)
+            tool_reg = dispatcher.get_tool_config("cerca_memoria")
+            if tool_reg:
+                import inspect
+                if "agent_name" in inspect.signature(tool_reg.func).parameters:
+                    res = await tool_reg.func({"query": query, "limit": 4}, agent_name)
+                else:
+                    res = await tool_reg.func({"query": query, "limit": 4})
+                out = str(res.output if hasattr(res, "output") else res)
+                await self._send_output(out, reply_callback=reply_callback, markdown=True)
+            else:
+                await self._send_output("❌ Tool `cerca_memoria` non disponibile nel dispatcher.", reply_callback=reply_callback, markdown=True)
+            return
+
+        # 2. Subcommand: consolidate
+        if clean_args.lower() in ("consolidate", "consolida", "promuovi"):
+            await self._cmd_consolidate("", dispatcher, memory_mgr, reply_callback)
+            return
+
+        # 3. Default: status
+        try:
+            status = memory_mgr.get_memory_status(agent_name)
+        except Exception as e:
+            logger.error("Failed to retrieve memory status for %s: %s", agent_name, e)
+            await self._send_output(f"❌ Errore durante il recupero dello stato della memoria: {e}", reply_callback=reply_callback)
+            return
+
+        char_cnt = status["char_count"]
+        est_tok = status["estimated_tokens"]
+        gen_cnt = status["general_count"]
+        les_cnt = status["lessons_count"]
+        closed_cnt = status["closed_sessions_count"]
+        arch_sum = status["archived_summaries_count"]
+        arch_log = status["archived_logs_count"]
+        pend_cnt = status["pending_sessions_count"]
+
+        lines = [
+            f"🧠 **STATO MEMORIA — `{agent_name}`**",
+            f"📁 **File**: `agents/{agent_name}/memory.md`",
+            f"📏 **Dimensione**: {char_cnt} caratteri (~{est_tok} token stima preventiva)\n",
+            f"📌 **Sezione Generale**: {gen_cnt} fatti registrati"
+        ]
+
+        for item in status["general_items"][:4]:
+            lines.append(f"  • {item[:90]}{'...' if len(item) > 90 else ''}")
+        if gen_cnt > 4:
+            lines.append(f"  *(...altri {gen_cnt - 4} fatti)*")
+
+        lines.append(f"\n💡 **Lezioni Apprese**: {les_cnt} regole/lezioni")
+        for item in status["lessons_items"][:3]:
+            lines.append(f"  • {item[:90]}{'...' if len(item) > 90 else ''}")
+        if les_cnt > 3:
+            lines.append(f"  *(...altre {les_cnt - 3} lezioni)*")
+
+        lines.append(f"\n🔄 **Rolling Buffer (Sessioni Chiuse)**: {closed_cnt} / 3 attive in memoria")
+        for s in status["closed_sessions"]:
+            sid = s["session_id"]
+            first_preview = ""
+            for l in s["content"].splitlines()[1:]:
+                if "Tool Eseguiti" in l or "Turni Utente" in l:
+                    first_preview += f" ({l.strip().lstrip('-* ')})"
+            lines.append(f"  • `{sid}`{first_preview}")
+
+        lines.append(f"\n📂 **Archivio Storico su Disco (`sessions/{agent_name}/`)**:")
+        lines.append(f"  • 💾 Riassunti (.summary.md): **{arch_sum}**")
+        lines.append(f"  • 📦 Log archiviati (.jsonl.summarized): **{arch_log}**")
+        if pend_cnt > 0:
+            lines.append(f"  • ⏳ Sessioni aperte/non riassunte (.jsonl): **{pend_cnt}** (`{', '.join(status['pending_sessions'][:3])}`)")
+        else:
+            lines.append(f"  • ⏳ Sessioni aperte/non riassunte: **0** (tutte riassunte)")
+
+        lines.append("\n🛠️ **Comandi rapidi**:")
+        lines.append("  • `/memory recall <query>` : cerca nell'archivio storico")
+        lines.append("  • `/consolidate` : promuove i riassunti in Generale e pulisce il buffer")
+        lines.append("  • `/summarize` : genera riassunto dell'ultima sessione")
+
+        await self._send_output("\n".join(lines), reply_callback=reply_callback, markdown=True)
+
+    async def _cmd_debug(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
+        """Handle /debug [context | memory | status]."""
+        clean_args = args.strip().lower()
+
+        if clean_args in ("memory", "memoria"):
+            await self._cmd_memory("", dispatcher, memory_mgr, reply_callback)
+            return
+
+        if clean_args in ("context", "contesto", "ctx"):
+            from core.common import LoggerManager, Paths
+            run_dir = LoggerManager.get_run_dir(Paths.logs)
+            last_context_file = run_dir / "last_context.md"
+
+            if last_context_file.exists():
+                try:
+                    ctx_text = last_context_file.read_text(encoding="utf-8")
+                    lines = [
+                        "🔍 **ISPEZIONE ULTIMO CONTESTO GENERATO**",
+                        f"📄 Snapshot: `{last_context_file}`\n"
+                    ]
+                    in_table = False
+                    table_lines = []
+                    for line in ctx_text.splitlines():
+                        if "| Sezione |" in line or "|---" in line or in_table:
+                            if line.startswith("|"):
+                                in_table = True
+                                table_lines.append(line)
+                            else:
+                                in_table = False
+                        if "## 📊 Statistiche Generali" in line or "## 🗂️ Scomposizione" in line:
+                            lines.append(line)
+                        if "Totale Stimato" in line or "Messaggi nella Finestra" in line or "Tool Registrati" in line:
+                            lines.append(f"- {line.strip().lstrip('-* ')}")
+
+                    if table_lines:
+                        lines.append("\n**Scomposizione Sezioni System Prompt:**")
+                        lines.extend(table_lines)
+
+                    lines.append(f"\n*(File completo disponibile in: `{last_context_file}`)*")
+                    await self._send_output("\n".join(lines), reply_callback=reply_callback, markdown=True)
+                    return
+                except Exception as e:
+                    logger.debug("Failed reading last_context.md: %s", e)
+
+            stats = self._engine._get_context_size_info()
+            await self._send_output(
+                f"ℹ️ Nessun snapshot context salvato in `{run_dir}`.\n"
+                f"Contesto attivo attuale: {stats['tokens']}/{self._engine.context_max_tokens} token, "
+                f"{stats['messages']} messaggi.",
+                reply_callback=reply_callback,
+                markdown=True
+            )
+            return
+
+        # Default: /debug o /debug status
+        from core.common import LoggerManager, Paths
+        from core.engine.reflex_layer import ReflexLayer
+        reflex_inst = ReflexLayer.get_instance()
+        reflex_status = "🟢 Abilitato (System 1)" if reflex_inst.is_enabled() else "⚪ Disabilitato (Standalone demo: python demo_laya.py)"
+
+        stats = self._engine._get_context_size_info()
+        run_dir = LoggerManager.get_run_dir(Paths.logs)
+        last_context_file = run_dir / "last_context.md"
+
+        msg_lines = [
+            f"🛠️ **DIAGNOSTICA & DEBUG CECIOCLAW**",
+            f"- **Agente**: `{self._engine.current_agent}` | **Sessione**: `{self._engine.session_id}`",
+            f"- **Modello**: `{self._engine.model_key}` ({self._engine.model_config.get('id', '?')})",
+            f"- **Finestra Contesto**: {stats['tokens']}/{self._engine.context_max_tokens} tok ({stats['messages']} msg)",
+            f"- **Reflex Layer (Laya)**: {reflex_status}",
+            f"- **Directory Log**: `{run_dir}`",
+            f"  ↳ Ultimo context snapshot: `{'✅ Presente' if last_context_file.exists() else '⏳ In attesa del primo turno'}`",
+            f"\n**Sottocomandi di Debug:**",
+            f"- `/debug context` : visualizza scomposizione del system prompt e token per sezione",
+            f"- `/debug memory` : visualizza stato completo di memory.md e sessioni",
+            f"- `/status` : metriche di latenza e token per secondo dell'ultima inferenza",
+        ]
+        await self._send_output("\n".join(msg_lines), reply_callback=reply_callback, markdown=True)
 
     async def _cmd_stop(self, args: str, dispatcher, memory_mgr, reply_callback=None) -> None:
         """Handle /stop, /abort, /annulla."""

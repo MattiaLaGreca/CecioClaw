@@ -129,12 +129,18 @@ class ReadFileTool(BaseTool):
 
         return {"path": path_str, "offset": offset, "limit": limit}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
+    async def execute(
+        self,
+        args: Dict[str, Any],
+        agent_name: str = "default",
+        execution_context: Optional[Any] = None,
+    ) -> Union[ToolResult, str]:
         """Esegue la lettura controllata del file con verifica sandbox.
 
         Args:
             args: Argomenti strutturati contenenti 'path', e opzionali 'offset', 'limit', 'allow_escalation'.
             agent_name: Nome dell'agente chiamante. Defaults to "default".
+            execution_context: Optional ToolExecutionContext carrying sandbox boundary.
 
         Returns:
             ToolResult contenente il testo o messaggio di errore.
@@ -158,11 +164,13 @@ class ReadFileTool(BaseTool):
 
         # Verifica di sicurezza e autorizzazione Sandbox tramite SecurityService
         allow_escalation = bool(args.get("allow_escalation", False))
+        ctx = execution_context or (args.get("_execution_context") if isinstance(args, dict) else None) or (args.get("execution_context") if isinstance(args, dict) else None)
         auth_res = SecurityService.resolve_and_authorize(
             path=path,
             agent_name=agent_name,
             operation="read",
             allow_escalation=allow_escalation,
+            execution_context=ctx,
         )
 
         if not auth_res.is_authorized:

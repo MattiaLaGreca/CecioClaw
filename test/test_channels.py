@@ -8,11 +8,14 @@ Covers:
 """
 
 import asyncio
+from html.parser import HTMLParser
 import json
 import os
+import re
 import sys
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+from telegram.constants import ParseMode
 
 from core.channels import BaseChannel, ChannelManager, CLIChannel, TelegramChannel
 from core.common import Paths
@@ -552,7 +555,7 @@ async def test_telegram_channel_restart_confirm_callback(tmp_path, monkeypatch):
 
 def _load_root_main():
     import importlib.util
-    main_path = Paths.root / "main.py"
+    main_path = Paths.root / "core" / "main.py"
     spec = importlib.util.spec_from_file_location("root_main", str(main_path))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -674,4 +677,352 @@ async def test_main_orchestrator_restart_flow(monkeypatch):
         assert execv_called_with is not None
         assert execv_called_with[0] == sys.executable
         assert execv_called_with[1][0] == sys.executable
+
+
+# =====================================================================
+# 5. Consolidated Telegram Smart Chunking & Debug Notifications
+# =====================================================================
+
+def test_telegram_smart_chunking_semantic_split():
+    """Verify Telegram Smart Chunking splits on paragraphs and preserves quotes and code blocks."""
+    p1 = "Paragrafo 1. " + ("Testo lungo " * 150)
+    p2 = "Paragrafo 2. " + ("Altro testo " * 150)
+    text = f"{p1}\n\n{p2}"
+
+    chunks = TelegramChannel.smart_chunk_text(text, max_chars=1200)
+    assert len(chunks) >= 2
+    for c in chunks:
+        assert len(c) <= 1200
+
+    quote_text = "> 💭 *Thinking...*\n" + "\n".join(f"> Riga citazione {i}" for i in range(100))
+    q_chunks = TelegramChannel.smart_chunk_text(quote_text, max_chars=400)
+    assert len(q_chunks) >= 2
+    for c in q_chunks:
+        assert len(c) <= 400
+        lines = [l for l in c.splitlines() if l.strip()]
+        assert all(l.startswith(">") for l in lines)
+
+    code_text = "```python\ndef test():\n" + "\n".join(f"    print('Line {i}')" for i in range(100)) + "\n```"
+    code_chunks = TelegramChannel.smart_chunk_text(code_text, max_chars=400)
+    assert len(code_chunks) >= 2
+    for i, c in enumerate(code_chunks):
+        assert len(c) <= 400
+        if i == 0:
+            assert c.endswith("```")
+        elif i == len(code_chunks) - 1:
+            assert c.startswith("```python")
+            assert c.endswith("```")
+        else:
+            assert c.startswith("```python")
+            assert c.endswith("```")
+
+
+def test_telegram_smart_chunk_text_pathological_html_and_fences():
+    """Verify smart_chunk_text handles pathological HTML, unclosed tags across 4096 boundaries, pre/code blocks, and quotes."""
+    class StrictTagValidator(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.errors = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag not in ("br", "hr", "img"):
+                self.stack.append(tag.lower())
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in ("br", "hr", "img"):
+                return
+            if not self.stack:
+                self.errors.append(f"Unexpected closing tag </{t}> with empty stack")
+            elif self.stack[-1] != t:
+                self.errors.append(f"Mismatched closing tag </{t}>, expected </{self.stack[-1]}>")
+                if t in self.stack:
+                    self.stack.remove(t)
+            else:
+                self.stack.pop()
+
+    def check_chunk_html(c_str: str) -> list[str]:
+        val = StrictTagValidator()
+        val.feed(c_str)
+        if val.stack:
+            val.errors.append(f"Unclosed tags at end of chunk: {val.stack}")
+        return val.errors
+
+    # 1. Pathological deeply nested HTML tags
+    nested_html = "<b><i><u><s><code>" + ("Testo nidificato complesso " * 250) + "</code></s></u></i></b>"
+    chunks1 = TelegramChannel.smart_chunk_text(nested_html, max_chars=400)
+    assert len(chunks1) > 1
+    for i, chunk in enumerate(chunks1):
+        errs = check_chunk_html(chunk)
+        assert not errs, f"Chunk {i} has HTML validation errors: {errs} in:\n{chunk}"
+
+    # 2. Long pre code block across 4096-boundary simulation (max_chars=500)
+    code_body = "def calculate_matrix():\n    matrix = [[1]*10 for _ in range(10)]\n    return matrix\n" * 40
+    pre_html = f'<pre><code class="language-python">\n{code_body}</code></pre>'
+    chunks2 = TelegramChannel.smart_chunk_text(pre_html, max_chars=500)
+    assert len(chunks2) > 1
+    for i, chunk in enumerate(chunks2):
+        errs = check_chunk_html(chunk)
+        assert not errs, f"Pre code chunk {i} failed HTML balance: {errs}"
+        assert chunk.startswith("<pre>")
+        assert chunk.endswith("</code></pre>")
+
+    # 3. Markdown code fence with language tag across boundaries
+    fence_text = "```python\n" + ("x = 42\ny = x * 2\nprint(y)\n" * 50) + "```"
+    chunks3 = TelegramChannel.smart_chunk_text(fence_text, max_chars=300)
+    assert len(chunks3) > 1
+    for i, chunk in enumerate(chunks3):
+        assert chunk.startswith("```")
+        assert chunk.endswith("```")
+
+    # 4. Multi-line Markdown quotes (> )
+    quotes_text = "\n".join(f"> Riga citata numero {idx}: testo di approfondimento" for idx in range(60))
+    chunks4 = TelegramChannel.smart_chunk_text(quotes_text, max_chars=400)
+    assert len(chunks4) > 1
+    for chunk in chunks4:
+        for line in chunk.splitlines():
+            if line.strip():
+                assert line.startswith("> ")
+
+
+def test_telegram_smart_chunking_nested_html_balancing():
+    """Verify smart_chunk_text properly balances nested HTML tags across chunk boundaries."""
+    inner_body = "Paragrafo informativo importante con dettagli specifici. " * 30
+    html_text = f"<b><i><u>{inner_body}</u></i></b>"
+
+    chunks = TelegramChannel.smart_chunk_text(html_text, max_chars=300)
+    assert len(chunks) >= 3
+
+    for i, chunk in enumerate(chunks):
+        assert len(chunk) <= 300
+        for tag in ["b", "i", "u"]:
+            open_count = len(re.findall(rf"<{tag}>", chunk, re.IGNORECASE))
+            close_count = len(re.findall(rf"</{tag}>", chunk, re.IGNORECASE))
+            assert open_count == close_count, (
+                f"Chunk {i} has unbalanced tag <{tag}>: {open_count} open vs {close_count} close in: {chunk!r}"
+            )
+
+
+def test_telegram_smart_chunking_multi_line_quote_continuation():
+    """Verify smart_chunk_text maintains the '> ' quote prefix across all continuation lines and chunks."""
+    quote_text = "> Prima riga di citazione\n> Seconda riga di citazione\n" + "\n".join(
+        f"> Blocco pensiero esteso riga {i} con dettagli" for i in range(50)
+    )
+
+    chunks = TelegramChannel.smart_chunk_text(quote_text, max_chars=350)
+    assert len(chunks) >= 2
+
+    for i, chunk in enumerate(chunks):
+        assert len(chunk) <= 350
+        lines = [l for l in chunk.splitlines() if l.strip()]
+        for line in lines:
+            assert line.startswith(">"), f"Chunk {i} has non-quoted line in blockquote: {line!r}"
+
+
+def test_telegram_smart_chunking_code_block_fences():
+    """Verify smart_chunk_text closes and reopens code blocks with language identifiers."""
+    code_text = "```typescript\nconst values: number[] = [];\n" + "\n".join(
+        f"values.push({i}); // statement {i}" for i in range(60)
+    ) + "\n```"
+
+    chunks = TelegramChannel.smart_chunk_text(code_text, max_chars=300)
+    assert len(chunks) >= 3
+
+    for i, chunk in enumerate(chunks):
+        assert len(chunk) <= 300
+        if i == 0:
+            assert chunk.startswith("```typescript")
+            assert chunk.endswith("```")
+        elif i == len(chunks) - 1:
+            assert chunk.startswith("```typescript")
+            assert chunk.endswith("```")
+        else:
+            assert chunk.startswith("```typescript")
+            assert chunk.endswith("```")
+
+
+def test_telegram_smart_chunking_boundary_low_max_chars_no_zero_division():
+    """Verify smart_chunk_text does not raise ValueError when max_chars <= 100."""
+    long_sent = "Questo è un testo estremamente lungo e articolato che deve essere suddiviso anche con limiti bassi. " * 5
+
+    for max_c in (50, 75, 100):
+        chunks = TelegramChannel.smart_chunk_text(long_sent, max_chars=max_c)
+        assert len(chunks) > 0
+        for c in chunks:
+            assert len(c) <= max_c + 10
+
+
+def test_telegram_smart_chunking_multibyte_unicode_and_emojis():
+    """Verify smart_chunk_text safely handles multibyte emojis and international unicode."""
+    text = "🚀 Intestazione con emoji speciali ⚡\n\n" + ("🌍 Testo internazionale: 漢字, русский, العربية, 🎯. " * 30)
+
+    chunks = TelegramChannel.smart_chunk_text(text, max_chars=250)
+    assert len(chunks) >= 2
+    for c in chunks:
+        assert len(c) <= 250
+        c.encode("utf-8")
+
+
+@pytest.mark.asyncio
+async def test_telegram_immediate_start_and_background_startup_tasks():
+    """Verify TelegramChannel starts polling immediately and runs startup_tasks in background."""
+    agent_cfg = {
+        "telegram_token": "TEST_TOKEN_123",
+        "telegram_allowed_users": ["12345"],
+        "summarize_sessions_on_startup": True,
+        "working_directory": "agents/BradiBot",
+    }
+    mock_store = MagicMock(spec=ConfigStore)
+    mock_store.get_dict.side_effect = lambda k: {"BradiBot": agent_cfg} if k == "agents" else (agent_cfg if k == "agents.BradiBot" else {})
+    mock_store.get.return_value = None
+
+    mock_disp = MagicMock()
+    mock_mem = MagicMock()
+    tg_channel = TelegramChannel(config_store=mock_store, dispatcher=mock_disp, memory_mgr=mock_mem)
+
+    startup_started = asyncio.Event()
+    startup_finished = asyncio.Event()
+
+    async def mock_startup(disp, mem):
+        startup_started.set()
+        await asyncio.sleep(0.05)
+        startup_finished.set()
+        return 2
+
+    mock_app = MagicMock()
+    mock_app.initialize = AsyncMock()
+    mock_app.start = AsyncMock()
+    mock_app.updater.start_polling = AsyncMock()
+    mock_app.updater.stop = AsyncMock()
+    mock_app.stop = AsyncMock()
+    mock_app.shutdown = AsyncMock()
+    mock_app.bot.set_my_commands = AsyncMock()
+
+    with patch("telegram.ext.ApplicationBuilder.build", return_value=mock_app):
+        with patch.object(CecioEngine, "startup_tasks", side_effect=mock_startup):
+            await tg_channel.start()
+
+            mock_app.start.assert_called_once()
+            mock_app.updater.start_polling.assert_called_once()
+            assert tg_channel.is_running is True
+            assert len(tg_channel._background_tasks) >= 1
+
+            await asyncio.wait_for(startup_finished.wait(), timeout=1.0)
+            assert "BradiBot" in tg_channel._startup_completed_agents
+
+            await tg_channel.stop()
+            assert tg_channel.is_running is False
+            assert len(tg_channel._background_tasks) == 0
+
+
+def test_debug_chat_id_resolution():
+    """Verify get_debug_chat_id resolves from channel config, global config, and agent config."""
+    # 1. Channel level
+    mock_store1 = MagicMock(spec=ConfigStore)
+    mock_store1.get_default.side_effect = lambda k, d=None: "-100200300" if k == "channels.telegram.debug_chat_id" else d
+    mock_store1.get.side_effect = lambda k: "-100200300" if k == "channels.telegram.debug_chat_id" else None
+    mock_store1.get_dict.return_value = {}
+    tg1 = TelegramChannel(config_store=mock_store1)
+    assert tg1.get_debug_chat_id() == "-100200300"
+
+    # 2. Global level
+    mock_store2 = MagicMock(spec=ConfigStore)
+    mock_store2.get_default.side_effect = lambda k, d=None: "-100999" if k == "global.debug_chat_id" else d
+    mock_store2.get.side_effect = lambda k: "-100999" if k == "global.debug_chat_id" else None
+    mock_store2.get_dict.return_value = {}
+    tg2 = TelegramChannel(config_store=mock_store2)
+    assert tg2.get_debug_chat_id() == "-100999"
+
+    # 3. Agent level
+    mock_store3 = MagicMock(spec=ConfigStore)
+    mock_store3.get_default.return_value = None
+    mock_store3.get.return_value = None
+    mock_store3.get_dict.return_value = {
+        "BradiBot": {"debug_chat_id": "-100888"}
+    }
+    tg3 = TelegramChannel(config_store=mock_store3)
+    assert tg3.get_debug_chat_id() == "-100888"
+
+    # 4. Explicit parameter
+    tg4 = TelegramChannel(debug_chat_id="-100777")
+    assert tg4.get_debug_chat_id() == "-100777"
+
+
+@pytest.mark.asyncio
+async def test_send_debug_notification_success_and_resilience():
+    """Verify send_debug_notification sends message via primary bot and gracefully handles failures."""
+    tg = TelegramChannel(debug_chat_id="-100555")
+
+    res_no_app = await tg.send_debug_notification("Test msg")
+    assert res_no_app is False
+
+    mock_app = MagicMock()
+    mock_app.bot.send_message = AsyncMock()
+    tg._telegram_apps.append(mock_app)
+
+    res_success = await tg.send_debug_notification("🚀 System test online")
+    assert res_success is True
+    mock_app.bot.send_message.assert_called_once_with(
+        chat_id="-100555",
+        text="🚀 System test online",
+        parse_mode=ParseMode.HTML,
+    )
+
+    mock_app.bot.send_message.side_effect = Exception("Telegram API error")
+    res_fail = await tg.send_debug_notification("Another test")
+    assert res_fail is False
+
+
+@pytest.mark.asyncio
+async def test_debug_notifications_lifecycle_flow():
+    """Verify 🚀 startup, ⏳ progress, and ✅ completion notifications are sent to debug_chat_id."""
+    sent_notifications = []
+
+    agent_cfg = {
+        "telegram_token": "TEST_TOKEN_DEBUG",
+        "telegram_allowed_users": ["12345"],
+        "summarize_sessions_on_startup": True,
+        "debug_chat_id": "-100123",
+        "working_directory": "agents/BradiBot",
+    }
+    mock_store = MagicMock(spec=ConfigStore)
+    mock_store.get_dict.side_effect = lambda k: {"BradiBot": agent_cfg} if k == "agents" else (agent_cfg if k == "agents.BradiBot" else {})
+    mock_store.get.return_value = None
+
+    mock_disp = MagicMock()
+    mock_mem = MagicMock()
+    tg_channel = TelegramChannel(config_store=mock_store, dispatcher=mock_disp, memory_mgr=mock_mem)
+
+    mock_app = MagicMock()
+    mock_app.initialize = AsyncMock()
+    mock_app.start = AsyncMock()
+    mock_app.updater.start_polling = AsyncMock()
+    mock_app.updater.stop = AsyncMock()
+    mock_app.stop = AsyncMock()
+    mock_app.shutdown = AsyncMock()
+    mock_app.bot.set_my_commands = AsyncMock()
+
+    async def mock_send_message(**kwargs):
+        sent_notifications.append(kwargs["text"])
+
+    mock_app.bot.send_message = AsyncMock(side_effect=mock_send_message)
+
+    async def mock_startup(disp, mem):
+        await asyncio.sleep(0.01)
+        return 3
+
+    with patch("telegram.ext.ApplicationBuilder.build", return_value=mock_app):
+        with patch.object(CecioEngine, "startup_tasks", side_effect=mock_startup):
+            tg_channel._dispatcher = MagicMock()
+            tg_channel._memory_mgr = MagicMock()
+            await tg_channel.start()
+
+            await asyncio.sleep(0.05)
+            await tg_channel.stop()
+
+    assert any("🚀 <b>CecioClaw Online</b>" in n for n in sent_notifications)
+    assert any("⏳ <b>Avvio riassunto sessioni pregresse</b>" in n for n in sent_notifications)
+    assert any("✅ <b>Riassunto sessioni completato</b>" in n and "3" in n for n in sent_notifications)
+
 

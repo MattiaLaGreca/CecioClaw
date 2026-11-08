@@ -1,7 +1,132 @@
 """Telemetry and generation performance metrics for CecioClaw inference."""
 
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+
+@dataclass
+class LayerDistribution:
+    """Distribution of model layers across GPU VRAM and Host System RAM."""
+
+    total_layers: int = 0
+    offloaded_vram: int = 0
+    host_ram_layers: int = 0
+
+    @property
+    def offload_pct(self) -> float:
+        """Percentage of layers offloaded to VRAM."""
+        if self.total_layers <= 0:
+            return 0.0
+        return float((self.offloaded_vram / self.total_layers) * 100.0)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "total_layers": self.total_layers,
+            "offloaded_vram": self.offloaded_vram,
+            "host_ram_layers": self.host_ram_layers,
+            "offload_pct": self.offload_pct,
+        }
+
+
+@dataclass
+class VRAMTelemetry:
+    """Dedicated and shared GPU VRAM metrics in bytes."""
+
+    dedicated_bytes_used: int = 0
+    dedicated_bytes_total: int = 0
+    shared_bytes_used: int = 0
+
+    def to_dict(self) -> Dict[str, int]:
+        return {
+            "dedicated_bytes_used": self.dedicated_bytes_used,
+            "dedicated_bytes_total": self.dedicated_bytes_total,
+            "shared_bytes_used": self.shared_bytes_used,
+        }
+
+
+@dataclass
+class MoETelemetry:
+    """Mixture-of-Experts routing telemetry tracking active experts and host RAM misses."""
+
+    is_moe: bool = False
+    total_experts: int = 0
+    resident_experts_vram: List[int] = field(default_factory=list)
+    active_experts_turn: List[int] = field(default_factory=list)
+    ram_misses_count: int = 0
+
+    @classmethod
+    def compute(
+        cls,
+        is_moe: bool = False,
+        total_experts: int = 0,
+        resident_experts_vram: Optional[List[int]] = None,
+        active_experts_turn: Optional[List[int]] = None,
+    ) -> "MoETelemetry":
+        """Compute MoE telemetry and active turn RAM misses."""
+        if not is_moe:
+            return cls(
+                is_moe=False,
+                total_experts=0,
+                resident_experts_vram=[],
+                active_experts_turn=[],
+                ram_misses_count=0,
+            )
+
+        resident = list(resident_experts_vram or [])
+        active = list(active_experts_turn or [])
+        resident_set = set(resident)
+        ram_misses = sum(1 for exp in active if exp not in resident_set)
+
+        return cls(
+            is_moe=True,
+            total_experts=total_experts,
+            resident_experts_vram=resident,
+            active_experts_turn=active,
+            ram_misses_count=ram_misses,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "is_moe": self.is_moe,
+            "total_experts": self.total_experts,
+            "resident_experts_vram": self.resident_experts_vram,
+            "active_experts_turn": self.active_experts_turn,
+            "ram_misses_count": self.ram_misses_count,
+        }
+
+
+@dataclass
+class KVCacheTelemetry:
+    """KV cache occupancy and continuous batching slot metrics."""
+
+    occupancy_pct: float = 0.0
+    total_slots: int = 0
+    slots: List[Dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "occupancy_pct": float(self.occupancy_pct),
+            "total_slots": int(self.total_slots),
+            "slots": self.slots,
+        }
+
+
+@dataclass
+class HardwareTelemetrySnapshot:
+    """Consolidated hardware and model execution telemetry snapshot."""
+
+    vram: VRAMTelemetry = field(default_factory=VRAMTelemetry)
+    layers: LayerDistribution = field(default_factory=LayerDistribution)
+    moe: MoETelemetry = field(default_factory=MoETelemetry)
+    kv_cache: KVCacheTelemetry = field(default_factory=KVCacheTelemetry)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "vram": self.vram.to_dict(),
+            "layers": self.layers.to_dict(),
+            "moe": self.moe.to_dict(),
+            "kv_cache": self.kv_cache.to_dict(),
+        }
 
 
 @dataclass

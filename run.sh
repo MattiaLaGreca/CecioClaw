@@ -13,7 +13,7 @@ elif [ -d ".venv" ] && [ -f ".venv/bin/activate" ]; then
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-    exec python3 main.py "$@"
+    exec python3 -m core.main "$@"
 else
-    exec python main.py "$@"
+    exec python -m core.main "$@"
 fi

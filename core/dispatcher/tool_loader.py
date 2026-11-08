@@ -95,13 +95,32 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
 
                 # Create a captured scope for the wrapper guaranteeing a dictionary is always passed
                 async def make_wrapper(instance: Any) -> Callable[..., Any]:
-                    async def wrapper(args: Any, agent_name: str = "default") -> Union[ToolResult, str]:
+                    async def wrapper(
+                        args: Any,
+                        agent_name: str = "default",
+                        execution_context: Any = None,
+                    ) -> Union[ToolResult, str]:
                         if not isinstance(args, dict):
                             if hasattr(instance, "parse_cli_args"):
                                 args = instance.parse_cli_args(args)
                             else:
                                 args = {"command": args if isinstance(args, str) else " ".join(str(x) for x in args)}
-                        return await instance.execute(args, agent_name)
+
+                        exec_ctx = execution_context or (args.get("_execution_context") if isinstance(args, dict) else None)
+                        inst_sig = inspect.signature(instance.execute)
+                        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in inst_sig.parameters.values())
+                        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in inst_sig.parameters.values())
+
+                        call_args = [args]
+                        if "agent_name" in inst_sig.parameters or has_varargs or len(inst_sig.parameters) >= 2:
+                            call_args.append(agent_name)
+
+                        inst_kwargs = {}
+                        if "execution_context" in inst_sig.parameters or has_varkw:
+                            if exec_ctx is not None:
+                                inst_kwargs["execution_context"] = exec_ctx
+
+                        return await instance.execute(*call_args, **inst_kwargs)
                     return wrapper
                 
                 tool_wrapper = await make_wrapper(tool_instance)

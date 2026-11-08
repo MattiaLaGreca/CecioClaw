@@ -645,3 +645,90 @@ def test_extract_thinking_strip_done_parameter():
     assert clean_stripped == "Risposta con tag"
     assert clean_preserved == "Risposta con tag <done>"
 
+
+# ── 12. Consolidated Tests from Lotto 3 & Kernel Hardening ──────────────────
+
+def test_extract_thinking_variants():
+    """Verify extract_thinking supports both <think> and <thought> tags."""
+    # <think> tag
+    clean1, think1 = extract_thinking("<think>\nRagionamento 1\n</think>\nRisposta 1")
+    assert clean1 == "Risposta 1"
+    assert think1 == "Ragionamento 1"
+
+    # <thought> tag
+    clean2, think2 = extract_thinking("<thought>\nRagionamento 2\n</thought>\nRisposta 2")
+    assert clean2 == "Risposta 2"
+    assert think2 == "Ragionamento 2"
+
+    # Mixed tags and case-insensitivity
+    clean3, think3 = extract_thinking("<THINK>CoT 1</THINK><thought>CoT 2</thought>Testo finale <done>")
+    assert clean3 == "Testo finale"
+    assert "CoT 1" in think3
+    assert "CoT 2" in think3
+
+
+def test_llm_client_openai_payload_clean():
+    """Verify lmstudio and chat_template_kwargs are completely removed from payload."""
+    mock_engine = MagicMock()
+    mock_engine.session_id = "test_sess"
+    mock_engine.current_agent = "CleanBot"
+    mock_engine.agent_config = {}
+    mock_engine.config.get.return_value = None
+
+    client = LLMClient(mock_engine)
+    p_cfg = {"base_url": "http://localhost:1234/v1", "name": "Local"}
+    m_cfg = {"id": "clean-model", "temperature": 0.7}
+
+    url, payload, headers, model_id, is_stream = client._build_payload_and_headers(
+        messages=[{"role": "user", "content": "Hi"}],
+        dispatcher=None,
+        p_cfg=p_cfg,
+        m_cfg=m_cfg,
+        m_key="Local/clean-model"
+    )
+
+    assert "lmstudio" not in payload
+    assert "chat_template_kwargs" not in payload
+    assert payload["stream_options"] == {"include_usage": True}
+
+
+@pytest.mark.asyncio
+async def test_llm_client_local_endpoint_detection():
+    """Verify is_local_endpoint correctly identifies local servers."""
+    assert LLMClient.is_local_endpoint("http://127.0.0.1:1234/v1/chat/completions") is True
+    assert LLMClient.is_local_endpoint("http://localhost:11434/api/chat") is True
+    assert LLMClient.is_local_endpoint("http://0.0.0.0:1234/chat/completions") is True
+    assert LLMClient.is_local_endpoint("https://api.openai.com/v1/chat/completions") is False
+    assert LLMClient.is_local_endpoint("https://api.anthropic.com/v1/messages") is False
+
+
+@pytest.mark.asyncio
+async def test_llm_client_background_waits_for_interactive_user():
+    """Verify background inference waits until interactive user inference finishes."""
+    LLMClient.reset_inference_state()
+
+    mock_engine = MagicMock()
+    mock_engine.is_background = False
+    client = LLMClient(mock_engine)
+
+    execution_order = []
+
+    async def simulate_user_turn():
+        async with client.inference_lock("http://127.0.0.1:1234", is_background=False):
+            execution_order.append("user_start")
+            await asyncio.sleep(0.1)
+            execution_order.append("user_end")
+
+    async def simulate_background_turn():
+        await asyncio.sleep(0.01)
+        async with client.inference_lock("http://127.0.0.1:1234", is_background=True):
+            execution_order.append("bg_start")
+            await asyncio.sleep(0.02)
+            execution_order.append("bg_end")
+
+    await asyncio.gather(simulate_user_turn(), simulate_background_turn())
+
+    assert execution_order == ["user_start", "user_end", "bg_start", "bg_end"]
+    LLMClient.reset_inference_state()
+
+

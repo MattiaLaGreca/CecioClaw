@@ -23,6 +23,7 @@ import yaml
 
 from core.common import Paths
 from core.dispatcher import ToolDispatcher
+from core.dispatcher.base_tool import ToolResult
 from core.engine.commands import CommandRouter
 from core.scheduler import (
     BackgroundScheduler,
@@ -467,3 +468,49 @@ async def test_heartbeat_tool_execution(sample_heartbeat_yaml, mock_channel_mgr,
             trigger_res = await tool.execute({"azione": "trigger"})
             assert "Battito cardiaco completato" in trigger_res
             assert "SILENT_OK" in trigger_res
+
+
+# =============================================================================
+# 11. Consolidated Tests from Milestone 6 & Stabilization
+# =============================================================================
+
+def test_scheduler_preserves_heartbeat_yaml_header(tmp_path: Path):
+    """Verify that _save_heartbeat_config writes and preserves the HEARTBEAT_YAML_HEADER."""
+    heartbeat_path = tmp_path / "heartbeat.yaml"
+    mock_config = MagicMock()
+    mock_channel_mgr = MagicMock()
+    mock_dispatcher = MagicMock()
+
+    scheduler = BackgroundScheduler(
+        config=mock_config,
+        channel_manager=mock_channel_mgr,
+        dispatcher=mock_dispatcher,
+        routines_path=tmp_path / "routines.yaml",
+        heartbeat_path=heartbeat_path,
+    )
+
+    scheduler.heartbeat_config = HeartbeatConfig(
+        enabled=True,
+        interval_minutes=15,
+        active_hours="08:00-20:00",
+    )
+    scheduler._save_heartbeat_config()
+
+    saved_content = heartbeat_path.read_text(encoding="utf-8")
+    assert "CecioClaw — Configurazione Heartbeat Autonomo Multi-Agente (heartbeat.yaml)" in saved_content
+    assert "GUIDA AI PARAMETRI GLOBALI:" in saved_content
+    assert "enabled: true" in saved_content
+    assert "interval_minutes: 15" in saved_content
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_tool_returns_tool_result():
+    """Verify HeartbeatTool returns ToolResult on status and error."""
+    tool = HeartbeatTool()
+
+    with patch("core.scheduler.BackgroundScheduler.get_instance", return_value=None):
+        res = await tool.execute({"azione": "status"})
+        assert isinstance(res, ToolResult)
+        assert res.success is False
+        assert "non attivo" in res.output
+

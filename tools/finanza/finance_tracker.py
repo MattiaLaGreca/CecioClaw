@@ -172,14 +172,28 @@ class FinanceTracker:
     def _load_categories(self) -> Dict:
         """Load categories.json safely with corruption protection."""
         categories_path = self.data_paths['categories']
+        template_path = Path(__file__).parent / 'categories.json'
+
+        def default_factory():
+            if template_path.exists():
+                try:
+                    return json.loads(template_path.read_text(encoding='utf-8'))
+                except Exception as e:
+                    logger.warning("Could not read template categories.json: %s", e)
+            return {'categories': {'income': [], 'expense': [], 'invested': []}}
+
         return self._safe_load_accounting_json(
             categories_path,
-            lambda: {'categories': {'income': [], 'expense': [], 'invested': []}}
+            default_factory
         )
 
     def _save_categories(self) -> None:
         """Save categories.json with automatic .bak backup."""
         categories_path = self.data_paths['categories']
+        template_path = (Path(__file__).parent / 'categories.json').resolve()
+        if categories_path.resolve() == template_path:
+            raise PermissionError(f"Attempted to overwrite package template {template_path} from tracker instance")
+
         categories_path.parent.mkdir(parents=True, exist_ok=True)
         if categories_path.exists():
             try:

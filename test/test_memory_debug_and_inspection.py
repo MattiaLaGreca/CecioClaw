@@ -1,5 +1,6 @@
 """Tests for Memory Inspection, Diagnostics, and Transparent Debugging (/memory and /debug)."""
 
+import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from pathlib import Path
@@ -8,6 +9,7 @@ from core.common import ValidationError
 from core.dispatcher.base_tool import ToolResult
 from core.dispatcher.dispatcher import ToolDispatcher
 from core.memory import MemoryManager
+from core.memory.memory_manager import MEMORY_TEMPLATE
 from core.engine.engine_manager import CecioEngine
 from core.engine.commands import CommandRouter
 
@@ -278,5 +280,50 @@ def test_context_inspector_protects_last_context_from_mocks(tmp_path, monkeypatc
     current_content = last_file.read_text(encoding="utf-8")
     assert "Mock pytest data" not in current_content
     assert "Prod user message" in current_content
+
+
+def test_working_dir_and_working_directory_in_memory_manager(tmp_path):
+    """Verify MemoryManager resolves paths using either working_dir or working_directory."""
+    dir_a = tmp_path / "custom_a"
+    dir_b = tmp_path / "custom_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+
+    mock_config = MagicMock()
+    mock_config.get_dict.side_effect = lambda key: {
+        "agents.AgentA": {"working_dir": str(dir_a)},
+        "agents.AgentB": {"working_directory": str(dir_b)},
+    }.get(key, {})
+
+    mgr = MemoryManager(config=mock_config)
+    path_a = mgr._agent_path("AgentA")
+    path_b = mgr._agent_path("AgentB")
+
+    assert path_a == dir_a
+    assert path_b == dir_b
+
+
+@pytest.mark.asyncio
+async def test_memory_manager_async_locks(tmp_path):
+    """Verify MemoryManager append_to_memory_async and consolidate_memory_async operate safely under lock."""
+    agent_dir = tmp_path / "agents" / "LockAgent"
+    agent_dir.mkdir(parents=True)
+    memory_file = agent_dir / "memory.md"
+    memory_file.write_text(MEMORY_TEMPLATE, encoding="utf-8")
+
+    mock_config = MagicMock()
+    mock_config.get_dict.return_value = {"working_dir": str(agent_dir)}
+
+    mgr = MemoryManager(config=mock_config)
+
+    async def append_worker(idx):
+        await mgr.append_to_memory_async("LockAgent", f"Entry {idx}\n")
+
+    await asyncio.gather(*(append_worker(i) for i in range(5)))
+
+    content = memory_file.read_text(encoding="utf-8")
+    for i in range(5):
+        assert f"Entry {i}" in content
+
 
 

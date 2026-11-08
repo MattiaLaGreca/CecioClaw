@@ -498,3 +498,89 @@ async def test_agent_routine_tool(tmp_routines_file):
     assert routine.nome == "Nuova Routine Agente"
     assert routine.ripeti is True
     assert routine.quando == "ogni 2h"
+
+
+# =============================================================================
+# 7. Consolidated Tests from Milestone 6 & Kernel Hardening
+# =============================================================================
+
+def test_scheduler_preserves_routines_yaml_header(tmp_path: Path):
+    """Verify that _save_routines writes and preserves the ROUTINES_YAML_HEADER."""
+    routines_path = tmp_path / "routines.yaml"
+    mock_config = MagicMock()
+    mock_channel_mgr = MagicMock()
+    mock_dispatcher = MagicMock()
+
+    scheduler = BackgroundScheduler(
+        config=mock_config,
+        channel_manager=mock_channel_mgr,
+        dispatcher=mock_dispatcher,
+        routines_path=routines_path,
+        heartbeat_path=tmp_path / "heartbeat.yaml",
+    )
+
+    routine = RoutineEntry(
+        id="test_routine_1",
+        nome="Routine di Test",
+        quando="0 12 * * *",
+        tipo="tool",
+        tool="read_file",
+        agente="BradiBot",
+    )
+    scheduler.routines = {routine.id: routine}
+    scheduler._save_routines()
+
+    saved_content = routines_path.read_text(encoding="utf-8")
+    assert "CecioClaw — Configurazione Routine Pianificate (routines.yaml)" in saved_content
+    assert "GUIDA AI CAMPI PER CIASCUNA ROUTINE:" in saved_content
+    assert "test_routine_1" in saved_content
+
+    loaded_data = yaml.safe_load(saved_content)
+    assert "routines" in loaded_data
+    assert len(loaded_data["routines"]) == 1
+    assert loaded_data["routines"][0]["id"] == "test_routine_1"
+
+
+@pytest.mark.asyncio
+async def test_scheduler_telegram_broadcast_list_and_agent_filtering(tmp_path):
+    """Verify scheduler iterates tg_ch.engines directly (List) and filters traces by routine.agente."""
+    scheduler = BackgroundScheduler(storage_path=tmp_path / "timers.json")
+
+    mock_eng_ricc = MagicMock()
+    mock_eng_ricc.current_agent = "RiccBot"
+    mock_eng_ricc._append_session = AsyncMock()
+
+    mock_eng_talpa = MagicMock()
+    mock_eng_talpa.current_agent = "TalpaBot"
+    mock_eng_talpa._append_session = AsyncMock()
+
+    mock_tg_ch = MagicMock()
+    mock_tg_ch.engines = [mock_eng_ricc, mock_eng_talpa]
+
+    mock_ch_mgr = MagicMock()
+    mock_ch_mgr.get_channel.side_effect = lambda name: mock_tg_ch if name == "telegram" else None
+    scheduler._channel_manager = mock_ch_mgr
+
+    routine = RoutineEntry(
+        id="test_routine_01",
+        nome="Controllo Notturno",
+        tipo="tool",
+        agente="RiccBot",
+        quando="0 2 * * *",
+        tool="web_search",
+    )
+
+    await scheduler._record_causal_trace(
+        routine=routine,
+        tool_called="web_search",
+        tool_args={"query": "test"},
+        synthesis="Tutto ok.",
+    )
+
+    mock_eng_ricc._append_session.assert_called_once()
+    trace_entry = mock_eng_ricc._append_session.call_args[0][0]
+    assert trace_entry["role"] == "system"
+    assert "Controllo Notturno" in trace_entry["content"]
+
+    mock_eng_talpa._append_session.assert_not_called()
+

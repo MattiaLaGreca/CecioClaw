@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from core.channels.telegram_channel import TelegramChannel
+from core.dispatcher import ToolDispatcher
 from core.dispatcher.base_tool import ToolResult
 from core.engine.context_builder import ContextBuilder
 from core.engine.engine_manager import CecioEngine
@@ -259,3 +260,187 @@ def test_agent_instructions_contain_done_and_tool_guides():
         assert "read_file" in content, f"{bot} instructions.md missing read_file"
         assert "write_file" in content, f"{bot} instructions.md missing write_file"
         assert "list_directory" in content, f"{bot} instructions.md missing list_directory"
+
+
+# ==============================================================================
+# 5. Consolidated Post-Tool Directive & Laya Relevance Tests
+# ==============================================================================
+
+@pytest.mark.asyncio
+async def test_post_tool_done_only_suppressed_without_laya():
+    """Verify that assistant response of ONLY <DONE> after a tool is immediately suppressed with zero overhead."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine.agent_config = {"max_iterations": 5}
+    mock_engine.model_config = {}
+    mock_engine.config.get_default.return_value = 25
+    mock_engine.config.get_dict.return_value = {
+        "read_file": {"show_output_chars": -1}
+    }
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine._append_session = AsyncMock()
+    mock_engine._print = MagicMock()
+    mock_engine._print_markdown = MagicMock()
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    tool_call = {"id": "c1", "name": "read_file", "arguments": {"path": "test.txt"}}
+    mock_llm = MagicMock()
+    mock_llm.call_lmstudio = AsyncMock(side_effect=[
+        ("", [tool_call], ""),
+        ("<DONE>", [], "")
+    ])
+    mock_engine._llm_client = mock_llm
+
+    mock_dispatcher = MagicMock()
+    mock_tool_cfg = MagicMock()
+    mock_tool_cfg.default_settings = {"show_output_chars": -1}
+    mock_tool_cfg.name = "read_file"
+    mock_tool_cfg.func = AsyncMock(return_value=ToolResult(success=True, output="Contenuto file mostrato"))
+    mock_dispatcher.get_tool_config.return_value = mock_tool_cfg
+
+    mock_reflex = MagicMock()
+    mock_reflex.is_enabled.return_value = True
+    mock_reflex.check_post_tool_relevance = AsyncMock()
+    mock_engine.reflex_layer = mock_reflex
+
+    reply_callback = AsyncMock()
+    executor = EngineExecutor(mock_engine)
+    await executor.process_input("Leggi il file", mock_dispatcher, MagicMock(), reply_callback=reply_callback)
+
+    mock_reflex.check_post_tool_relevance.assert_not_called()
+    assert reply_callback.call_count == 1
+    assert "🔧" in reply_callback.call_args_list[0][0][0]
+
+
+@pytest.mark.asyncio
+async def test_post_tool_laya_classifies_superfluo_vs_utile():
+    """Verify that assistant text before <DONE> is evaluated by Laya: superfluo is suppressed, utile is sent."""
+    mock_engine = MagicMock()
+    mock_engine.context_window = []
+    mock_engine.context_max_tokens = 4096
+    mock_engine.agent_config = {"max_iterations": 5}
+    mock_engine.model_config = {}
+    mock_engine.config.get_default.return_value = 25
+    mock_engine.config.get_dict.return_value = {
+        "finanza": {"show_output_chars": -1}
+    }
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine._append_session = AsyncMock()
+    mock_engine._print = MagicMock()
+    mock_engine._print_markdown = MagicMock()
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="SysPrompt")
+    mock_engine._context_builder = mock_builder
+
+    # Case A: Superfluous message -> Suppressed
+    mock_llm = MagicMock()
+    tool_call = {"id": "c1", "name": "finanza", "arguments": {}}
+    mock_llm.call_lmstudio = AsyncMock(side_effect=[
+        ("", [tool_call], ""),
+        ("Ho eseguito la registrazione con successo! <DONE>", [], "")
+    ])
+    mock_engine._llm_client = mock_llm
+
+    mock_dispatcher = MagicMock()
+    mock_tool_cfg = MagicMock()
+    mock_tool_cfg.default_settings = {"show_output_chars": -1}
+    mock_tool_cfg.name = "finanza"
+    mock_tool_cfg.func = AsyncMock(return_value=ToolResult(success=True, output="Transazione salvata: 50€"))
+    mock_dispatcher.get_tool_config.return_value = mock_tool_cfg
+
+    mock_reflex = MagicMock()
+    mock_reflex.is_enabled.return_value = True
+    mock_reflex.check_post_tool_relevance = AsyncMock(return_value="superfluo/ovvio")
+    mock_engine.reflex_layer = mock_reflex
+
+    reply_cb_a = AsyncMock()
+    executor = EngineExecutor(mock_engine)
+    await executor.process_input("Aggiungi spesa", mock_dispatcher, MagicMock(), reply_callback=reply_cb_a)
+
+    mock_reflex.check_post_tool_relevance.assert_called_once()
+    assert reply_cb_a.call_count == 1
+
+    # Case B: Useful observation -> Sent with <DONE> stripped
+    mock_engine.context_window = []
+    mock_llm.call_lmstudio = AsyncMock(side_effect=[
+        ("", [tool_call], ""),
+        ("Attenzione: il saldo residuo è sceso sotto i 100€! <DONE>", [], "")
+    ])
+    mock_reflex.check_post_tool_relevance = AsyncMock(return_value="utile")
+
+    reply_cb_b = AsyncMock()
+    executor = EngineExecutor(mock_engine)
+    await executor.process_input("Aggiungi spesa", mock_dispatcher, MagicMock(), reply_callback=reply_cb_b)
+
+    assert reply_cb_b.call_count == 2
+    final_msg = reply_cb_b.call_args_list[1][0][0]
+    assert "Attenzione: il saldo residuo è sceso sotto i 100€!" in final_msg
+    assert "<DONE>" not in final_msg
+
+
+@pytest.mark.asyncio
+async def test_react_post_tool_directive_and_done_handling():
+    """Verify REACT loop post-tool directive: handles <DONE>, <done>, [DONE], and useful text + <DONE>."""
+    mock_engine = MagicMock()
+    mock_engine.current_agent = "DoneAgent"
+    mock_engine.session_id = "done_sess"
+    mock_engine.context_max_tokens = 5000
+    mock_engine.exact_context_tokens = 0
+    mock_engine.config = MagicMock()
+    mock_engine.config.get_default.return_value = 25
+    mock_engine.config.get_dict.return_value = {}
+    mock_engine.agent_config = {}
+    mock_engine.model_config = {}
+    mock_engine._get_context_size_info.return_value = {"tokens": 100}
+    mock_engine._append_session = AsyncMock()
+    mock_engine._context_builder = MagicMock()
+    mock_engine._context_builder.build_system_prompt = AsyncMock(return_value="Sys")
+
+    dispatcher = ToolDispatcher()
+    memory_mgr = MagicMock()
+    executor = EngineExecutor(mock_engine)
+
+    sent_replies = []
+    async def capture_reply(text: str):
+        sent_replies.append(text)
+
+    # 1. Pure <DONE> after tool: output MUST be suppressed, reply_callback NOT called
+    mock_engine.context_window = [
+        {"role": "user", "content": "Verifica il file"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "name": "read_file", "content": "OK", "tool_call_id": "c1"}
+    ]
+    executor._pending_post_tool_check = {"tool_name": "read_file", "tool_output": "OK"}
+
+    mock_llm = MagicMock()
+    mock_llm.call_lmstudio = AsyncMock(return_value=("<DONE>", None, ""))
+    mock_engine._llm_client = mock_llm
+
+    await executor._run_react_iterations(dispatcher, memory_mgr, reply_callback=capture_reply)
+    assert len(sent_replies) == 0, f"Expected 0 replies for bare <DONE>, got {sent_replies}"
+
+    # 2. Variations: <done>, [DONE], and trailing whitespace
+    for variant in ["<done>", "[DONE]", "\n  <DONE>\n  ", "</done>"]:
+        sent_replies.clear()
+        executor._pending_post_tool_check = {"tool_name": "read_file", "tool_output": "OK"}
+        mock_llm.call_lmstudio = AsyncMock(return_value=(variant, None, ""))
+        await executor._run_react_iterations(dispatcher, memory_mgr, reply_callback=capture_reply)
+        assert len(sent_replies) == 0, f"Expected 0 replies for '{variant}', got {sent_replies}"
+
+    # 3. Useful text WITH trailing <DONE>: text dispatched, <DONE> stripped
+    sent_replies.clear()
+    executor._pending_post_tool_check = {"tool_name": "read_file", "tool_output": "OK"}
+    useful_with_done = "Il file contiene la configurazione corretta della porta 8080.\n<DONE>"
+    mock_llm.call_lmstudio = AsyncMock(return_value=(useful_with_done, None, ""))
+
+    await executor._run_react_iterations(dispatcher, memory_mgr, reply_callback=capture_reply)
+    assert len(sent_replies) == 1
+    assert "<DONE>" not in sent_replies[0]
+    assert "<done>" not in sent_replies[0]
+    assert sent_replies[0] == "Il file contiene la configurazione corretta della porta 8080."
+

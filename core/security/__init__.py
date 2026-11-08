@@ -2,6 +2,7 @@
 
 from .security_guard import SecurityGuard, DEFAULT_FORBIDDEN_PATTERNS
 from .security_service import SecurityService, PathAuthResult
+from .context import ToolExecutionContext
 from core.common.path_resolver import SecurityEscalationRequired
 
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     "SecurityService",
     "PathAuthResult",
     "SecurityEscalationRequired",
+    "ToolExecutionContext",
 ]

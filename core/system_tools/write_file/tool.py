@@ -153,12 +153,18 @@ class WriteFileTool(BaseTool):
             result["end_line"] = end_line
         return result
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
+    async def execute(
+        self,
+        args: Dict[str, Any],
+        agent_name: str = "default",
+        execution_context: Optional[Any] = None,
+    ) -> Union[ToolResult, str]:
         """Esegue la scrittura controllata del file con verifica sandbox e creazione cartelle.
 
         Args:
             args: Argomenti strutturati contenenti 'path', 'content', e opzionali 'mode', 'start_line', 'end_line', 'allow_escalation'.
             agent_name: Nome dell'agente chiamante. Defaults to "default".
+            execution_context: Optional ToolExecutionContext carrying sandbox boundary.
 
         Returns:
             ToolResult con messaggio di conferma avvenuta scrittura o errore.
@@ -176,11 +182,13 @@ class WriteFileTool(BaseTool):
 
         # Validazione di sicurezza Sandbox tramite SecurityService
         allow_escalation = bool(args.get("allow_escalation", False))
+        ctx = execution_context or (args.get("_execution_context") if isinstance(args, dict) else None) or (args.get("execution_context") if isinstance(args, dict) else None)
         auth_res = SecurityService.resolve_and_authorize(
             path=path,
             agent_name=agent_name,
             operation="write",
             allow_escalation=allow_escalation,
+            execution_context=ctx,
         )
 
         if not auth_res.is_authorized:

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from core.common import Paths
 from core.common.exceptions import SecurityAccessDeniedError
+from core.common.path_resolver import _is_subpath
 from core.dispatcher.base_tool import BaseTool, ToolResult
 from core.security import SecurityGuard, SecurityService, SecurityEscalationRequired
 
@@ -38,13 +39,24 @@ def _format_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024):.1f} MB"
 
 
-def _is_forbidden_or_hidden(entry: Path, agent_name: str) -> bool:
+def _is_forbidden_or_hidden(entry: Path, agent_name: str, execution_context: Optional[Any] = None) -> bool:
     """Controlla se un elemento figlio è nascosto, di sistema o vietato tramite SecurityGuard."""
     name = entry.name
     if name in SYSTEM_IGNORED_NAMES:
         return True
     if name.startswith(".env") or name.startswith(".git"):
         return True
+
+    if execution_context and getattr(execution_context, "is_sandbox", False):
+        ws = getattr(execution_context, "workspace_dir", None)
+        if ws:
+            ws_res = Path(ws).resolve()
+            try:
+                entry_res = entry.resolve()
+                return not _is_subpath(entry_res, ws_res)
+            except Exception:
+                return True
+        return False
 
     # Verifica di sicurezza dinamica tramite Paths.is_safe / SecurityGuard (Zero-Hardcoding)
     if not Paths.is_safe(entry, agent_name=agent_name):
@@ -166,12 +178,18 @@ class ListDirectoryTool(BaseTool):
             "max_depth": max(1, min(5, max_depth))
         }
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> Union[ToolResult, str]:
+    async def execute(
+        self,
+        args: Dict[str, Any],
+        agent_name: str = "default",
+        execution_context: Optional[Any] = None,
+    ) -> Union[ToolResult, str]:
         """Esegue l'ispezione della cartella con esclusione elementi protetti.
 
         Args:
             args: Argomenti strutturati contenenti 'path', 'recursive', e 'max_depth'.
             agent_name: Nome dell'agente chiamante. Defaults to "default".
+            execution_context: Optional ToolExecutionContext carrying sandbox boundary.
 
         Returns:
             ToolResult con la rappresentazione testuale dell'albero o elenco dei file e cartelle.
@@ -195,11 +213,13 @@ class ListDirectoryTool(BaseTool):
 
         # Validazione di sicurezza Sandbox tramite SecurityService
         allow_escalation = bool(args.get("allow_escalation", False))
+        ctx = execution_context or (args.get("_execution_context") if isinstance(args, dict) else None) or (args.get("execution_context") if isinstance(args, dict) else None)
         auth_res = SecurityService.resolve_and_authorize(
             path=path_str,
             agent_name=agent_name,
             operation="list",
             allow_escalation=allow_escalation,
+            execution_context=ctx,
         )
 
         if not auth_res.is_authorized:
@@ -242,12 +262,12 @@ class ListDirectoryTool(BaseTool):
                 files: List[Tuple[str, int]] = []
 
                 for item in sorted(target_path.iterdir(), key=lambda p: p.name.lower()):
-                    if _is_forbidden_or_hidden(item, agent_name):
+                    if _is_forbidden_or_hidden(item, agent_name, execution_context=ctx):
                         continue
                     if item.is_dir():
                         # Conta elementi interni visibili
                         try:
-                            sub_count = sum(1 for sub in item.iterdir() if not _is_forbidden_or_hidden(sub, agent_name))
+                            sub_count = sum(1 for sub in item.iterdir() if not _is_forbidden_or_hidden(sub, agent_name, execution_context=ctx))
                         except Exception:
                             sub_count = 0
                         dirs.append((item.name, sub_count))
@@ -282,7 +302,7 @@ class ListDirectoryTool(BaseTool):
 
                     try:
                         items = sorted(
-                            [it for it in current.iterdir() if not _is_forbidden_or_hidden(it, agent_name)],
+                            [it for it in current.iterdir() if not _is_forbidden_or_hidden(it, agent_name, execution_context=ctx)],
                             key=lambda x: (not x.is_dir(), x.name.lower())
                         )
                     except Exception:

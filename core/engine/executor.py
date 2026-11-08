@@ -568,12 +568,29 @@ class EngineExecutor:
                     tool_args_to_pass = dict(tool_args)
                     if tool_name == "delega":
                         tool_args_to_pass["_caller_client_id"] = getattr(self._engine, "client_id", "unknown")
+
+                    from core.security.context import ToolExecutionContext
+                    exec_ctx = getattr(self._engine, "execution_context", None)
+                    if not isinstance(exec_ctx, ToolExecutionContext):
+                        if getattr(self._engine, "is_sandbox", False) is True or (isinstance(getattr(self._engine, "sandbox_id", None), str) and getattr(self._engine, "sandbox_id")):
+                            exec_ctx = ToolExecutionContext(
+                                is_sandbox=bool(getattr(self._engine, "is_sandbox", False)),
+                                sandbox_id=getattr(self._engine, "sandbox_id", None),
+                                workspace_dir=getattr(self._engine, "workspace_dir", None),
+                                agent_id=getattr(self._engine, "current_agent", None),
+                            )
+                        else:
+                            exec_ctx = None
                     try:
                         import inspect
-                        if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                            tool_res_raw = await tool_registry_obj.func(tool_args_to_pass, self._engine.current_agent)
-                        else:
-                            tool_res_raw = await tool_registry_obj.func(tool_args_to_pass)
+                        func_sig = inspect.signature(tool_registry_obj.func)
+                        call_kwargs = {}
+                        if "agent_name" in func_sig.parameters:
+                            call_kwargs["agent_name"] = self._engine.current_agent
+                        if "execution_context" in func_sig.parameters:
+                            call_kwargs["execution_context"] = exec_ctx
+
+                        tool_res_raw = await tool_registry_obj.func(tool_args_to_pass, **call_kwargs)
                         
                         if not isinstance(tool_res_raw, ToolResult):
                             tool_res_raw = ToolResult(success=True, output=str(tool_res_raw))
@@ -626,10 +643,14 @@ class EngineExecutor:
                             # Riesegui con allow_escalation=True
                             tool_args["allow_escalation"] = True
                             import inspect
-                            if "agent_name" in inspect.signature(tool_registry_obj.func).parameters:
-                                tool_res_raw = await tool_registry_obj.func(tool_args, self._engine.current_agent)
-                            else:
-                                tool_res_raw = await tool_registry_obj.func(tool_args)
+                            func_sig = inspect.signature(tool_registry_obj.func)
+                            call_kwargs = {}
+                            if "agent_name" in func_sig.parameters:
+                                call_kwargs["agent_name"] = self._engine.current_agent
+                            if "execution_context" in func_sig.parameters:
+                                call_kwargs["execution_context"] = exec_ctx
+
+                            tool_res_raw = await tool_registry_obj.func(tool_args, **call_kwargs)
 
                             if not isinstance(tool_res_raw, ToolResult):
                                 tool_res_raw = ToolResult(success=True, output=str(tool_res_raw))

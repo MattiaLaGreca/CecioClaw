@@ -179,12 +179,24 @@ def get_data_paths(base_dir: Optional[Path] = None) -> Dict[str, Path]:
         Dict con chiavi 'csv', 'categories', 'state'
     """
     if base_dir is not None:
-        base_path = Path(base_dir)
-        if (base_path / 'transactions.csv').exists() or (base_path / 'state.json').exists():
+        base_path = Path(base_dir).resolve()
+        is_sandbox_ws = (base_path.name == "workspace") or ("sandboxes" in base_path.parts) or ("sandbox" in str(base_path).lower())
+
+        if is_sandbox_ws:
+            data_dir = base_path
+            categories_path = base_path / 'categories.json'
+        elif (base_path / 'transactions.csv').exists() or (base_path / 'state.json').exists():
             data_dir = base_path
             categories_path = (
                 base_path / 'categories.json'
                 if (base_path / 'categories.json').exists()
+                else (Path(__file__).parent / 'categories.json')
+            )
+        elif (base_path / 'data' / 'Contabilità').exists():
+            data_dir = base_path / 'data' / 'Contabilità'
+            categories_path = (
+                data_dir / 'categories.json'
+                if (data_dir / 'categories.json').exists()
                 else (Path(__file__).parent / 'categories.json')
             )
         else:

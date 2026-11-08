@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Optional, Union, List, Set, Tuple
 
 from core.common import Paths
+from core.common.exceptions import SecurityAccessDeniedError
 from core.common.async_io import _sync_read_text, _sync_atomic_write_text
 from core.common.path_resolver import (
     ROOT,
@@ -141,6 +142,7 @@ class SecurityService:
         agent_name: str,
         operation: str = "read",
         allow_escalation: bool = False,
+        execution_context: Optional[Any] = None,
     ) -> PathAuthResult:
         """Resolve and authorize a target filesystem path for a given agent and operation.
 
@@ -149,6 +151,7 @@ class SecurityService:
             agent_name: Requesting agent identifier.
             operation: Operation type ("read", "write", "edit", "append", "delete", "list").
             allow_escalation: Whether privilege escalation has already been granted.
+            execution_context: Optional ToolExecutionContext carrying sandbox boundary.
 
         Returns:
             PathAuthResult indicating authorization status, resolved path, and error details.
@@ -162,8 +165,35 @@ class SecurityService:
                 error_message="Percorso non specificato (None).",
             )
 
-        raw_str = str(path).strip()
         op = (operation or "read").strip().lower()
+
+        # Strict Default-Deny Sandbox Confinement
+        if execution_context and getattr(execution_context, "is_sandbox", False):
+            try:
+                safe_path = SecurityGuard.assert_sandbox_safe(path, execution_context)
+                if safe_path.name.lower() in IMMUTABLE_SYSTEM_FILES and op in ("write", "edit", "append", "delete"):
+                    return PathAuthResult(
+                        is_authorized=False,
+                        resolved_path=safe_path,
+                        escalation_eligible=False,
+                        error_type="ImmutableSystemPrompt",
+                        error_message="Accesso negato: i file di identità e prompt di sistema sono immutabili per ragioni di sicurezza.",
+                    )
+                return PathAuthResult(
+                    is_authorized=True,
+                    resolved_path=safe_path,
+                    escalation_eligible=False,
+                )
+            except SecurityAccessDeniedError as e:
+                return PathAuthResult(
+                    is_authorized=False,
+                    resolved_path=None,
+                    escalation_eligible=False,
+                    error_type="SandboxEscapeDenied",
+                    error_message=f"Accesso negato: {e}",
+                )
+
+        raw_str = str(path).strip()
 
         # 1. Se path è vuoto o . / ./, risolve nella prima directory consentita per l'agente
         if not raw_str or raw_str in (".", "./", ".\\"):

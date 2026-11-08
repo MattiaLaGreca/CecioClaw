@@ -613,3 +613,86 @@ async def test_telegram_end_to_end_gated_tool_execution(telegram_channel):
     assert len(tool_msgs) == 1
     assert tool_msgs[0]["content"] == "Sensitive action done!"
 
+
+# =====================================================================
+# 5. Consolidated RBAC & Orphaned Buttons Tests
+# =====================================================================
+
+@pytest.mark.asyncio
+async def test_button_callback_orphaned_or_expired_button():
+    """Verify clicking an expired or orphaned button shows alert and edits message without error."""
+    mock_store = MagicMock(spec=ConfigStore)
+    mock_store.get_dict.return_value = {"telegram_allowed_users": ["12345"]}
+    tg = TelegramChannel(config_store=mock_store)
+
+    _, btn_handler = tg._create_handlers("BradiBot", {})
+
+    query_update = MagicMock()
+    query_update.callback_query.data = "gate_approve_unknown99"
+    query_update.callback_query.answer = AsyncMock()
+    query_update.callback_query.edit_message_text = AsyncMock()
+
+    await btn_handler(query_update, MagicMock())
+
+    query_update.callback_query.answer.assert_called_once_with(
+        "⚠️ Richiesta scaduta o non più valida.", show_alert=True
+    )
+    query_update.callback_query.edit_message_text.assert_called_once()
+    assert "Richiesta scaduta o annullata dal riavvio" in query_update.callback_query.edit_message_text.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_button_callback_rbac_unauthorized_user_blocked():
+    """Verify unauthorized user clicking an approval button is blocked with native alert."""
+    mock_store = MagicMock(spec=ConfigStore)
+    mock_store.get_dict.return_value = {
+        "telegram_allowed_users": ["12345"],  # User 12345 is allowed/admin
+    }
+    tg = TelegramChannel(config_store=mock_store)
+
+    # Setup pending approval requested by user 12345
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+    approval_id = "testappr1"
+    tg.pending_approvals[approval_id] = future
+    tg._pending_approval_meta[approval_id] = {
+        "tool_name": "delete_file",
+        "chat_id": "99999",
+        "user_id": "12345",
+        "timestamp": 123456789.0,
+    }
+
+    _, btn_handler = tg._create_handlers("BradiBot", {})
+
+    # Attacker 77777 clicks the button
+    attacker_update = MagicMock()
+    attacker_update.callback_query.data = f"gate_approve_{approval_id}"
+    attacker_update.callback_query.from_user.id = 77777
+    attacker_update.callback_query.from_user.username = "intruder"
+    attacker_update.callback_query.answer = AsyncMock()
+    attacker_update.callback_query.edit_message_text = AsyncMock()
+
+    await btn_handler(attacker_update, MagicMock())
+
+    attacker_update.callback_query.answer.assert_called_once_with(
+        "⛔ Non sei autorizzato ad interagire con questa richiesta.", show_alert=True
+    )
+    attacker_update.callback_query.edit_message_text.assert_not_called()
+    assert not future.done()
+
+    # Now authorized user 12345 clicks the button
+    auth_update = MagicMock()
+    auth_update.callback_query.data = f"gate_approve_{approval_id}"
+    auth_update.callback_query.from_user.id = 12345
+    auth_update.callback_query.from_user.username = "owner"
+    auth_update.callback_query.answer = AsyncMock()
+    auth_update.callback_query.edit_message_text = AsyncMock()
+
+    await btn_handler(auth_update, MagicMock())
+
+    assert future.done()
+    assert future.result() is True
+    auth_update.callback_query.answer.assert_called_once_with()
+    auth_update.callback_query.edit_message_text.assert_called_once()
+
+

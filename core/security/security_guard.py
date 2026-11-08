@@ -13,12 +13,14 @@ from core.common.path_resolver import (
     _get_configured_forbidden_paths,
     _get_agent_allowed_dirs,
 )
+from core.security.context import ToolExecutionContext
 
 __all__ = [
     "ROOT",
     "DEFAULT_FORBIDDEN_PATTERNS",
     "SecurityGuard",
     "SecurityEscalationRequired",
+    "ToolExecutionContext",
     "_is_subpath",
     "_get_configured_forbidden_paths",
     "_get_agent_allowed_dirs",

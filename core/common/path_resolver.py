@@ -7,14 +7,14 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union, Any, Dict
 
 from core.common.exceptions import SecurityAccessDeniedError
 
 # ------------------------------------------------------------------
 # 1. Rilevamento automatico della root del progetto
 # ------------------------------------------------------------------
-ROOT = Path(__file__).parent.parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 
 # ------------------------------------------------------------------
 # 2. Pattern vietati predefiniti (DEFAULT_FORBIDDEN_PATTERNS)
@@ -331,6 +331,53 @@ class SecurityGuard:
             raise SecurityAccessDeniedError(err_msg or f"Accesso negato per il percorso '{path}'.")
         return resolved
 
+    @classmethod
+    def assert_sandbox_safe(
+        cls,
+        target_path: Union[str, Path, None],
+        ctx: Optional[Any] = None,
+    ) -> Path:
+        """Enforce strict default-deny boundary for sandboxed or production execution.
+
+        Args:
+            target_path: Relative or absolute path to check and resolve.
+            ctx: Optional ToolExecutionContext carrying sandbox boundary.
+
+        Returns:
+            Resolved Path strictly contained within sandbox workspace (or project root if non-sandbox).
+
+        Raises:
+            SecurityAccessDeniedError: If the target path escapes workspace or is external.
+        """
+        if ctx is None or not getattr(ctx, "is_sandbox", False):
+            if target_path is None:
+                raise SecurityAccessDeniedError("Percorso non specificato (None).")
+            base = (ROOT / "main_workspace").resolve()
+            target_str = str(target_path).strip() if target_path is not None else ""
+            if not target_str or target_str in (".", "./", ".\\"):
+                return base
+            raw = Path(target_path)
+            resolved = raw.resolve() if (raw.is_absolute() or raw.anchor) else (base / raw).resolve()
+            if not _is_subpath(resolved, ROOT.resolve()):
+                raise SecurityAccessDeniedError(f"Access denied: {resolved} is outside root {ROOT}")
+            return resolved
+
+        if not getattr(ctx, "workspace_dir", None):
+            raise SecurityAccessDeniedError("Access denied: Sandbox context missing workspace_dir")
+
+        ws_resolved = Path(ctx.workspace_dir).resolve()
+        if target_path is None or str(target_path).strip() in ("", ".", "./", ".\\"):
+            return ws_resolved
+
+        raw = Path(target_path)
+        resolved = raw.resolve() if (raw.is_absolute() or raw.anchor) else (ws_resolved / raw).resolve()
+
+        if not _is_subpath(resolved, ws_resolved):
+            raise SecurityAccessDeniedError(
+                f"Access denied: {resolved} is outside sandbox workspace {ws_resolved}"
+            )
+        return resolved
+
 
 # ------------------------------------------------------------------
 # 4. Struttura unificata Paths con accesso via dot-notation
@@ -344,13 +391,14 @@ class Paths:
     workspace = ROOT / "main_workspace"
     sessions = ROOT / "sessions"
     tools = ROOT / "tools"
-    config_template = ROOT / "config_template.yaml"
+    templates = ROOT / "templates"
+    config_template = ROOT / "templates" / "config.template.yaml"
     config = ROOT / "config.yaml"
     routines = ROOT / "routines.yaml"
-    routines_template = ROOT / "routines_template.yaml"
+    routines_template = ROOT / "templates" / "routines.template.yaml"
     heartbeat = ROOT / "heartbeat.yaml"
-    heartbeat_template = ROOT / "heartbeat_template.yaml"
-    timers = ROOT / "sessions" / "timers.json"
+    heartbeat_template = ROOT / "templates" / "heartbeat.template.yaml"
+    timers = ROOT / "timers.json"
     requirements = ROOT / "requirements.txt"
 
     @staticmethod
@@ -374,3 +422,48 @@ class Paths:
     def assert_safe(path: str | Path, *, base: Optional[Path] = None, agent_name: Optional[str] = None) -> Path:
         """Risolve il percorso canonico sicuro o solleva SecurityAccessDeniedError tramite SecurityGuard."""
         return SecurityGuard.assert_safe(path, base=base, agent_name=agent_name)
+
+    @staticmethod
+    def assert_sandbox_safe(target_path: Union[str, Path, None], ctx: Optional[Any] = None) -> Path:
+        """Enforce strict default-deny boundary via SecurityGuard."""
+        return SecurityGuard.assert_sandbox_safe(target_path, ctx=ctx)
+
+    @staticmethod
+    def resolve_workspace(
+        target_or_sandbox_id: Union[str, Path] = "",
+        base_dir: Optional[Path] = None,
+        ctx: Optional[Any] = None,
+    ) -> Path:
+        """Risolve il percorso workspace o inizializza lo spazio di lavoro sandbox.
+
+        Args:
+            target_or_sandbox_id: Percorso relativo all'interno del workspace, o ID sandbox per il provisioning.
+            base_dir: Cartella base alternativa per la root delle sandbox (default: Paths.root / 'sandboxes').
+            ctx: ToolExecutionContext opzionale.
+
+        Returns:
+            Path canonico al workspace o al percorso richiesto.
+        """
+        if ctx is not None and getattr(ctx, "is_sandbox", False):
+            return SecurityGuard.assert_sandbox_safe(target_or_sandbox_id, ctx=ctx)
+
+        if ctx is not None:
+            base = Paths.workspace.resolve()
+            target_str = str(target_or_sandbox_id).strip() if target_or_sandbox_id is not None else ""
+            if not target_str or target_str in (".", "./", ".\\"):
+                return base
+            raw = Path(target_or_sandbox_id)
+            return raw.resolve() if (raw.is_absolute() or raw.anchor) else (base / raw).resolve()
+
+        target_str = str(target_or_sandbox_id).strip() if target_or_sandbox_id is not None else ""
+        if base_dir is not None or (target_str and "/" not in target_str and "\\" not in target_str and not (Paths.root / target_str).exists()):
+            sandboxes_root = Path(base_dir).resolve() if base_dir is not None else (Paths.root / "sandboxes").resolve()
+            ws = (sandboxes_root / target_str / "workspace").resolve() if target_str else sandboxes_root
+            ws.mkdir(parents=True, exist_ok=True)
+            return ws
+
+        if not target_str or target_str in (".", "./", ".\\"):
+            return Paths.workspace.resolve()
+
+        raw = Path(target_or_sandbox_id)
+        return raw.resolve() if (raw.is_absolute() or raw.anchor) else (Paths.workspace / raw).resolve()

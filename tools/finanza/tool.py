@@ -280,12 +280,18 @@ class FinanzaTool(BaseTool):
         # Custom or unknown command (e.g. 'main')
         return {"action": tokens[0], "args": tokens[1:]}
 
-    async def execute(self, args: Dict[str, Any], agent_name: str = "default") -> ToolResult:
+    async def execute(
+        self,
+        args: Dict[str, Any],
+        agent_name: str = "default",
+        execution_context: Optional[Any] = None,
+    ) -> ToolResult:
         """Execute a finanza command received as structured JSON dictionary.
 
         Args:
             args: Dictionary containing 'action' and optional action parameters.
             agent_name: Name of the agent invoking the tool. Defaults to "default".
+            execution_context: Optional ToolExecutionContext carrying sandbox boundary.
 
         Returns:
             ToolResult containing output of the finance operation or help/error text.
@@ -294,26 +300,38 @@ class FinanzaTool(BaseTool):
             args = self.parse_cli_args(args)
         elif "command" in args and "action" not in args:
             args = self.parse_cli_args(args["command"])
-            
+
+        ctx = execution_context or (args.get("_execution_context") if isinstance(args, dict) else None) or (args.get("execution_context") if isinstance(args, dict) else None)
+        active_tracker = self.tracker
+        if ctx and getattr(ctx, "is_sandbox", False):
+            ws_dir = getattr(ctx, "workspace_dir", None)
+            if not ws_dir:
+                from core.common.exceptions import SecurityAccessDeniedError
+                raise SecurityAccessDeniedError("Access denied: Sandbox context missing workspace_dir")
+            active_tracker = FinanceTracker(base_dir=ws_dir)
+            from core.security.security_guard import SecurityGuard
+            for p in active_tracker.data_paths.values():
+                SecurityGuard.assert_sandbox_safe(p, ctx)
+
         if not args:
-            if hasattr(self.tracker, "cmd_help"):
-                res = self.tracker.cmd_help()
+            if hasattr(active_tracker, "cmd_help"):
+                res = active_tracker.cmd_help()
                 out = await res if inspect.isawaitable(res) else res
                 return ToolResult(success=True, output=str(out))
             return ToolResult(success=False, output="Nessuna azione specificata.", error="Missing action")
 
         action = str(args.get("action", "")).lower().replace('-', '_')
         if not action or action == "help":
-            if hasattr(self.tracker, "cmd_help"):
-                res = self.tracker.cmd_help()
+            if hasattr(active_tracker, "cmd_help"):
+                res = active_tracker.cmd_help()
                 out = await res if inspect.isawaitable(res) else res
                 return ToolResult(success=True, output=str(out))
             return ToolResult(success=False, output="Nessuna azione specificata.", error="Missing action")
 
         # Dispatch to internal tracker method
         method_name = f'cmd_{action}'
-        method = getattr(self.tracker, method_name, None)
-        
+        method = getattr(active_tracker, method_name, None)
+
         if not method:
             return ToolResult(
                 success=False,
@@ -322,15 +340,15 @@ class FinanzaTool(BaseTool):
             )
 
         # Pass structured arguments directly, eliminating positional string adapter
-        call_kwargs = {k: v for k, v in args.items() if k != "action"}
-        
+        call_kwargs = {k: v for k, v in args.items() if k not in ("action", "_execution_context", "execution_context")}
+
         try:
             if "args" in call_kwargs:
                 # Direct passthrough for custom arguments (e.g. legacy main or custom subcommands)
                 result = method(call_kwargs["args"])
             else:
                 result = method(**call_kwargs)
-                
+
             if inspect.isawaitable(result):
                 result = await result
             return ToolResult(success=True, output=str(result))

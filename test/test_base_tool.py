@@ -5,10 +5,11 @@ import asyncio
 from typing import Dict, Any, Union
 from unittest.mock import MagicMock, AsyncMock, patch
 
-from core.dispatcher.base_tool import BaseTool
+from core.dispatcher.base_tool import BaseTool, ToolResult
 from core.dispatcher.tool_config import ToolConfig
 from core.dispatcher.dispatcher import ToolDispatcher
 from core.dispatcher.tool_loader import load_all_tools
+from core.engine.executor import EngineExecutor
 from tools.web_search.tool import WebSearchTool
 from tools.finanza.tool import FinanzaTool, FinanceTrackerTool
 
@@ -373,3 +374,291 @@ async def test_system_tools_discovery_and_class_aliases():
     assert dispatcher.command_aliases.get("memory_search") == "cerca_memoria"
     assert dispatcher.command_aliases.get("ls") == "list_directory"
     assert dispatcher.command_aliases.get("dir") == "list_directory"
+
+
+# ---------------------------------------------------------------------------
+# 6. Consolidated Tests from Audit & Hardening Suites
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_all_system_and_external_tools_basetool_contracts():
+    """Verify all 9 system tools and 4 external tools fulfill the BaseTool contract."""
+    dispatcher = ToolDispatcher()
+    await dispatcher.load_tools()
+
+    expected_system_primaries = {
+        "read_file": "path",
+        "write_file": "path",
+        "list_directory": "path",
+        "cerca_memoria": "query",
+        "summarize_session": "session_id",
+        "timer": "quando",
+        "routine": "id",
+        "heartbeat": "azione",
+        "delega": "agente",
+    }
+
+    for name, expected_primary in expected_system_primaries.items():
+        assert name in dispatcher.tools_registry, f"System tool '{name}' not found in registry"
+        cfg = dispatcher.get_tool_config(name)
+        assert cfg.tool_instance is not None
+        assert isinstance(cfg.tool_instance, BaseTool)
+        assert cfg.tool_instance.get_primary_parameter() == expected_primary
+        assert len(cfg.tool_instance.get_reflex_criteria()) > 20
+
+    # Verify system tools implementation
+    import core.system_tools.read_file.tool as sys_rf
+    import core.system_tools.write_file.tool as sys_wf
+    import core.system_tools.list_directory.tool as sys_ls
+    import core.system_tools.cerca_memoria.tool as sys_cm
+
+    assert issubclass(sys_rf.ReadFileTool, BaseTool)
+    assert issubclass(sys_wf.WriteFileTool, BaseTool)
+    assert issubclass(sys_ls.ListDirectoryTool, BaseTool)
+    assert issubclass(sys_cm.CercaMemoriaTool, BaseTool)
+
+
+def test_all_9_system_tools_backward_compatible_import_stubs():
+    """Verify all 9 system tools are importable from core.system_tools.<name>.tool with full compatibility."""
+    tool_modules = [
+        ("cerca_memoria", "CercaMemoriaTool"),
+        ("delega", "DelegaTool"),
+        ("heartbeat", "HeartbeatTool"),
+        ("list_directory", "ListDirectoryTool"),
+        ("read_file", "ReadFileTool"),
+        ("routine", "RoutineTool"),
+        ("summarize_session", "SummarizeSessionTool"),
+        ("timer", "TimerTool"),
+        ("write_file", "WriteFileTool"),
+    ]
+
+    for mod_name, class_name in tool_modules:
+        core_mod = __import__(f"core.system_tools.{mod_name}.tool", fromlist=[class_name])
+        tool_cls = getattr(core_mod, class_name)
+        assert issubclass(tool_cls, BaseTool)
+        inst = tool_cls()
+        assert isinstance(inst, BaseTool)
+
+
+def test_all_9_system_tools_primary_parameters():
+    """Verify get_primary_parameter() contract across all 9 system tools."""
+    from core.system_tools.cerca_memoria.tool import CercaMemoriaTool
+    from core.system_tools.delega.tool import DelegaTool
+    from core.system_tools.heartbeat.tool import HeartbeatTool
+    from core.system_tools.list_directory.tool import ListDirectoryTool
+    from core.system_tools.read_file.tool import ReadFileTool
+    from core.system_tools.routine.tool import RoutineTool
+    from core.system_tools.summarize_session.tool import SummarizeSessionTool
+    from core.system_tools.timer.tool import TimerTool
+    from core.system_tools.write_file.tool import WriteFileTool
+
+    expected_params = {
+        "cerca_memoria": "query",
+        "delega": "agente",
+        "heartbeat": "azione",
+        "list_directory": "path",
+        "read_file": "path",
+        "routine": "id",
+        "summarize_session": "session_id",
+        "timer": "quando",
+        "write_file": "path",
+    }
+
+    instances = [
+        CercaMemoriaTool(), DelegaTool(), HeartbeatTool(),
+        ListDirectoryTool(), ReadFileTool(), RoutineTool(),
+        SummarizeSessionTool(), TimerTool(), WriteFileTool()
+    ]
+
+    for tool in instances:
+        expected = expected_params[tool.name]
+        assert tool.get_primary_parameter() == expected, (
+            f"Tool {tool.name} returned {tool.get_primary_parameter()!r}, expected {expected!r}"
+        )
+
+
+@pytest.mark.asyncio
+async def test_tool_loader_no_duplicates_and_system_tools_precedence():
+    """Verify tool_loader discovers tools without duplicate registrations and system_tools take precedence."""
+    dispatcher = ToolDispatcher()
+    await dispatcher.load_tools()
+
+    assert len(dispatcher.tools_registry) > 0
+
+    for tool_name in ["read_file", "write_file", "list_directory", "cerca_memoria", "timer", "routine", "heartbeat", "delega", "summarize_session"]:
+        assert tool_name in dispatcher.tools_registry
+        t_conf = dispatcher.tools_registry[tool_name]
+        assert t_conf.is_native is True
+        mod_name = type(t_conf.tool_instance).__module__
+        assert "core.system_tools" in mod_name, f"Expected core.system_tools in {mod_name}"
+
+
+def test_tool_result_contains_and_equality():
+    """Verify ToolResult supports 'in', '==', and string attribute delegations."""
+    res_ok = ToolResult(success=True, output="Operazione completata con successo", error=None)
+    res_fail = ToolResult(success=False, output="Errore irreversibile nel caricamento", error="Errore 500")
+
+    assert "completata" in res_ok
+    assert "irreversibile" in res_fail
+    assert "inesistente" not in res_ok
+
+    assert res_ok == "Operazione completata con successo"
+    assert res_fail == "Errore irreversibile nel caricamento"
+    assert res_ok == ToolResult(success=True, output="Operazione completata con successo", error=None)
+
+    assert res_ok.startswith("Operazione")
+    assert res_ok.lower().endswith("successo")
+    assert len(res_ok.splitlines()) == 1
+
+
+def test_executor_string_false_negative_fix():
+    """Verify Executor does not mark as failure outputs mentioning 'nessun errore' or '0 errori'."""
+    assert EngineExecutor._evaluate_legacy_tool_success("Esecuzione terminata con successo: nessun errore riscontrato.") is True
+    assert EngineExecutor._evaluate_legacy_tool_success("Test passati: 42, 0 errori.") is True
+    assert EngineExecutor._evaluate_legacy_tool_success("Operazione completata senza errore.") is True
+    assert EngineExecutor._evaluate_legacy_tool_success("0 error found in processing.") is True
+
+    assert EngineExecutor._evaluate_legacy_tool_success("Errore: impossibile trovare il file specificato.") is False
+    assert EngineExecutor._evaluate_legacy_tool_success("❌ Command failed.") is False
+
+
+def test_tool_result_dataclass():
+    """Verify ToolResult dataclass fields and string conversion."""
+    res_ok = ToolResult(success=True, output="Operazione riuscita con successo")
+    assert res_ok.success is True
+    assert str(res_ok) == "Operazione riuscita con successo"
+    assert res_ok.error is None
+    assert res_ok.data is None
+
+    res_err = ToolResult(
+        success=False,
+        output="Fallimento critico",
+        error="Dettaglio errore interno",
+        data={"code": 500}
+    )
+    assert res_err.success is False
+    assert str(res_err) == "Fallimento critico"
+    assert res_err.error == "Dettaglio errore interno"
+    assert res_err.data == {"code": 500}
+
+
+def _create_mock_engine_for_executor():
+    mock_engine = MagicMock()
+    mock_engine.current_agent = "RiccBot"
+    mock_engine.session_id = "test_sess"
+    mock_engine.context_max_tokens = 4000
+    mock_engine.context_window = []
+    mock_engine._append_session = AsyncMock()
+    mock_engine._print_markdown = MagicMock()
+    mock_engine._print = MagicMock()
+    mock_engine._check_context_saturation = AsyncMock()
+    mock_engine.agent_config = {"streaming": False}
+    mock_engine.model_config = {}
+    mock_engine.config.get_default.return_value = 25
+    mock_engine.config.get_dict.return_value = {"test_tool": {}}
+
+    mock_builder = MagicMock()
+    mock_builder.build_system_prompt = AsyncMock(return_value="System Prompt")
+    mock_engine._context_builder = mock_builder
+
+    mock_llm = MagicMock()
+    mock_llm.call_lmstudio = AsyncMock()
+    mock_llm.call_api = AsyncMock()
+    mock_engine._llm_client = mock_llm
+    return mock_engine
+
+
+@pytest.mark.asyncio
+async def test_executor_tool_result_failure_without_colon():
+    """Verify executor handles ToolResult(success=False) even without colon 'errore:'."""
+    mock_engine = _create_mock_engine_for_executor()
+
+    async def mock_tool_func(args, agent_name="default"):
+        return ToolResult(
+            success=False,
+            output="Execution failed because file is missing",
+            error="FileNotFound"
+        )
+
+    mock_dispatcher = MagicMock()
+    tool_cfg = MagicMock()
+    tool_cfg.name = "test_tool"
+    tool_cfg.func = mock_tool_func
+    tool_cfg.default_settings = {"keep_to_context": "on_failure", "show_output_chars": -1}
+    mock_dispatcher.get_tool_config.return_value = tool_cfg
+
+    executor = EngineExecutor(mock_engine)
+
+    tool_calls = [{
+        "id": "call_fail_01",
+        "name": "test_tool",
+        "arguments": {}
+    }]
+
+    mock_engine._llm_client.call_lmstudio = AsyncMock(side_effect=[
+        ("", tool_calls, ""),
+        ("Final answer after tool", [], "")
+    ])
+
+    await executor.process_input("Trigger tool", mock_dispatcher, MagicMock())
+
+    tool_msgs = [m for m in mock_engine.context_window if m.get("role") == "tool"]
+    assert len(tool_msgs) == 1
+    assert "Execution failed because file is missing" in tool_msgs[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_executor_tool_result_success_with_colon():
+    """Verify executor handles ToolResult(success=True) even if output contains a colon."""
+    mock_engine = _create_mock_engine_for_executor()
+
+    async def mock_tool_func(args, agent_name="default"):
+        return ToolResult(
+            success=True,
+            output="Status: Completed successfully without errors: 100% done"
+        )
+
+    mock_dispatcher = MagicMock()
+    tool_cfg = MagicMock()
+    tool_cfg.name = "test_tool"
+    tool_cfg.func = mock_tool_func
+    tool_cfg.default_settings = {"keep_to_context": "on_failure", "show_output_chars": -1}
+    mock_dispatcher.get_tool_config.return_value = tool_cfg
+
+    executor = EngineExecutor(mock_engine)
+
+    tool_calls = [{
+        "id": "call_succ_01",
+        "name": "test_tool",
+        "arguments": {}
+    }]
+
+    mock_engine._llm_client.call_lmstudio = AsyncMock(side_effect=[
+        ("", tool_calls, ""),
+        ("Final answer", [], "")
+    ])
+
+    await executor.process_input("Trigger tool", mock_dispatcher, MagicMock())
+
+    tool_msgs = [m for m in mock_engine.context_window if m.get("role") == "tool"]
+    assert len(tool_msgs) == 1
+    assert "Output omitted to save context" in tool_msgs[0]["content"]
+    assert "Action completed successfully" in tool_msgs[0]["content"]
+    assert "Status: Completed successfully" not in tool_msgs[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_dynamic_loading_all_12_tools_including_finanza():
+    """Verify tool_loader dynamically loads all 12 tools without circular import errors."""
+    d = ToolDispatcher()
+    await d.load_tools()
+
+    expected_tools = [
+        "cerca_memoria", "delega", "fetch_web_page", "finanza", "heartbeat",
+        "list_directory", "read_file", "routine", "summarize_session",
+        "timer", "web_search", "write_file"
+    ]
+    for tool_name in expected_tools:
+        assert tool_name in d.tools_registry, f"Tool '{tool_name}' missing from tools_registry"
+    assert len(d.tools_registry) >= 12
+

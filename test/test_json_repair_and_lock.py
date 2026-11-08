@@ -265,3 +265,81 @@ async def test_turn_concurrency_lock_blocks_hot_reload():
     refresh_finish_idx = events.index("refresh_completed")
     assert refresh_finish_idx > turn_finish_idx, "Hot-reload must wait for turn completion before completing"
     assert not engine._turn_lock.locked(), "Turn lock must be unlocked after all operations"
+
+
+# ==============================================================================
+# 7. CONSOLIDATED ARGUMENT NORMALIZATION TESTS
+# ==============================================================================
+
+def test_normalize_tool_arguments_all_tools_and_aliases_zero_hardcoding():
+    """Verify normalize_tool_arguments infers primary parameters for all tools and aliases without hardcoding."""
+    test_cases = [
+        # Tool canonical names
+        ("read_file", "main_workspace/doc.md", "path"),
+        ("write_file", "notes.txt", "path"),
+        ("list_directory", "main_workspace", "path"),
+        ("cerca_memoria", "ricerca semantica", "query"),
+        ("summarize_session", "session_12345", "session_id"),
+        ("timer", "10m Promemoria", "quando"),
+        ("routine", "backup_giornaliero", "id"),
+        ("heartbeat", "trigger", "azione"),
+        ("delega", "TalpaBot", "agente"),
+        ("fetch_web_page", "https://news.ycombinator.com", "url"),
+        ("web_search", "python 3.12 async io", "query"),
+        ("chiedi_oracolo", "qual è la capitale della Francia?", "domanda"),
+        # Tool aliases
+        ("ls", "agents/BradiBot", "path"),
+        ("dir", "agents/RiccBot", "path"),
+        ("recall", "vecchie discussioni architettura", "query"),
+        ("memory_search", "obiettivi finanziari", "query"),
+        ("promemoria", "2h svegliami", "quando"),
+        ("sveglia", "domani alle 8", "quando"),
+        ("pianifica", "controllo_server", "id"),
+        ("hb", "status", "azione"),
+        ("summarize", "sess_abc", "session_id"),
+        ("delega_task", "GeneralWorker", "agente"),
+    ]
+
+    for tool_or_alias, scalar_val, expected_key in test_cases:
+        res = normalize_tool_arguments(scalar_val, tool_name=tool_or_alias)
+        assert expected_key in res, (
+            f"Failed for '{tool_or_alias}': expected key '{expected_key}', got {res}"
+        )
+        assert res[expected_key] == scalar_val
+
+    # Imperfect JSON repairs
+    # 1. Single quotes & trailing commas
+    res1 = normalize_tool_arguments("{'path': 'notes.md', 'limit': 100, }", tool_name="read_file")
+    assert res1 == {"path": "notes.md", "limit": 100}
+
+    # 2. Markdown code fences
+    res2 = normalize_tool_arguments("```json\n{\"query\": \"informazioni su Lotti\"}\n```", tool_name="cerca_memoria")
+    assert res2 == {"query": "informazioni su Lotti"}
+
+    # 3. Boolean and None literals
+    res3 = normalize_tool_arguments("{'id': 'job1', 'active': true, 'schedule': null}", tool_name="routine")
+    assert res3 == {"id": "job1", "active": True, "schedule": None}
+
+
+def test_argument_normalization_for_system_tools():
+    """Verify normalize_tool_arguments accurately maps raw scalars and free text using primary parameters."""
+    from core.system_tools.list_directory.tool import ListDirectoryTool
+    from core.system_tools.summarize_session.tool import SummarizeSessionTool
+    from core.system_tools.read_file.tool import ReadFileTool
+
+    # ListDirectoryTool: raw string should map to 'path'
+    res_ls = normalize_tool_arguments("main_workspace/docs", tool=ListDirectoryTool())
+    assert res_ls == {"path": "main_workspace/docs"}
+
+    # SummarizeSessionTool: raw string should map to 'session_id'
+    res_sum = normalize_tool_arguments("1720000000_cli", tool=SummarizeSessionTool())
+    assert res_sum == {"session_id": "1720000000_cli"}
+
+    # ReadFileTool: raw string should map to 'path'
+    res_rf = normalize_tool_arguments("agents/RiccBot/memory.md", tool=ReadFileTool())
+    assert res_rf == {"path": "agents/RiccBot/memory.md"}
+
+    # Already valid dict must remain intact
+    dict_arg = {"path": "test.txt", "encoding": "utf-8"}
+    assert normalize_tool_arguments(dict_arg, tool=ReadFileTool()) == dict_arg
+

@@ -6,6 +6,7 @@ __pycache__/
 *$py.class
 .pytest_cache/
 inference_monitor/.cache/
+core/inference_monitor/.cache/
 
 # ==============================================================================
 # 2. File di Configurazione Personali & Segreti
@@ -36,3 +37,9 @@ timers.json
 # ==============================================================================
 .vscode/
 .idea/
+
+# ==============================================================================
+# 6. Tools di Dominio ed Estensioni (Progetti Git Separati)
+# ==============================================================================
+tools/*
+!tools/.gitkeep

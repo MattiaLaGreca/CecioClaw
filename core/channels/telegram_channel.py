@@ -230,7 +230,7 @@ class TelegramChannel(BaseChannel):
 
         chunk_step = max(50, max_chars - 100)
         raw_paragraphs = text.split("\n\n")
-        units: List[Tuple[str, str]] = []
+        units: List[tuple[str, str]] = []
 
         for i, para in enumerate(raw_paragraphs):
             sep = "\n\n" if i < len(raw_paragraphs) - 1 else ""
@@ -271,7 +271,7 @@ class TelegramChannel(BaseChannel):
         in_code_block = False
         code_block_lang = ""
         in_quote = False
-        open_html_tags: List[Tuple[str, str]] = []
+        open_html_tags: List[tuple[str, str]] = []
         tag_pattern = re.compile(r"<(/?)([a-zA-Z0-9_\-]+)(?:\s+[^>]*)?>")
 
         for unit_text, sep in units:

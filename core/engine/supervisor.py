@@ -30,6 +30,36 @@ except ImportError:
 logger = logging.getLogger("cecioclaw.engine.supervisor")
 
 # -----------------------------------------------------------------------------
+# Binary Candidate Validation & Filtering
+# -----------------------------------------------------------------------------
+
+NON_EXECUTABLE_EXTENSIONS = frozenset({
+    # Text, logs, and docs
+    ".log", ".txt", ".md", ".rst", ".pdf", ".doc", ".docx", ".rtf",
+    # Data and config
+    ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".xml", ".csv", ".tsv",
+    # Source code and compilation intermediates
+    ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx", ".py", ".pyc", ".pyo", ".pyd",
+    ".java", ".rs", ".go", ".cs", ".rb", ".php", ".js", ".ts", ".html", ".htm", ".css",
+    # Build artifacts, static/import libraries, symbols
+    ".lib", ".exp", ".pdb", ".ilk", ".obj", ".o", ".a", ".la", ".lo",
+    # Dynamic libraries (shared libraries are not server executables)
+    ".dll", ".so", ".dylib",
+    # Shell scripts
+    ".bat", ".cmd", ".ps1", ".sh", ".bash", ".zsh",
+    # Backups and archives
+    ".bak", ".old", ".tmp", ".temp", ".swp",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    # Version control
+    ".git", ".gitignore", ".gitattributes",
+})
+
+
+class BinaryValidationError(ValueError, FileNotFoundError):
+    """Raised when a file is not a valid executable llama-server binary."""
+    pass
+
+# -----------------------------------------------------------------------------
 # Win32 Job Object ctypes structures (Standard Library, Windows only)
 # -----------------------------------------------------------------------------
 
@@ -263,17 +293,26 @@ class InferenceEngineSupervisor:
         port: int = 8080,
         models_dir: Optional[Path] = None,
         base_bin_dir: Optional[Path] = None,
+        binary_path: Optional[Union[str, Path]] = None,
+        backend: str = "vulkan",
+        **kwargs: Any,
     ):
         from core.common.path_resolver import ROOT
 
         self.port = port
         self.models_dir = Path(models_dir) if models_dir else (ROOT / "models")
-        self.base_bin_dir = Path(base_bin_dir) if base_bin_dir else (ROOT / "bin" / "llama")
+        if base_bin_dir:
+            self.base_bin_dir = Path(base_bin_dir)
+        elif binary_path:
+            self.base_bin_dir = Path(binary_path).parent
+        else:
+            self.base_bin_dir = ROOT / "bin" / "llama"
 
+        self._active_binary: Optional[Path] = None
         self._state = EngineState.STOPPED
         self._pid: Optional[int] = None
         self._active_model: Optional[str] = None
-        self.backend: str = "vulkan"
+        self.backend: str = backend
         self._start_time: Optional[float] = None
         self._process: Optional[Any] = None
         self._job_handle = None
@@ -281,6 +320,9 @@ class InferenceEngineSupervisor:
         self._lock = asyncio.Lock()
         self._spawned_processes: List[Any] = []
         InferenceEngineSupervisor._instance = self
+
+        if binary_path is not None:
+            self.set_active_binary(binary_path)
 
     # ── State and Identity Properties ────────────────────────────────────────
 
@@ -325,10 +367,152 @@ class InferenceEngineSupervisor:
     def pid(self, value: Optional[int]):
         self._pid = value
 
-    # ── Binary Resolution ────────────────────────────────────────────────────
+    # ── Binary Management & Resolution ───────────────────────────────────────
+
+    @classmethod
+    def _is_valid_binary_candidate(cls, p: Path) -> bool:
+        """Verify that a path is a genuine executable llama-server binary candidate."""
+        if not p.is_file():
+            return False
+
+        suffix = p.suffix.lower()
+        if suffix in NON_EXECUTABLE_EXTENSIONS:
+            return False
+
+        # Platform executable extension checks
+        if sys.platform == "win32":
+            # On Windows, require .exe or no extension (for cross-platform mock fixtures)
+            if suffix not in (".exe", ""):
+                return False
+        else:
+            # On POSIX, require no extension or .exe
+            if suffix not in ("", ".exe"):
+                return False
+
+        stem_lower = p.stem.lower()
+        name_lower = p.name.lower()
+        return (
+            name_lower in ("llama-server.exe", "llama-server")
+            or stem_lower == "llama-server"
+            or stem_lower.startswith("llama-server")
+        )
+
+    def discover_binaries(self) -> List[Dict[str, Any]]:
+        """Recursively scan base_bin_dir for compiled llama-server binaries."""
+        binaries: List[Dict[str, Any]] = []
+        if not self.base_bin_dir or not self.base_bin_dir.exists():
+            return binaries
+
+        active_path = None
+        if self._active_binary is not None:
+            active_path = self._active_binary.resolve()
+
+        candidate_files: List[Path] = []
+        for p in self.base_bin_dir.rglob("*"):
+            if self._is_valid_binary_candidate(p):
+                candidate_files.append(p)
+
+        candidate_files.sort(key=lambda p: str(p.relative_to(self.base_bin_dir)))
+
+        for p in candidate_files:
+            try:
+                rel_path = p.relative_to(self.base_bin_dir)
+                stat = p.stat()
+                resolved = p.resolve()
+                is_active = (active_path is not None and resolved == active_path)
+
+                identifier = rel_path.parent.name if rel_path.parent != Path(".") else rel_path.stem
+                if not identifier or identifier == ".":
+                    identifier = rel_path.stem
+
+                binaries.append({
+                    "id": str(rel_path).replace("\\", "/"),
+                    "name": identifier,
+                    "path": str(resolved),
+                    "active": is_active,
+                    "size_bytes": stat.st_size,
+                    "modified_at": stat.st_mtime,
+                    "backend": identifier,
+                })
+            except Exception as e:
+                logger.debug("Error inspecting binary at %s: %s", p, e)
+
+        if active_path is None and binaries:
+            binaries[0]["active"] = True
+
+        return binaries
+
+    def set_active_binary(self, binary_identifier_or_path: Union[str, Path]) -> Path:
+        """Set the global single active llama-server binary.
+
+        Args:
+            binary_identifier_or_path: Path object, string path, or backend/id identifier.
+        """
+        target = Path(binary_identifier_or_path)
+        resolved_path: Optional[Path] = None
+
+        # 1. Direct path check
+        if target.is_file():
+            if not self._is_valid_binary_candidate(target):
+                raise BinaryValidationError(
+                    f"Specified path is not a valid executable llama-server binary candidate: {target}"
+                )
+            resolved_path = target.resolve()
+        # 2. Check relative to base_bin_dir
+        elif self.base_bin_dir and self.base_bin_dir.exists():
+            cand1 = (self.base_bin_dir / target).resolve()
+            if cand1.is_file():
+                if not self._is_valid_binary_candidate(cand1):
+                    raise BinaryValidationError(
+                        f"Specified path is not a valid executable llama-server binary candidate: {cand1}"
+                    )
+                resolved_path = cand1
+            else:
+                cand2 = (self.base_bin_dir / target / "llama-server.exe").resolve()
+                if cand2.is_file() and self._is_valid_binary_candidate(cand2):
+                    resolved_path = cand2
+                else:
+                    cand3 = (self.base_bin_dir / target / "llama-server").resolve()
+                    if cand3.is_file() and self._is_valid_binary_candidate(cand3):
+                        resolved_path = cand3
+
+        # 3. Check discovered binaries by ID or name
+        if not resolved_path:
+            norm_target = str(binary_identifier_or_path).replace("\\", "/")
+            for b in self.discover_binaries():
+                if b["id"] == norm_target or b["id"] == str(binary_identifier_or_path) or b["name"] == str(binary_identifier_or_path):
+                    resolved_path = Path(b["path"])
+                    break
+
+        if not resolved_path or not resolved_path.exists():
+            raise FileNotFoundError(f"llama-server binary not found for identifier: {binary_identifier_or_path}")
+
+        if not self._is_valid_binary_candidate(resolved_path):
+            raise BinaryValidationError(
+                f"Resolved binary is not a valid executable llama-server binary candidate: {resolved_path}"
+            )
+
+        self._active_binary = resolved_path
+        backend_name = resolved_path.parent.name if resolved_path.parent.name in ("vulkan", "dspark") else resolved_path.stem
+        self.backend = backend_name
+        logger.info("Active llama-server binary set to: %s (backend: %s)", self._active_binary, self.backend)
+        return self._active_binary
+
+    def get_active_binary(self) -> Path:
+        """Return the currently active llama-server binary path."""
+        if self._active_binary is not None:
+            return self._active_binary
+
+        if self.base_bin_dir and self.base_bin_dir.exists():
+            discovered = self.discover_binaries()
+            if discovered:
+                self._active_binary = Path(discovered[0]["path"])
+                return self._active_binary
+
+        return self.resolve_binary(backend=self.backend or "vulkan", must_exist=False)
 
     def resolve_binary(self, backend: Optional[str] = "vulkan", must_exist: bool = False) -> Path:
-        """Resolve executable path for Vulkan or D-Spark backend."""
+        """Resolve executable path with single active binary priority and backward compatibility."""
         from core.common.path_resolver import ROOT
 
         is_default_layout = (
@@ -341,6 +525,11 @@ class InferenceEngineSupervisor:
             and not is_default_layout
         ):
             raise FileNotFoundError(f"llama-server binary directory not found: {self.base_bin_dir}")
+
+        if self._active_binary is not None:
+            if must_exist and not self._active_binary.exists():
+                raise FileNotFoundError(f"llama-server binary not found at {self._active_binary}")
+            return self._active_binary
 
         norm_b = (backend or "vulkan").strip().lower()
         sub = "dspark" if norm_b == "dspark" else "vulkan"
@@ -565,7 +754,19 @@ class InferenceEngineSupervisor:
 
     # ── Lifecycle Methods ────────────────────────────────────────────────────
 
-    async def ensure_running(
+    def ensure_running(
+        self,
+        model_key: str = "spark-x2.6-4b",
+        backend: str = "vulkan",
+        load_params: Optional[Dict[str, Any]] = None,
+    ) -> Any:
+        """Ensure inference engine is running with target model."""
+        if self._state == EngineState.STANDBY:
+            raise RuntimeError("Engine is in STANDBY mode by Master Switch.")
+
+        return self._ensure_running_async(model_key=model_key, backend=backend, load_params=load_params)
+
+    async def _ensure_running_async(
         self,
         model_key: str = "spark-x2.6-4b",
         backend: str = "vulkan",

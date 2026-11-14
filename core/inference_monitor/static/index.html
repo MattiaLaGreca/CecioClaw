@@ -1,545 +1,542 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="it" data-theme="dark">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CecioClaw Web Station — PC &amp; LLM Analytics</title>
-<link rel="stylesheet" href="web/tokens.css">
-<link rel="stylesheet" href="web/components.css">
-<link rel="stylesheet" href="web/monitor_app.css">
-<script>
-  try {
-    const t = localStorage.getItem("infmon.theme") || "dark";
-    document.documentElement.dataset.theme = t;
-  } catch (e) {}
-</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CecioClaw Station</title>
+  <link rel="stylesheet" href="web/tokens.css">
+  <link rel="stylesheet" href="web/components.css">
+  <link rel="stylesheet" href="web/app.css">
 </head>
 <body>
 
-<header class="st-header">
-  <div class="brand-wrap">
-    <span class="st-header__brand">CecioClaw Station</span>
-    <span class="brand-sub">Engine &amp; Telemetry</span>
-  </div>
-  <nav class="st-tabs" role="tablist" aria-label="Sezioni">
-    <button class="st-tab" role="tab" id="tab-btn-monitor" aria-controls="view-monitor" aria-selected="true" data-tab="monitor">
-      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-activity"/></svg>Hub</button>
-    <button class="st-tab" role="tab" id="tab-btn-playground" aria-controls="view-playground" aria-selected="false" data-tab="playground">
-      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-chat"/></svg>Chat</button>
-    <button class="st-tab" role="tab" id="tab-btn-sandboxes" aria-controls="view-sandboxes" aria-selected="false" data-tab="sandboxes">
-      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-layers"/></svg>Sandboxes</button>
-    <button class="st-tab" role="tab" id="tab-btn-models" aria-controls="view-models" aria-selected="false" data-tab="models">
-      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-disk"/></svg>Model Library</button>
-    <button class="st-tab" role="tab" id="tab-btn-runs" aria-controls="view-runs" aria-selected="false" data-tab="runs">
-      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-link"/></svg>Runs</button>
-    <button class="st-tab" role="tab" id="tab-btn-system" aria-controls="view-system" aria-selected="false" data-tab="system">
-      <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-info"/></svg>System</button>
-  </nav>
-  <span class="st-header__spacer"></span>
+  <!-- ==================== HEADER ==================== -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand">
+        <span class="brand-icon">⚡</span>
+        <span class="brand-name">CecioClaw</span>
+        <span class="brand-station">Station</span>
+      </div>
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="hub" role="tab" aria-selected="true">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-activity"/></svg> Hub Produzione
+        </button>
+        <button class="nav-tab" data-tab="sandbox" role="tab" aria-selected="false">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-chat"/></svg> Laboratorio Sandbox
+        </button>
+        <button class="nav-tab" data-tab="models" role="tab" aria-selected="false">
+          <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-disk"/></svg> Model Library &amp; HF
+        </button>
+      </nav>
+    </div>
 
-  <!-- Master Switch -->
-  <button type="button" class="st-btn--switch active" id="btn-master-switch" title="Master Switch: ACTIVE / STANDBY">
-    <span class="switch-dot"></span><span id="master-switch-text">ACTIVE</span>
-  </button>
-
-  <!-- Header VRAM Gauge -->
-  <div class="hdr-vram" id="hdr-vram" title="VRAM Dedicata Utilizzata">
-    <div style="display:flex;justify-content:space-between;"><span class="hdr-vram-label">VRAM</span><span class="hdr-vram-val" id="hdr-vram-val">– / – GB</span></div>
-    <div class="hdr-vram-bar"><div id="hdr-vram-fill" style="width:0%"></div></div>
-  </div>
-
-  <!-- Active Model Badge -->
-  <span class="st-badge--model" id="hdr-model-badge" title="Modello Attivo">spark-x2.6-4b</span>
-
-  <!-- Free / Eject VRAM -->
-  <button type="button" class="st-btn st-btn--secondary" id="btn-unload-vram" title="Svuota VRAM / Eject modello">
-    <svg class="st-icon st-icon--sm" style="color:var(--st-warn);"><use href="web/sprite.svg#i-stop"/></svg>
-    <span>Eject VRAM</span>
-  </button>
-
-  <span class="st-pill" id="pill" data-state="idle" role="status" aria-live="polite">
-    <span class="st-pill__dot"></span><span id="pill-text">Idle</span>
-  </span>
-
-  <button class="st-btn st-btn--icon" id="theme-btn" title="Light / Dark" aria-label="Cambia tema">
-    <svg class="st-icon"><use id="theme-icon" href="web/sprite.svg#i-sun"/></svg>
-  </button>
-</header>
-
-<main>
-  <!-- ============================ VIEW 1: HUB / LIVE MONITOR ============================ -->
-  <section class="view view--monitor" id="view-monitor" role="tabpanel" aria-labelledby="tab-btn-monitor">
-    <div class="monitor-container">
-      
-      <!-- Model State Card -->
-      <div class="st-card state-card">
-        <div class="state-card__head">
-          <span class="card-title">Inference Engine State</span>
-          <span class="badges" id="state-badges">
-            <span class="st-badge on" data-s="idle">Idle</span>
-            <span class="st-badge st-badge--reading" data-s="reading">Prefill / Reading</span>
-            <span class="st-badge st-badge--generating" data-s="generating">Generating</span>
-            <span class="st-badge st-badge--error" data-s="error">Error</span>
-          </span>
-          <span class="st-header__spacer"></span>
-          <span class="muted small" id="live-active-model">Detecting model...</span>
+    <div class="header-right">
+      <!-- VRAM Gauge -->
+      <div class="vram-gauge-card" id="hdr-vram-card" title="VRAM Dedicata in uso">
+        <div class="vram-header">
+          <span class="vram-title">VRAM</span>
+          <span class="vram-text" id="hdr-vram-text">-- / -- GB</span>
         </div>
-        <div class="state-card__row">
-          <span id="state-label">Waiting for inference requests</span>
-          <span class="muted" id="state-detail"></span>
+        <div class="vram-bar-track">
+          <div class="vram-bar-fill" id="hdr-vram-fill" style="width: 0%"></div>
         </div>
-        <div class="st-progress" id="state-progress"><div class="st-progress__bar" id="state-bar" style="width:0%"></div></div>
       </div>
 
-      <!-- CecioClaw Agent Status Card -->
-      <div class="st-card cecio-card" id="cecio-banner">
-        <div class="cecio-head">
-          <div class="cecio-title-wrap">
-            <span class="st-badge" id="cecio-status-badge">CecioClaw Ready</span>
-            <strong id="cecio-agent-name">BradiBot</strong>
-            <span class="muted small" id="cecio-agent-model"></span>
+      <!-- Master Switch -->
+      <button class="master-switch active" id="btn-master-switch" title="Master Switch (ACTIVE / STANDBY)">
+        <span class="switch-dot"></span>
+        <span id="master-switch-label">ACTIVE</span>
+      </button>
+
+      <!-- Quick Model Switcher Badge -->
+      <button class="model-quick-badge" id="btn-quick-model" title="Cambia Modello Attivo (Ctrl+L)">
+        <span class="model-name" id="hdr-active-model">spark-x2.6-4b</span>
+        <kbd class="shortcut-kbd">Ctrl+L</kbd>
+      </button>
+
+      <!-- Eject VRAM -->
+      <button class="btn-eject" id="btn-eject-vram" title="Espelli Modello e Svuota VRAM">
+        <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-stop"/></svg>
+        <span>Eject VRAM</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="app-main">
+
+    <!-- ========== TAB 1: HUB PRODUZIONE ========== -->
+    <div class="tab-panel active" id="tab-hub">
+      <div class="hub-container">
+        <!-- Kernel State -->
+        <div class="hub-section">
+          <div class="hub-section-title">
+            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-cpu"/></svg>
+            <span>Stato Kernel CecioClaw</span>
           </div>
-          <span class="st-header__spacer"></span>
-          <div class="chips-wrap" id="cecio-tools-chips"></div>
-        </div>
-        <div class="cecio-body" id="cecio-live-details" style="margin-top:8px;" hidden>
-          <div class="bar-row">
-            <span class="small muted">Active Turn / Goal:</span>
-            <span class="small muted" id="cecio-turn-count"></span>
-          </div>
-          <div class="cecio-prompt-preview" id="cecio-prompt-preview" style="font-size:12px;color:var(--st-ink-soft);background:var(--st-surface-2);padding:8px 12px;border-radius:6px;margin-top:4px;"></div>
-        </div>
-      </div>
+          <div class="hub-grid-3" style="margin-top: 12px;">
+            <div class="hub-card">
+              <div class="hub-card-header">
+                <span class="hub-card-title">Processo &amp; PID</span>
+                <span class="badge-status online" id="hub-engine-state">ACTIVE</span>
+              </div>
+              <div class="hub-stat-value" id="hub-pid">--</div>
+              <div class="hub-stat-sub">Uptime: <span id="hub-uptime">--</span></div>
+            </div>
 
-      <!-- Inference Slots Matrix & Continuous Batching Router -->
-      <div class="st-card slots-card" id="slots-panel">
-        <div class="slots-head">
-          <div class="slots-title-wrap">
-            <span class="card-title">Inference Slots &amp; Continuous Batching Router</span>
-            <span class="muted small" id="slots-summary-label">5 Parallel Slots · LCP Dynamic Routing</span>
-          </div>
-          <span class="st-header__spacer"></span>
-          <span class="st-badge" id="slots-active-badge">0 / 5 Busy</span>
-        </div>
-        <div class="slots-grid" id="slots-grid">
-          <!-- Rendered dynamically by monitor_app.js -->
-        </div>
-        <div class="slots-footer muted small">
-          <span>🧠 <strong>Routing Engine:</strong> llama.cpp seleziona lo slot via <strong>Longest Common Prefix (LCP)</strong> per preservare il KV cache tra i turni; fallback su <strong>LRU eviction</strong> in caso di cache miss.</span>
-        </div>
-      </div>
+            <div class="hub-card">
+              <div class="hub-card-header">
+                <span class="hub-card-title">Memoria RAM Kernel</span>
+                <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-memory"/></svg>
+              </div>
+              <div class="hub-stat-value" id="hub-memory">-- MB</div>
+              <div class="hub-stat-sub">Allocazione residente (RSS)</div>
+            </div>
 
-      <!-- 8 Metrics Sparkline Cards -->
-      <div class="metrics-grid" id="metrics-grid">
-        <!-- Rendered by monitor_app.js -->
-      </div>
-
-      <!-- Row: Context Fill & Recent Runs HUD -->
-      <div class="monitor-row">
-        <!-- Context Gauge Card -->
-        <div class="st-card ctx-card">
-          <span class="card-title">Context &amp; Hardware Memory</span>
-          <div class="ctx-gauge">
-            <svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">
-              <circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round"
-                      stroke-dasharray="235.6 314.2" transform="rotate(135 60 60)"/>
-              <circle class="st-gauge__fill" id="ctx-fill" cx="60" cy="60" r="50" fill="none" stroke-width="10"
-                      stroke-linecap="round" stroke-dasharray="0 314.2" transform="rotate(135 60 60)"/>
-            </svg>
-            <div class="ctx-gauge__label">
-              <span class="ctx-gauge__pct" id="ctx-pct">0%</span>
-              <span class="muted" id="ctx-sub">–</span>
+            <div class="hub-card">
+              <div class="hub-card-header">
+                <span class="hub-card-title">Agente Operativo</span>
+                <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-bot"/></svg>
+              </div>
+              <div class="hub-stat-value" id="hub-default-agent">BradiBot</div>
+              <div class="hub-stat-sub">Configurazione globale attiva</div>
             </div>
           </div>
-          <div class="bar-row"><span>Dedicated VRAM</span><span class="muted" id="vram-text">–</span></div>
-          <div class="st-progress"><div class="st-progress__bar" id="vram-bar" style="width:0%"></div></div>
-          
-          <div class="bar-row"><span>System RAM</span><span class="muted" id="ram-text">–</span></div>
-          <div class="st-progress" id="ram-progress"><div class="st-progress__bar" id="ram-bar" style="width:0%"></div></div>
-          
-          <div class="bar-row"><span>GPU Temperature</span><span class="muted" id="temp-text">–</span></div>
-          <div class="st-progress" data-tone="warn"><div class="st-progress__bar" id="temp-bar" style="width:0%"></div></div>
         </div>
 
-        <!-- Recent Runs Card -->
-        <div class="st-card runs-card">
-          <div class="req-head">
-            <span class="card-title">Recent Executions (Live Sniffer)</span>
-            <button class="st-btn st-btn--secondary" id="btn-see-all-runs" style="height:30px;padding:0 12px;font-size:12px;">View All</button>
+        <!-- Active Channels -->
+        <div class="hub-section">
+          <div class="hub-section-title">
+            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-chat"/></svg>
+            <span>Canali di Comunicazione Attivi</span>
           </div>
-          <div class="table-wrap">
-            <table class="st-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Agent</th>
-                  <th>Slot / Route</th>
-                  <th class="num">KV Reuse</th>
-                  <th class="num">Prompt Tok</th>
-                  <th class="num">Output Tok</th>
-                  <th class="num">Decode Tok/s</th>
-                  <th class="num">TTFT</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="live-runs-body">
-                <tr><td colspan="9" class="muted">No executions captured yet</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-    </div>
-  </section>
-
-  <!-- ============================ VIEW 2: UNIFIED CHAT ============================ -->
-  <section class="view view--playground" id="view-playground" role="tabpanel" aria-labelledby="tab-btn-playground" hidden>
-    <div class="chat-scroll" id="play-scroll">
-      <div class="chat" id="play-chat">
-        <div class="chat-empty" id="play-empty">
-          <div class="chat-empty__title">CecioClaw Unified Chat</div>
-          <div class="chat-empty__sub">Direct inference with native reasoning &amp; inline system banners (Shortcut: <code>Ctrl+L</code>)</div>
-        </div>
-      </div>
-    </div>
-    <div class="composer-wrap">
-      <form class="st-composer" id="play-composer">
-        <textarea id="play-input" rows="2" placeholder="Scrivi un prompt per l'agente o il modello locale..."></textarea>
-        <div class="st-composer__bar">
-          <span class="muted small" id="play-model-pill">Model: spark-x2.6-4b</span>
-          <span class="spacer"></span>
-          <button type="submit" class="st-btn st-btn--primary st-btn--send" id="play-send-btn">
-            <svg class="st-icon"><use href="web/sprite.svg#i-send"/></svg>
-          </button>
-        </div>
-      </form>
-    </div>
-  </section>
-
-  <!-- ============================ VIEW 3: AIR-GAPPED SANDBOXES ============================ -->
-  <section class="view view--sandboxes" id="view-sandboxes" role="tabpanel" aria-labelledby="tab-btn-sandboxes" hidden>
-    <div class="sandboxes-container">
-      <div class="runs-header-bar">
-        <div>
-          <h2>Air-Gapped Virtual Sandboxes</h2>
-          <p class="muted">Isolamento rigido dei filesystem con ToolExecutionContext per test sicuri.</p>
-        </div>
-        <div class="runs-actions">
-          <button class="st-btn st-btn--primary" id="btn-open-create-sandbox">
-            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-plus"/></svg>
-            Nuova Sandbox
-          </button>
-        </div>
-      </div>
-
-      <div class="split-layout">
-        <!-- Sandboxes List -->
-        <div class="st-card">
-          <span class="card-title" style="margin-bottom:12px;display:block;">Istanze Attive</span>
-          <div id="sandboxes-list" class="catalog-list">
-            <div class="muted small">Caricamento sandbox...</div>
-          </div>
-        </div>
-
-        <!-- Sandbox Air-Gapped Chat & Inspector -->
-        <div class="st-card" style="display:flex;flex-direction:column;min-height:480px;">
-          <div class="sandbox-chat-header">
-            <div>
-              <span class="st-badge st-badge--reading" id="sb-active-badge">Nessuna Sandbox Selezionata</span>
-              <strong id="sb-agent-title" style="margin-left:8px;"></strong>
+          <div class="hub-grid-3" style="margin-top: 12px;">
+            <!-- Web Station Card -->
+            <div class="hub-card">
+              <div class="hub-card-header">
+                <span class="hub-card-title">Web Station</span>
+                <span class="badge-status online" id="hub-ch-web-badge">ONLINE</span>
+              </div>
+              <div class="hub-stat-value" style="font-size: 20px;">Porta 8055</div>
+              <div class="hub-stat-sub" id="hub-ch-web-detail">ASGI Server · Fast SSE Telemetry</div>
             </div>
-            <button class="st-btn st-btn--secondary" id="btn-delete-selected-sb" style="display:none;color:var(--st-warn);">
-              Elimina Sandbox
+
+            <!-- Telegram Channel Card -->
+            <div class="hub-card">
+              <div class="hub-card-header">
+                <span class="hub-card-title">Telegram Bot</span>
+                <span class="badge-status standby" id="hub-ch-telegram-badge">STANDBY</span>
+              </div>
+              <div class="hub-stat-value" style="font-size: 20px;">Long Polling</div>
+              <div class="hub-stat-sub" id="hub-ch-telegram-detail">In attesa token o messaggi</div>
+            </div>
+
+            <!-- CLI Channel Card -->
+            <div class="hub-card">
+              <div class="hub-card-header">
+                <span class="hub-card-title">Interfaccia CLI</span>
+                <span class="badge-status online" id="hub-ch-cli-badge">READY</span>
+              </div>
+              <div class="hub-stat-value" style="font-size: 20px;">Terminal TTY</div>
+              <div class="hub-stat-sub" id="hub-ch-cli-detail">Sessione interattiva da riga di comando</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hardware Telemetry -->
+        <div class="hub-section">
+          <div class="hub-section-title">
+            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-gpu"/></svg>
+            <span>Telemetria Hardware &amp; Inferenza</span>
+          </div>
+          <div class="hub-grid-4" style="margin-top: 12px;">
+            <div class="hub-card">
+              <span class="hub-card-title">Scheda Grafica</span>
+              <div class="hub-stat-value" style="font-size: 17px;" id="hub-gpu-name">Vulkan GPU</div>
+              <div class="hub-stat-sub">Driver accelerato Nativo</div>
+            </div>
+
+            <div class="hub-card">
+              <span class="hub-card-title">Carico GPU</span>
+              <div class="hub-stat-value" id="hub-gpu-util">0%</div>
+              <div class="hub-stat-sub">Temperatura: <span id="hub-gpu-temp">-- °C</span></div>
+            </div>
+
+            <div class="hub-card">
+              <span class="hub-card-title">Potenza Assorbita</span>
+              <div class="hub-stat-value" id="hub-gpu-power">-- W</div>
+              <div class="hub-stat-sub">GPU Board Power Draw</div>
+            </div>
+
+            <div class="hub-card">
+              <span class="hub-card-title">CPU &amp; RAM Sistema</span>
+              <div class="hub-stat-value" id="hub-cpu-util">0%</div>
+              <div class="hub-stat-sub">RAM: <span id="hub-ram-used">-- / -- GB</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== TAB 2: LABORATORIO SANDBOX (PLAYGROUND) ========== -->
+    <div class="tab-panel" id="tab-sandbox">
+      <div class="sandbox-playground-layout">
+
+        <!-- COLUMN 1: LEFT SIDEBAR -->
+        <aside class="col-sidebar">
+          <div class="sidebar-header">
+            <label class="label-xs">Ambiente Virtuale Sandbox</label>
+            <div class="select-row">
+              <select id="sb-select" class="st-select"></select>
+              <button id="btn-new-sandbox" class="btn-icon" title="Crea Nuova Sandbox">
+                <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-plus"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="sessions-pane">
+            <div class="pane-title-row">
+              <span class="pane-title">Sessioni / Benchmark</span>
+              <button id="btn-new-session" class="btn-xs" title="Nuova Sessione">Nuovo</button>
+            </div>
+            <div class="sessions-filter">
+              <input type="text" id="sessions-search-input" class="st-input-sm" placeholder="Cerca benchmark salvati...">
+            </div>
+            <div class="sessions-list" id="sessions-list-container">
+              <!-- Dynamically populated session list items -->
+            </div>
+          </div>
+        </aside>
+
+        <!-- COLUMN 2: CENTRAL AREA (CHAT) -->
+        <main class="col-chat">
+          <div class="chat-top-bar">
+            <div class="chat-info">
+              <span class="badge-tag" id="chat-sandbox-badge">sb_default</span>
+              <span class="badge-model" id="chat-model-badge">spark-x2.6-4b</span>
+              <span class="session-active-name" id="chat-session-title">Nuova Sessione</span>
+            </div>
+            <div class="chat-actions">
+              <button id="btn-clear-chat" class="btn-xs" title="Pulisci vista chat">Pulisci Vista</button>
+            </div>
+          </div>
+
+          <div class="chat-messages-container" id="chat-messages-scroll">
+            <div class="chat-empty-state" id="chat-empty-state">
+              <div class="empty-icon">🧪</div>
+              <h3 style="color:var(--text-main); font-size:16px;">Laboratorio Sandbox di CecioClaw</h3>
+              <p style="font-size:13px; line-height:1.5;">Esegui benchmark con il runner multi-turn REACT in un ambiente isolato con ToolExecutionContext e file system confinato.</p>
+            </div>
+            <div class="messages-stream" id="messages-stream"></div>
+          </div>
+
+          <div class="chat-composer-area">
+            <div class="composer-meta-row">
+              <input type="text" id="bench-name-input" class="st-input-xs" placeholder="Nome benchmark (es: bench_finanza_01)">
+            </div>
+            <div class="composer-box">
+              <textarea id="chat-prompt-input" rows="2" placeholder="Scrivi il prompt operativo per il REACT loop nella sandbox..."></textarea>
+              <div class="composer-controls">
+                <span class="composer-hint">Invio per nuova riga · Ctrl+Invio per eseguire</span>
+                <div class="btn-group">
+                  <button id="btn-run-benchmark" class="btn-primary" title="Esegui REACT multi-turn loop">
+                    <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-bolt"/></svg>
+                    <span>Esegui Benchmark (REACT)</span>
+                  </button>
+                  <button id="btn-send-chat" class="btn-secondary" title="Invia singolo turno chat nella sandbox">
+                    <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-send"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- COLUMN 3: RIGHT DRAWER -->
+        <aside class="col-drawer">
+          <nav class="drawer-nav" role="tablist">
+            <button class="drawer-tab active" data-dtab="prompt" role="tab">Prompt &amp; Params</button>
+            <button class="drawer-tab" data-dtab="tools" role="tab">Tool Attivi</button>
+            <button class="drawer-tab" data-dtab="files" role="tab">File Explorer</button>
+          </nav>
+
+          <!-- Drawer Tab A: Prompt & Params -->
+          <div class="drawer-tab-content active" id="drawer-tab-prompt">
+            <div class="drawer-section">
+              <div class="section-title-row">
+                <span class="section-title">System Prompt</span>
+                <button id="btn-save-sandbox-config" class="btn-xs btn-primary">Salva Config</button>
+              </div>
+              <textarea id="drawer-sys-prompt" class="st-textarea-sys" rows="9" placeholder="System prompt per la sandbox..."></textarea>
+            </div>
+
+            <div class="drawer-section">
+              <span class="section-title">Parametri di Campionamento</span>
+              <div class="param-row">
+                <div class="param-label-wrap">
+                  <span>Temperature</span>
+                  <span class="param-val" id="val-temp">0.7</span>
+                </div>
+                <input type="range" id="param-temp" min="0" max="2" step="0.05" value="0.7">
+              </div>
+
+              <div class="param-row">
+                <div class="param-label-wrap">
+                  <span>Top-P</span>
+                  <span class="param-val" id="val-topp">1.0</span>
+                </div>
+                <input type="range" id="param-topp" min="0" max="1" step="0.05" value="1.0">
+              </div>
+
+              <div class="param-grid-2">
+                <div>
+                  <label class="label-xs">Max Tokens</label>
+                  <input type="number" id="param-maxtok" class="st-input-sm" value="4096">
+                </div>
+                <div>
+                  <label class="label-xs">Max Iterations</label>
+                  <input type="number" id="param-maxiter" class="st-input-sm" value="25">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Drawer Tab B: Tools Switcher -->
+          <div class="drawer-tab-content" id="drawer-tab-tools">
+            <div class="section-title-row">
+              <span class="section-title">Tool Concessi Sandbox</span>
+              <button id="btn-save-tools" class="btn-xs btn-primary">Applica Tool</button>
+            </div>
+            <div class="tools-search-wrap">
+              <input type="text" id="tools-search-input" class="st-input-sm" placeholder="Filtra tool per nome...">
+            </div>
+            <div class="tools-quick-actions">
+              <button id="btn-select-all-tools" class="btn-link-xs">Seleziona Tutti</button>
+              <span>·</span>
+              <button id="btn-deselect-all-tools" class="btn-link-xs">Deseleziona Tutti</button>
+            </div>
+            <div class="tools-checkbox-list" id="tools-checkbox-list">
+              <!-- Dynamically populated tool checkboxes -->
+            </div>
+          </div>
+
+          <!-- Drawer Tab C: Workspace File Explorer -->
+          <div class="drawer-tab-content" id="drawer-tab-files">
+            <div class="section-title-row">
+              <span class="section-title">Workspace File Explorer</span>
+              <button id="btn-refresh-files" class="btn-icon-sm" title="Aggiorna lista file">
+                <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-refresh"/></svg>
+              </button>
+            </div>
+            <div class="files-breadcrumb" id="files-breadcrumb">/workspace</div>
+            <div class="files-tree-list" id="files-tree-list">
+              <!-- Dynamically populated files and folders -->
+            </div>
+          </div>
+        </aside>
+
+      </div>
+    </div>
+
+    <!-- ========== TAB 3: MODEL LIBRARY & HF DOWNLOADER ========== -->
+    <div class="tab-panel" id="tab-models">
+      <div class="models-container">
+
+        <!-- HF Downloader Card -->
+        <div class="hf-downloader-card">
+          <div class="hub-section-title">
+            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-download"/></svg>
+            <span>Downloader Asincrono HuggingFace &amp; GGUF</span>
+          </div>
+
+          <div class="hf-form-grid">
+            <div class="form-group">
+              <label>Repo ID HuggingFace</label>
+              <input type="text" id="hf-repo-id" class="st-input-sm" placeholder="es: bartowski/Llama-3.2-3B-Instruct-GGUF">
+            </div>
+            <div class="form-group">
+              <label>Nome File .gguf</label>
+              <input type="text" id="hf-filename" class="st-input-sm" placeholder="es: Llama-3.2-3B-Instruct-Q4_K_M.gguf">
+            </div>
+            <div class="form-group">
+              <label>URL Diretto Opzionale</label>
+              <input type="text" id="hf-url" class="st-input-sm" placeholder="https://huggingface.co/...">
+            </div>
+            <button id="btn-download-model" class="btn-primary" style="height: 35px;">
+              <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-download"/></svg>
+              <span>Scarica GGUF</span>
             </button>
           </div>
 
-          <div class="chat-scroll" style="flex:1;max-height:360px;" id="sb-chat-scroll">
-            <div class="chat" id="sb-chat-box" style="padding:10px 0;">
-              <div class="muted small text-center" id="sb-chat-placeholder">Seleziona una sandbox per avviare una sessione isolata.</div>
+          <div class="download-progress-wrap" id="download-progress-wrap">
+            <div class="vram-bar-track" style="height: 8px;">
+              <div class="vram-bar-fill" id="download-progress-bar" style="width: 0%; background: #6366f1;"></div>
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted);" id="download-progress-text">In attesa...</span>
+          </div>
+        </div>
+
+        <!-- Catalog & Inspector Split -->
+        <div class="models-split-layout">
+          <!-- Catalog List -->
+          <div class="models-catalog-pane">
+            <div class="section-title">Catalogo Modelli Locali (.gguf)</div>
+            <div id="models-catalog-list" style="display:flex; flex-direction:column; gap:8px;">
+              <!-- Dynamically populated model items -->
             </div>
           </div>
 
-          <form class="st-composer" id="sb-composer" style="margin-top:auto;display:none;">
-            <textarea id="sb-input" rows="2" placeholder="Scrivi all'agente nella sandbox..."></textarea>
-            <div class="st-composer__bar">
-              <span class="muted small" id="sb-model-pill">Air-gapped</span>
-              <span class="spacer"></span>
-              <button type="submit" class="st-btn st-btn--primary st-btn--send" id="sb-send-btn">
-                <svg class="st-icon"><use href="web/sprite.svg#i-send"/></svg>
-              </button>
+          <!-- Inspector Pane -->
+          <div class="model-inspector-pane">
+            <nav class="inspector-nav">
+              <button class="inspector-tab active" data-itab="info">Info Architettura</button>
+              <button class="inspector-tab" data-itab="load">Parametri di Load</button>
+              <button class="inspector-tab" data-itab="test">Test Inferenza</button>
+            </nav>
+
+            <!-- Inspector Tab 1: Info -->
+            <div class="inspector-content active" id="inspector-panel-info">
+              <div class="hub-grid-3">
+                <div class="hub-card">
+                  <span class="hub-card-title">Chiave Modello</span>
+                  <div class="hub-stat-value" style="font-size:16px; font-family:var(--font-mono);" id="insp-info-key">--</div>
+                </div>
+                <div class="hub-card">
+                  <span class="hub-card-title">Architettura</span>
+                  <div class="hub-stat-value" style="font-size:16px;" id="insp-info-arch">--</div>
+                </div>
+                <div class="hub-card">
+                  <span class="hub-card-title">Quantizzazione</span>
+                  <div class="hub-stat-value" style="font-size:16px;" id="insp-info-quant">--</div>
+                </div>
+              </div>
+
+              <div class="hub-grid-3">
+                <div class="hub-card">
+                  <span class="hub-card-title">Dimensione File</span>
+                  <div class="hub-stat-value" style="font-size:16px;" id="insp-info-size">--</div>
+                </div>
+                <div class="hub-card">
+                  <span class="hub-card-title">Contesto Max</span>
+                  <div class="hub-stat-value" style="font-size:16px;" id="insp-info-ctx">--</div>
+                </div>
+                <div class="hub-card">
+                  <span class="hub-card-title">Percorso File</span>
+                  <div class="hub-stat-sub" style="font-family:var(--font-mono); word-break:break-all;" id="insp-info-path">--</div>
+                </div>
+              </div>
             </div>
-          </form>
-        </div>
-      </div>
-    </div>
-  </section>
 
-  <!-- ============================ VIEW 4: MODEL LIBRARY & DOWNLOADER ============================ -->
-  <section class="view view--models" id="view-models" role="tabpanel" aria-labelledby="tab-btn-models" hidden>
-    <div class="models-container">
-      <div class="runs-header-bar">
-        <div>
-          <h2>Model Library &amp; GGUF Catalog</h2>
-          <p class="muted">Gestisci modelli locali, parametri di offload e download da HuggingFace.</p>
-        </div>
-      </div>
-
-      <!-- HuggingFace Downloader Card -->
-      <div class="st-card">
-        <span class="card-title">HuggingFace GGUF Downloader</span>
-        <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;margin-top:12px;align-items:end;">
-          <div>
-            <label class="modal-label">Repo ID (es: bartowski/Llama-3.2-3B-Instruct-GGUF)</label>
-            <input type="text" id="hf-repo-input" class="st-input" placeholder="bartowski/Llama-3.2-3B-Instruct-GGUF" style="width:100%;">
-          </div>
-          <div>
-            <label class="modal-label">Filename (es: Llama-3.2-3B-Instruct-Q4_K_M.gguf)</label>
-            <input type="text" id="hf-file-input" class="st-input" placeholder="Llama-3.2-3B-Instruct-Q4_K_M.gguf" style="width:100%;">
-          </div>
-          <button class="st-btn st-btn--primary" id="btn-hf-download" style="height:38px;">
-            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-download"/></svg>
-            Download Modello
-          </button>
-        </div>
-      </div>
-
-      <div class="split-layout">
-        <!-- Discovered Models List -->
-        <div class="st-card">
-          <span class="card-title" style="margin-bottom:12px;display:block;">Modelli Locali (models/)</span>
-          <div id="models-catalog-list" class="catalog-list">
-            <div class="muted small">Ricerca modelli GGUF...</div>
-          </div>
-        </div>
-
-        <!-- 3-Tab Drawer (Info, Load, Inference) -->
-        <div class="st-card" id="model-drawer" style="min-height:460px;">
-          <div class="drawer-tabs">
-            <button class="drawer-tab active" data-dtab="info">1. Info Architettura</button>
-            <button class="drawer-tab" data-dtab="load">2. Parametri di Load</button>
-            <button class="drawer-tab" data-dtab="infer">3. Test Inferenza</button>
-          </div>
-
-          <!-- Drawer Tab 1: Info -->
-          <div class="drawer-content" id="dtab-content-info">
-            <div class="stats-grid" id="dtab-info-stats"></div>
-            <dl class="facts" id="dtab-info-facts" style="margin-top:12px;"></dl>
-          </div>
-
-          <!-- Drawer Tab 2: Load Parameters -->
-          <div class="drawer-content" id="dtab-content-load" style="display:none;">
-            <div style="display:flex;flex-direction:column;gap:12px;">
-              <div>
-                <label class="modal-label">GPU Offload Layers (n_gpu_layers)</label>
-                <div style="display:flex;gap:12px;align-items:center;">
-                  <input type="range" id="load-gpu-layers-range" min="0" max="99" value="99" style="flex:1;">
-                  <span id="load-gpu-layers-val" style="font-weight:700;min-width:30px;">99</span>
+            <!-- Inspector Tab 2: Load -->
+            <div class="inspector-content" id="inspector-panel-load">
+              <div class="param-row">
+                <div class="param-label-wrap">
+                  <span>GPU Offload Layers</span>
+                  <span class="param-val" id="val-load-layers">99</span>
                 </div>
+                <input type="range" id="load-gpu-layers" min="0" max="99" value="99" oninput="document.getElementById('val-load-layers').textContent=this.value">
               </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-                <div>
-                  <label class="modal-label">Context Size (ctx_size)</label>
-                  <input type="number" id="load-ctx-size" class="st-input" value="32768" style="width:100%;">
-                </div>
-                <div>
-                  <label class="modal-label">Threads CPU</label>
-                  <input type="number" id="load-threads" class="st-input" value="8" style="width:100%;">
-                </div>
+
+              <div class="form-group">
+                <label>Context Size (Tokens)</label>
+                <input type="number" id="load-ctx-size" class="st-input-sm" value="32768">
               </div>
-              <div style="display:flex;gap:12px;align-items:center;">
-                <label style="display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer;">
-                  <input type="checkbox" id="load-flash-attn" checked> Flash Attention (--flash-attn)
-                </label>
+
+              <div style="display:flex; align-items:center; gap:8px;">
+                <input type="checkbox" id="load-flash-attn" checked>
+                <label for="load-flash-attn" style="font-size:13px; color:var(--text-main);">Abilita Flash Attention</label>
               </div>
-              <div style="margin-top:16px;">
-                <button class="st-btn st-btn--primary" id="btn-load-hotswap-model">
-                  Carica / Hot-Swap Questo Modello
+
+              <div style="margin-top:12px;">
+                <button id="btn-inspector-hotswap" class="btn-primary" style="width:100%; justify-content:center; height:40px;">
+                  🚀 Carica / Hot-Swap Questo Modello
                 </button>
               </div>
             </div>
+
+            <!-- Inspector Tab 3: Test -->
+            <div class="inspector-content" id="inspector-panel-test">
+              <div class="form-group">
+                <label>Prompt di Test Inferenza</label>
+                <textarea id="test-prompt-input" class="st-textarea-sys" rows="3" placeholder="Scrivi una domanda per testare la latenza...">Ciao! Chi sei e che compiti svolgi?</textarea>
+              </div>
+              <button id="btn-test-infer" class="btn-primary" style="align-self:flex-start;">
+                Invia Test Inferenza
+              </button>
+              <div class="form-group">
+                <div style="display:flex; justify-content:space-between;">
+                  <label>Risposta Modello</label>
+                  <span style="font-size:11px; font-family:var(--font-mono); color:var(--accent-emerald);" id="test-stat-speed">-- tok/s</span>
+                </div>
+                <pre class="code-box" id="test-output-box" style="min-height:120px; max-height:220px;">Nessuna esecuzione ancora</pre>
+              </div>
+            </div>
+
           </div>
-
-          <!-- Drawer Tab 3: Inference Quick Test -->
-          <div class="drawer-content" id="dtab-content-infer" style="display:none;">
-            <label class="modal-label">Prompt di Collaudo</label>
-            <textarea id="drawer-infer-prompt" class="st-input" rows="3" style="width:100%;" placeholder="Prompt rapido..."></textarea>
-            <button class="st-btn st-btn--primary" id="btn-drawer-infer-run" style="width:max-content;">Esegui Inferenza</button>
-            <pre class="code-box" id="drawer-infer-output" style="min-height:120px;"></pre>
-          </div>
         </div>
+
       </div>
     </div>
-  </section>
 
-  <!-- ============================ VIEW 5: RUNS & HISTORY ============================ -->
-  <section class="view view--runs" id="view-runs" role="tabpanel" aria-labelledby="tab-btn-runs" hidden>
-    <div class="runs-container">
-      <div class="runs-header-bar">
-        <div>
-          <h2>Execution History</h2>
-          <p class="muted">Tutte le chiamate catturate da CecioClaw e dall'Inference Engine.</p>
+  </main>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Modal: Quick Model Switcher (Ctrl+L) -->
+  <div class="modal-overlay" id="modal-quick-switcher">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <span class="modal-title">Cambia Modello Attivo (Quick Switcher)</span>
+        <button class="btn-xs" id="btn-close-quick-modal">Esc</button>
+      </div>
+      <div class="modal-body">
+        <input type="text" id="quick-model-search" class="st-input-sm" placeholder="Digita per filtrare i modelli...">
+        <div class="quick-models-list" id="quick-model-list">
+          <!-- Populated dynamically -->
         </div>
-        <div class="runs-actions">
-          <input type="text" id="runs-search" class="st-input" placeholder="Filter by agent or model...">
-          <button class="st-btn st-btn--secondary" id="btn-clear-history">Clear History</button>
-        </div>
-      </div>
-
-      <div class="st-card table-card">
-        <div class="table-wrap all-table-wrap">
-          <table class="st-table">
-            <thead>
-              <tr>
-                <th>Date &amp; Time</th>
-                <th>Source</th>
-                <th>Agent</th>
-                <th>Slot</th>
-                <th class="num">KV Reuse</th>
-                <th>Model</th>
-                <th class="num">Prompt Tok</th>
-                <th class="num">Output Tok</th>
-                <th class="num">Decode Tok/s</th>
-                <th class="num">TTFT</th>
-                <th class="num">Duration</th>
-                <th>Tools</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody id="all-runs-body">
-              <tr><td colspan="13" class="muted">Loading runs...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============================ VIEW 6: SYSTEM & HARDWARE ============================ -->
-  <section class="view view--system" id="view-system" role="tabpanel" aria-labelledby="tab-btn-system" hidden>
-    <div class="system-container">
-      <div class="st-card">
-        <span class="card-title">This Machine Hardware</span>
-        <dl class="facts" id="hw-facts"></dl>
-      </div>
-
-      <div class="st-card">
-        <span class="card-title">Inference Backend</span>
-        <dl class="facts" id="engine-facts"></dl>
-      </div>
-
-      <div class="st-card">
-        <span class="card-title">VRAM &amp; Process Management</span>
-        <p class="muted">Arresta o espelli il processo server per liberare completamente la memoria video della GPU.</p>
-        <div style="margin-top:12px;display:flex;gap:10px;">
-          <button class="st-btn st-btn--primary" id="btn-force-unload" style="background:var(--st-warn);color:#000;">
-            <svg class="st-icon st-icon--sm"><use href="web/sprite.svg#i-stop"/></svg>
-            Espelli Modello dalla VRAM
-          </button>
-        </div>
-      </div>
-    </div>
-  </section>
-</main>
-
-<!-- Run Detail Modal -->
-<div class="modal-overlay" id="detail-modal" hidden>
-  <div class="modal-card">
-    <div class="modal-head">
-      <div>
-        <h3 id="modal-title">Execution Detail</h3>
-        <span class="muted small" id="modal-subtitle"></span>
-      </div>
-      <button class="st-btn st-btn--icon" id="modal-close">
-        <svg class="st-icon"><use href="web/sprite.svg#i-chevron"/></svg>
-      </button>
-    </div>
-    <div class="modal-body">
-      <div class="stats-grid" id="modal-stats"></div>
-      
-      <div class="modal-section" id="modal-system-prompt-section" hidden>
-        <div class="section-head-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <label class="modal-label" style="margin:0;">System Prompt (Full Persona &amp; Instructions Context)</label>
-          <button class="st-btn st-btn--secondary" id="modal-copy-sys" style="height:24px;padding:0 8px;font-size:11px;">Copy System Prompt</button>
-        </div>
-        <pre class="code-box" id="modal-system-prompt" style="max-height:220px;"></pre>
-      </div>
-
-      <div class="modal-section" id="modal-tools-section" hidden>
-        <label class="modal-label">Tools Available / Executed</label>
-        <div class="chips-wrap" id="modal-tools"></div>
-      </div>
-
-      <div class="modal-section" id="modal-prompt-section">
-        <label class="modal-label">User Prompt / Input</label>
-        <pre class="code-box" id="modal-prompt"></pre>
-      </div>
-
-      <div class="modal-section" id="modal-thinking-section" hidden>
-        <label class="modal-label">Thinking / Reasoning Block</label>
-        <pre class="code-box thinking-box" id="modal-thinking"></pre>
-      </div>
-
-      <div class="modal-section" id="modal-response-section">
-        <label class="modal-label">Assistant Response</label>
-        <pre class="code-box" id="modal-response"></pre>
-      </div>
-
-      <div class="modal-section" id="modal-exact-request-section" hidden>
-        <div class="section-head-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <label class="modal-label" style="margin:0;">Exact API Request Body (Payload JSON)</label>
-          <button class="st-btn st-btn--secondary" id="modal-copy-req" style="height:24px;padding:0 8px;font-size:11px;">Copy Payload JSON</button>
-        </div>
-        <pre class="code-box" id="modal-exact-request" style="max-height:240px;"></pre>
-      </div>
-
-      <div class="modal-section">
-        <label class="modal-label">Raw Sniffed Event Log</label>
-        <pre class="code-box small" id="modal-raw"></pre>
       </div>
     </div>
   </div>
-</div>
 
-<!-- Create Sandbox Modal -->
-<div class="modal-overlay" id="create-sb-modal" hidden>
-  <div class="modal-card" style="max-width:540px;">
-    <div class="modal-head">
-      <h3>Crea Nuova Virtual Sandbox</h3>
-      <button class="st-btn st-btn--icon" id="create-sb-close">
-        <svg class="st-icon"><use href="web/sprite.svg#i-chevron"/></svg>
-      </button>
+  <!-- Modal: Nuova Sandbox -->
+  <div class="modal-overlay" id="modal-new-sandbox">
+    <div class="modal-dialog" style="max-width: 440px;">
+      <div class="modal-header">
+        <span class="modal-title">Crea Nuova Sandbox Isolata</span>
+        <button class="btn-xs" id="btn-close-sandbox-modal">Esc</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>ID Identificativo Sandbox</label>
+          <input type="text" id="new-sandbox-id-input" class="st-input-sm" placeholder="es: sb_finanza_test">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" onclick="document.getElementById('modal-new-sandbox').classList.remove('open')">Annulla</button>
+        <button class="btn-primary" id="btn-confirm-create-sandbox">Crea Sandbox</button>
+      </div>
     </div>
-    <form id="create-sb-form" class="modal-body">
-      <div>
-        <label class="modal-label">Sandbox ID (es: sb_esperimento_1)</label>
-        <input type="text" id="sb-form-id" class="st-input" placeholder="sb_test1" style="width:100%;" required>
-      </div>
-      <div>
-        <label class="modal-label">Agente Sorgente da Clonare</label>
-        <select id="sb-form-agent" class="st-input" style="width:100%;">
-          <option value="RiccBot">RiccBot</option>
-          <option value="BradiBot">BradiBot</option>
-          <option value="TalpaBot">TalpaBot</option>
-        </select>
-      </div>
-      <div>
-        <label class="modal-label">Template Workspace</label>
-        <select id="sb-form-template" class="st-input" style="width:100%;">
-          <option value="">Vuoto (Minimal)</option>
-          <option value="finanza">Finanza (transactions.csv fixture)</option>
-        </select>
-      </div>
-      <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:10px;">
-        <button type="button" class="st-btn st-btn--secondary" id="create-sb-cancel">Annulla</button>
-        <button type="submit" class="st-btn st-btn--primary">Crea Sandbox</button>
-      </div>
-    </form>
   </div>
-</div>
 
-<div class="st-toasts" id="toasts" aria-live="polite"></div>
+  <!-- Modal: File Preview -->
+  <div class="modal-overlay" id="modal-file-preview">
+    <div class="modal-dialog" style="max-width: 720px;">
+      <div class="modal-header">
+        <span class="modal-title" id="file-preview-path">Visualizzatore File</span>
+        <button class="btn-xs" id="btn-close-file-preview">Esc</button>
+      </div>
+      <div class="modal-body">
+        <pre class="code-box" id="file-preview-code" style="max-height: 480px;"></pre>
+      </div>
+    </div>
+  </div>
 
-<script src="web/monitor_app.js"></script>
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- Application Script -->
+  <script type="module" src="web/app.js"></script>
+
 </body>
 </html>

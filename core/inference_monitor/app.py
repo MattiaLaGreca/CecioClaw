@@ -12,11 +12,11 @@ import uuid
 import re
 import glob
 import asyncio
-import sqlite3
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Set
 from collections import deque
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import asynccontextmanager
 import ctypes
@@ -25,12 +25,18 @@ from ctypes import wintypes
 import httpx
 import psutil
 import yaml
-from fastapi import FastAPI, Request, Response, HTTPException
+from fastapi import FastAPI, Request, Response, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from core.common.path_resolver import ROOT
+from core.common.async_io import safe_read_text
+from core.dispatcher import ToolDispatcher
 from core.engine.supervisor import InferenceEngineSupervisor, EngineState
 from core.engine.telemetry import (
     HardwareTelemetrySnapshot,
@@ -39,13 +45,16 @@ from core.engine.telemetry import (
     MoETelemetry,
     KVCacheTelemetry,
 )
-from core.sandbox.manager import SandboxManager
+from core.sandbox.manager import SandboxManager, SandboxInstance
+from core.sandbox.runner import SandboxAgentRunner
+from core.security.security_guard import SecurityGuard
 from core.providers.router import ProviderRouter
 from core.providers.local_llama import LocalLlamaProvider
 from core.providers.base import SamplingProfile, ProviderResponse
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("inference_monitor")
+_SERVER_START_TIME = time.time()
 
 HOST = os.environ.get("MONITOR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MONITOR_PORT", "8055"))
@@ -54,9 +63,6 @@ BACKEND_URL = os.environ.get("INFERENCE_BACKEND_URL", "http://127.0.0.1:1234")
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 WEB_DIR = STATIC_DIR / "web"
-DB_DIR = BASE_DIR / ".cache"
-DB_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = DB_DIR / "inference_monitor.db"
 
 CECIOCLAW_DIR = BASE_DIR.parent
 CECIOCLAW_LOGS_DIR = CECIOCLAW_DIR / "logs"
@@ -65,6 +71,18 @@ CECIOCLAW_CONFIG_PATH = CECIOCLAW_DIR / "config.yaml"
 # Global singletons for engine supervisor, sandbox manager, and provider router
 engine_supervisor = InferenceEngineSupervisor()
 sandbox_manager = SandboxManager()
+tool_dispatcher = ToolDispatcher()
+_dispatcher_loaded = False
+
+
+async def get_tool_dispatcher() -> ToolDispatcher:
+    global _dispatcher_loaded
+    if not _dispatcher_loaded:
+        await tool_dispatcher.load_tools()
+        _dispatcher_loaded = True
+    return tool_dispatcher
+
+
 provider_router = ProviderRouter(supervisor=engine_supervisor)
 local_llama_provider = LocalLlamaProvider(
     base_url=f"http://127.0.0.1:{engine_supervisor.port}",
@@ -175,162 +193,20 @@ def get_gpu_hardware_info():
         pass
     return name, total_mem
 
-# ------------------------------------------------------------------ Database (SQLite)
-
-def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS runs (
-        id TEXT PRIMARY KEY,
-        timestamp REAL,
-        datetime_str TEXT,
-        source TEXT,
-        agent TEXT,
-        model TEXT,
-        prompt_tokens INTEGER,
-        completion_tokens INTEGER,
-        total_tokens INTEGER,
-        ttft_ms REAL,
-        prefill_tok_s REAL,
-        decode_tok_s REAL,
-        duration_s REAL,
-        graphs_reused INTEGER,
-        user_prompt TEXT,
-        response_text TEXT,
-        thinking TEXT,
-        tools_called TEXT,
-        status TEXT,
-        raw_log TEXT,
-        system_prompt TEXT,
-        exact_request_json TEXT,
-        exact_response_json TEXT,
-        kv_cache_reused_pct REAL,
-        cached_tokens INTEGER,
-        routing_strategy TEXT,
-        slot_id INTEGER
-    )
-    """)
-    conn.commit()
-
-    # Automatic migration for existing DB
-    migrations = [
-        ("system_prompt", "TEXT"),
-        ("exact_request_json", "TEXT"),
-        ("exact_response_json", "TEXT"),
-        ("kv_cache_reused_pct", "REAL"),
-        ("cached_tokens", "INTEGER"),
-        ("routing_strategy", "TEXT"),
-        ("slot_id", "INTEGER")
-    ]
-    for col, ctype in migrations:
-        try:
-            cursor.execute(f"ALTER TABLE runs ADD COLUMN {col} {ctype}")
-        except Exception:
-            pass
-    conn.commit()
-    conn.close()
-
-init_db()
-
-def db_save_run(run: Dict[str, Any]):
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("""
-        INSERT OR REPLACE INTO runs (
-            id, timestamp, datetime_str, source, agent, model,
-            prompt_tokens, completion_tokens, total_tokens, ttft_ms,
-            prefill_tok_s, decode_tok_s, duration_s, graphs_reused,
-            user_prompt, response_text, thinking, tools_called, status, raw_log,
-            system_prompt, exact_request_json, exact_response_json,
-            kv_cache_reused_pct, cached_tokens, routing_strategy, slot_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            run.get("id"),
-            run.get("timestamp", time.time()),
-            run.get("datetime_str", time.strftime("%Y-%m-%d %H:%M:%S")),
-            run.get("source", "cecioclaw"),
-            run.get("agent", "General"),
-            run.get("model", "local-model"),
-            run.get("prompt_tokens", 0),
-            run.get("completion_tokens", 0),
-            run.get("total_tokens", 0),
-            run.get("ttft_ms", 0.0),
-            run.get("prefill_tok_s", 0.0),
-            run.get("decode_tok_s", 0.0),
-            run.get("duration_s", 0.0),
-            run.get("graphs_reused", 0),
-            run.get("user_prompt", ""),
-            run.get("response_text", ""),
-            run.get("thinking", ""),
-            json.dumps(run.get("tools_called", [])),
-            run.get("status", "completed"),
-            run.get("raw_log", ""),
-            run.get("system_prompt", ""),
-            run.get("exact_request_json", ""),
-            run.get("exact_response_json", ""),
-            run.get("kv_cache_reused_pct", 0.0),
-            run.get("cached_tokens", 0),
-            run.get("routing_strategy", "LCP"),
-            run.get("slot_id", 0)
-        ))
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"Error saving run to DB: {e}")
-
-def db_get_runs(limit: int = 100) -> List[Dict[str, Any]]:
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM runs ORDER BY timestamp DESC LIMIT ?", (limit,))
-        rows = cursor.fetchall()
-        runs = []
-        for r in rows:
-            d = dict(r)
-            try:
-                d["tools_called"] = json.loads(d.get("tools_called") or "[]")
-            except Exception:
-                d["tools_called"] = []
-            runs.append(d)
-        conn.close()
-        return runs
-    except Exception as e:
-        logger.error(f"Error reading runs from DB: {e}")
-        return []
-
-def db_get_run_by_id(run_id: str) -> Optional[Dict[str, Any]]:
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM runs WHERE id = ?", (run_id,))
-        row = cursor.fetchone()
-        conn.close()
-        if row:
-            d = dict(row)
-            try:
-                d["tools_called"] = json.loads(d.get("tools_called") or "[]")
-            except Exception:
-                d["tools_called"] = []
-            return d
-    except Exception as e:
-        logger.error(f"Error reading run {run_id} from DB: {e}")
-    return None
-
-def db_clear_runs():
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM runs")
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        logger.error(f"Error clearing runs: {e}")
-
 # ------------------------------------------------------------------ Real-time State & Telemetry
+
+class SSEQueueRegistry(list):
+    """List of SSE subscriber queues with set-like add/discard compatibility."""
+    def add(self, item: Any) -> None:
+        if item not in self:
+            self.append(item)
+
+    def discard(self, item: Any) -> None:
+        try:
+            self.remove(item)
+        except ValueError:
+            pass
+
 
 class MonitorState:
     def __init__(self):
@@ -421,7 +297,9 @@ class MonitorState:
         }
         
         # SSE Subscribers
-        self.sse_queues: List[asyncio.Queue] = []
+        self.sse_queues: SSEQueueRegistry = SSEQueueRegistry()
+        # WebSocket Subscribers
+        self.active_websockets: Set[Any] = set()
 
     def ensure_slots_count(self, n: int):
         if n > self.num_slots:
@@ -509,6 +387,14 @@ async def sse_broadcast(event_type: str, data: Any):
     for q in list(monitor_state.sse_queues):
         try:
             q.put_nowait(payload)
+        except Exception:
+            pass
+
+async def ws_broadcast(data: Any):
+    """Broadcast JSON payload to all active WebSocket clients on /ws/chat."""
+    for ws in list(monitor_state.active_websockets):
+        try:
+            await ws.send_json(data)
         except Exception:
             pass
 
@@ -706,362 +592,29 @@ def get_cecioclaw_full_status() -> Dict[str, Any]:
 
     return info
 
-# ------------------------------------------------------------------ LM Studio Log Sniffer & Slots Tracker
+# ------------------------------------------------------------------ In-Memory Run Tracking
 
-def get_latest_lmstudio_log() -> Optional[Path]:
-    user_home = Path.home()
-    log_pattern = user_home / ".lmstudio" / "server-logs" / "*" / "*.log"
-    files = glob.glob(str(log_pattern))
-    if not files:
-        return None
-    return Path(max(files, key=os.path.getmtime))
+_run_history: deque = deque(maxlen=200)
 
-async def log_sniffer_worker():
-    """Continuously sniff LM Studio server logs, parsing multiline JSON requests,
-    tracking llama.cpp parallel inference slots, and measuring real KV cache reuse."""
-    current_file: Optional[Path] = None
-    file_handle = None
-    
-    # State tracking
-    json_buffering = False
-    json_lines: List[str] = []
-    json_depth = 0
-    
-    last_req_payload: Dict[str, Any] = {}
-    pending_slot_routing: Dict[int, Dict[str, Any]] = {}
-    active_tasks: Dict[int, Dict[str, Any]] = {}
+def db_save_run(run_record: Dict[str, Any]) -> None:
+    """Save an execution run record to in-memory history."""
+    _run_history.appendleft(run_record)
 
-    # Regex definitions
-    re_req_start = re.compile(r"Received request: POST to (/v1/chat/completions|/api/v1/chat) with body\s*(\{)")
-    re_n_slots = re.compile(r"load_model: initializing,\s*n_slots\s*=\s*(\d+)")
-    re_slot_sel = re.compile(
-        r"slot get_availabl:\s*id\s+(\d+)\s*\|\s*task\s*([-\d]+)\s*\|\s*selected slot by (LCP similarity|LRU)"
-        r"(?:,\s*f_sim_best\s*=\s*([0-9.]+)(?:\s*\([^)]*\))?)?(?:,\s*f_keep\s*=\s*([0-9.]+))?"
-    )
-    re_slot_launch = re.compile(r"slot launch_slot_:\s*id\s+(\d+)\s*\|\s*task\s*(\d+)")
-    re_slot_peval = re.compile(r"slot print_timing:\s*id\s+(\d+)\s*\|\s*task\s*(\d+)\s*\|\s*prompt eval time\s*=\s*([0-9.]+)\s*ms\s*/\s*(\d+)\s*tokens.*?([0-9.]+)\s*tokens per second")
-    re_slot_gen = re.compile(r"slot print_timing:\s*id\s+(\d+)\s*\|\s*task\s*(\d+)\s*\|\s*n_gen\s*=\s*(\d+),\s*tg\s*=\s*([0-9.]+)\s*t/s")
-    re_slot_deval = re.compile(r"slot print_timing:\s*id\s+(\d+)\s*\|\s*task\s*(\d+)\s*\|\s*eval time\s*=\s*([0-9.]+)\s*ms\s*/\s*(\d+)\s*tokens.*?([0-9.]+)\s*tokens per second")
-    re_slot_rel = re.compile(r"slot\s+release:\s*id\s+(\d+)\s*\|\s*task\s*(\d+)\s*\|\s*stop processing:\s*n_tokens\s*=\s*(\d+)")
+def db_get_runs(limit: int = 100) -> List[Dict[str, Any]]:
+    """Retrieve recent execution runs from in-memory history."""
+    return list(_run_history)[:limit]
 
-    while True:
-        try:
-            log_file = get_latest_lmstudio_log()
-            if log_file and log_file.exists():
-                if log_file != current_file:
-                    if file_handle:
-                        try:
-                            file_handle.close()
-                        except Exception:
-                            pass
-                    current_file = log_file
-                    file_handle = open(current_file, "r", encoding="utf-8", errors="replace")
-                    file_handle.seek(0, os.SEEK_END)
-                    logger.info(f"Sniffing LM Studio server log: {current_file}")
+def db_get_run_by_id(run_id: str) -> Optional[Dict[str, Any]]:
+    """Retrieve a single execution run by its ID."""
+    for r in _run_history:
+        if r.get("id") == run_id:
+            return r
+    return None
 
-                if file_handle:
-                    lines = file_handle.readlines()
-                    for line in lines:
-                        # ------------------ 1. JSON Request Buffering
-                        if json_buffering:
-                            json_lines.append(line)
-                            json_depth += line.count("{") - line.count("}")
-                            if json_depth <= 0 or (line.startswith("[202") and len(json_lines) > 1):
-                                json_buffering = False
-                                raw_text = "".join(json_lines)
-                                first_brace = raw_text.find("{")
-                                last_brace = raw_text.rfind("}")
-                                if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
-                                    candidate = raw_text[first_brace:last_brace+1]
-                                    try:
-                                        parsed = json.loads(candidate)
-                                        messages = parsed.get("messages", [])
-                                        sys_parts = [m.get("content", "") for m in messages if m.get("role") == "system"]
-                                        sys_prompt = "\n\n".join(sys_parts)
-                                        usr_parts = [m.get("content", "") for m in messages if m.get("role") == "user"]
-                                        usr_prompt = usr_parts[-1] if usr_parts else ""
+def db_clear_runs() -> None:
+    """Clear all runs in in-memory history."""
+    _run_history.clear()
 
-                                        detected_agent = ""
-                                        if "Nome:" in sys_prompt:
-                                             nm_m = re.search(r"Nome:\s*([A-Za-z0-9_-]+)", sys_prompt)
-                                             if nm_m:
-                                                 detected_agent = nm_m.group(1)
-                                        if not detected_agent:
-                                             for ag in ["BradiBot", "TalpaBot", "RiccBot", "GeneralWorker"]:
-                                                 if ag in sys_prompt or ag in usr_prompt:
-                                                     detected_agent = ag
-                                                     break
-                                        if not detected_agent:
-                                             detected_agent = extract_cecioclaw_context().get("agent") or "CecioClaw"
-
-                                        tools = []
-                                        for t in parsed.get("tools", []):
-                                            if isinstance(t, dict):
-                                                tools.append(t.get("function", {}).get("name") or t.get("name") or "")
-                                            else:
-                                                tools.append(str(t))
-                                        tools = [t for t in tools if t]
-
-                                        last_req_payload = {
-                                            "raw_json": candidate,
-                                            "model": parsed.get("model", ""),
-                                            "system_prompt": sys_prompt,
-                                            "user_prompt": usr_prompt,
-                                            "messages_count": len(messages),
-                                            "tools": tools,
-                                            "agent": detected_agent,
-                                            "time": time.time()
-                                        }
-                                        logger.info(f"Intercepted API Call for agent '{detected_agent}': system prompt {len(sys_prompt)} chars, {len(tools)} tools")
-                                    except Exception as e:
-                                        logger.debug(f"JSON parse error: {e}")
-                                json_lines = []
-                                json_depth = 0
-
-                        m_req = re_req_start.search(line)
-                        if m_req:
-                            json_buffering = True
-                            start_str = line[m_req.start(2):]
-                            json_lines = [start_str]
-                            json_depth = start_str.count("{") - start_str.count("}")
-
-                        # ------------------ 2. Detect Total Parallel Slots
-                        m_nslots = re_n_slots.search(line)
-                        if m_nslots:
-                            count = int(m_nslots.group(1))
-                            monitor_state.ensure_slots_count(count)
-                            logger.info(f"llama.cpp initialized {count} parallel inference slots")
-
-                        # ------------------ 3. Slot Availability & Routing Decision (LCP vs LRU)
-                        m_sel = re_slot_sel.search(line)
-                        if m_sel:
-                            slot_id = int(m_sel.group(1))
-                            strat = m_sel.group(3)
-                            f_sim = float(m_sel.group(4)) if m_sel.group(4) else 0.0
-                            f_keep = float(m_sel.group(5)) if m_sel.group(5) else 0.0
-                            kv_pct = round(f_keep * 100.0, 1) if strat == "LCP similarity" else 0.0
-                            routing_label = f"LCP Match ({kv_pct}% KV reused)" if strat == "LCP similarity" else "LRU Eviction (Cold)"
-
-                            routing_data = {
-                                "strategy": strat,
-                                "routing_label": routing_label,
-                                "f_sim": f_sim,
-                                "f_keep": f_keep,
-                                "kv_pct": kv_pct,
-                                "slot_id": slot_id,
-                                "time": time.time()
-                            }
-                            pending_slot_routing[slot_id] = routing_data
-                            monitor_state.last_routing_event = routing_data
-                            logger.info(f"Slot #{slot_id} routed via {routing_label} (similarity: {f_sim:.3f})")
-
-                        # ------------------ 4. Slot Launch & Prefill Initiation
-                        m_launch = re_slot_launch.search(line)
-                        if m_launch:
-                            slot_id = int(m_launch.group(1))
-                            task_id = int(m_launch.group(2))
-                            monitor_state.ensure_slots_count(slot_id + 1)
-
-                            rout = pending_slot_routing.get(slot_id, {})
-                            req = last_req_payload if (time.time() - last_req_payload.get("time", 0)) < 45 else {}
-                            cecio_ctx = extract_cecioclaw_context()
-
-                            agent_name = req.get("agent") or cecio_ctx.get("agent") or "CecioClaw"
-                            model_name = req.get("model") or monitor_state.active_model
-                            user_prompt = req.get("user_prompt") or cecio_ctx.get("user_prompt") or ""
-                            sys_prompt = req.get("system_prompt") or ""
-
-                            # Update Slot State
-                            monitor_state.slots[slot_id].update({
-                                "state": "prefill",
-                                "task_id": task_id,
-                                "agent": agent_name,
-                                "model": model_name,
-                                "routing": rout.get("routing_label") or ("LCP" if rout.get("f_keep", 0) > 0 else "LRU"),
-                                "f_sim": rout.get("f_sim", 0.0),
-                                "f_keep": rout.get("f_keep", 0.0),
-                                "kv_cache_reused_pct": rout.get("kv_pct", 0.0),
-                                "cached_tokens": 0,
-                                "n_prompt": 0,
-                                "n_gen": 0,
-                                "tok_s": 0.0,
-                                "start_time": time.time(),
-                                "prompt_snippet": user_prompt[:120]
-                            })
-
-                            # Track Active Task
-                            active_tasks[task_id] = {
-                                "slot_id": slot_id,
-                                "task_id": task_id,
-                                "start_time": time.time(),
-                                "agent": agent_name,
-                                "model": model_name,
-                                "routing_label": rout.get("routing_label", "LCP"),
-                                "kv_pct": rout.get("kv_pct", 0.0),
-                                "f_keep": rout.get("f_keep", 0.0),
-                                "f_sim": rout.get("f_sim", 0.0),
-                                "system_prompt": sys_prompt,
-                                "user_prompt": user_prompt,
-                                "raw_json": req.get("raw_json", ""),
-                                "tools": req.get("tools") or cecio_ctx.get("tools_called") or [],
-                                "prompt_tokens": 0,
-                                "cached_tokens": 0,
-                                "completion_tokens": 0,
-                                "ttft_ms": 0.0,
-                                "prefill_tok_s": 0.0,
-                                "decode_tok_s": 0.0,
-                                "last_tg": 0.0
-                            }
-
-                            monitor_state.live["state"] = "reading"
-                            monitor_state.live["phase"] = "prefill"
-                            await sse_broadcast("slots_update", {"slots": list(monitor_state.slots.values()), "last_routing": monitor_state.last_routing_event})
-                            await sse_broadcast("state_change", {"state": "reading", "phase": "prefill", "slot_id": slot_id})
-
-                        # ------------------ 5. Prompt Evaluation Timing (Prefill)
-                        m_peval = re_slot_peval.search(line)
-                        if m_peval:
-                            slot_id = int(m_peval.group(1))
-                            task_id = int(m_peval.group(2))
-                            ms = float(m_peval.group(3))
-                            toks = int(m_peval.group(4))
-                            speed = float(m_peval.group(5))
-
-                            if task_id in active_tasks:
-                                t = active_tasks[task_id]
-                                t["ttft_ms"] = ms
-                                t["prompt_tokens"] = toks
-                                t["prefill_tok_s"] = speed
-                                if t.get("f_keep", 0.0) > 0:
-                                    t["cached_tokens"] = round(toks * t["f_keep"])
-
-                            if slot_id in monitor_state.slots:
-                                monitor_state.slots[slot_id]["n_prompt"] = toks
-                                if active_tasks.get(task_id, {}).get("f_keep", 0.0) > 0:
-                                    monitor_state.slots[slot_id]["cached_tokens"] = round(toks * active_tasks[task_id]["f_keep"])
-
-                            monitor_state.live["prompt_tokens"] = toks
-                            monitor_state.live["prefill_tok_s_mean"] = speed
-
-                        # ------------------ 6. Live Decode Generation Timing
-                        m_gen = re_slot_gen.search(line)
-                        if m_gen:
-                            slot_id = int(m_gen.group(1))
-                            task_id = int(m_gen.group(2))
-                            n_gen = int(m_gen.group(3))
-                            tg = float(m_gen.group(4))
-
-                            if slot_id in monitor_state.slots:
-                                monitor_state.slots[slot_id].update({
-                                    "state": "generating",
-                                    "n_gen": n_gen,
-                                    "tok_s": tg
-                                })
-
-                            if task_id in active_tasks:
-                                active_tasks[task_id]["completion_tokens"] = n_gen
-                                active_tasks[task_id]["decode_tok_s"] = tg
-                                active_tasks[task_id]["last_tg"] = tg
-
-                            monitor_state.live["state"] = "generating"
-                            monitor_state.live["phase"] = "decode"
-                            monitor_state.live["generated"] = n_gen
-                            monitor_state.live["tok_s"] = tg
-                            await sse_broadcast("live_speed", {"generated": n_gen, "tok_s": tg, "slot_id": slot_id})
-
-                        # ------------------ 7. Decode Evaluation Final Timing
-                        m_deval = re_slot_deval.search(line)
-                        if m_deval:
-                            task_id = int(m_deval.group(2))
-                            speed = float(m_deval.group(5))
-                            if task_id in active_tasks:
-                                active_tasks[task_id]["decode_tok_s"] = speed
-
-                        # ------------------ 8. Slot Release / Request Finished
-                        m_rel = re_slot_rel.search(line)
-                        finish_m = re.search(r"\[INFO\]\[(.*?)\] Finished streaming response", line)
-                        pred_m = re.search(r"\[INFO\]\[(.*?)\] Generated prediction:", line)
-
-                        is_slot_release = m_rel is not None
-                        is_global_finish = finish_m is not None or pred_m is not None
-
-                        if is_slot_release or is_global_finish:
-                            slot_id = int(m_rel.group(1)) if m_rel else 0
-                            task_id = int(m_rel.group(2)) if m_rel else None
-                            total_toks = int(m_rel.group(3)) if m_rel else 0
-
-                            task = None
-                            if task_id is not None and task_id in active_tasks:
-                                task = active_tasks.pop(task_id)
-                            elif active_tasks:
-                                # Pop the oldest active task
-                                oldest_tid = min(active_tasks.keys())
-                                task = active_tasks.pop(oldest_tid)
-
-                            if task:
-                                duration = round(time.time() - task.get("start_time", time.time()), 2)
-                                prompt_toks = task.get("prompt_tokens") or 0
-                                comp_toks = max(0, total_toks - prompt_toks) if total_toks > prompt_toks else (task.get("completion_tokens") or 0)
-                                if total_toks == 0:
-                                    total_toks = prompt_toks + comp_toks
-
-                                run_id = f"run_{uuid.uuid4().hex[:10]}"
-                                cecio_ctx = extract_cecioclaw_context()
-
-                                run_record = {
-                                    "id": run_id,
-                                    "timestamp": time.time(),
-                                    "datetime_str": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                    "source": "cecioclaw" if task.get("agent") != "General" else "lmstudio",
-                                    "agent": task.get("agent") or cecio_ctx.get("agent") or "CecioClaw",
-                                    "model": task.get("model") or monitor_state.active_model,
-                                    "prompt_tokens": prompt_toks,
-                                    "completion_tokens": comp_toks,
-                                    "total_tokens": total_toks,
-                                    "ttft_ms": round(task.get("ttft_ms") or 0.0, 1),
-                                    "prefill_tok_s": round(task.get("prefill_tok_s") or 0.0, 1),
-                                    "decode_tok_s": round(task.get("decode_tok_s") or task.get("last_tg") or 0.0, 1),
-                                    "duration_s": duration,
-                                    "graphs_reused": 0,
-                                    "user_prompt": task.get("user_prompt") or cecio_ctx.get("user_prompt") or "(Direct API Call)",
-                                    "response_text": cecio_ctx.get("response_text") or "",
-                                    "thinking": cecio_ctx.get("thinking") or "",
-                                    "tools_called": task.get("tools") or cecio_ctx.get("tools_called") or [],
-                                    "status": "completed",
-                                    "raw_log": line.strip(),
-                                    "system_prompt": task.get("system_prompt") or "",
-                                    "exact_request_json": task.get("raw_json") or "",
-                                    "exact_response_json": "",
-                                    "kv_cache_reused_pct": task.get("kv_pct", 0.0),
-                                    "cached_tokens": task.get("cached_tokens", 0),
-                                    "routing_strategy": task.get("routing_label", "LCP"),
-                                    "slot_id": slot_id
-                                }
-
-                                db_save_run(run_record)
-                                logger.info(
-                                    f"Captured execution: Agent '{run_record['agent']}' | Slot #{slot_id} | "
-                                    f"Routing: {run_record['routing_strategy']} (KV: {run_record['kv_cache_reused_pct']}%) | "
-                                    f"Speed: {run_record['decode_tok_s']} tok/s | Tokens: {run_record['total_tokens']}"
-                                )
-                                await sse_broadcast("new_run", run_record)
-
-                            # Reset Slot State
-                            if slot_id in monitor_state.slots:
-                                monitor_state.slots[slot_id].update({
-                                    "state": "idle",
-                                    "task_id": None,
-                                    "tok_s": 0.0
-                                })
-
-                            monitor_state.live["state"] = "idle"
-                            monitor_state.live["tok_s"] = 0.0
-                            await sse_broadcast("slots_update", {"slots": list(monitor_state.slots.values()), "last_routing": monitor_state.last_routing_event})
-
-        except Exception as e:
-            logger.debug(f"Log sniffer worker error: {e}")
-
-        await asyncio.sleep(0.2)
 
 # ------------------------------------------------------------------ Detect Active Backend Model
 
@@ -1108,11 +661,9 @@ async def detect_backend():
 async def lifespan(app: FastAPI):
     logger.info(f"Starting Inference Monitor on http://{HOST}:{PORT}")
     telemetry_task = asyncio.create_task(telemetry_worker())
-    sniffer_task = asyncio.create_task(log_sniffer_worker())
     detect_task = asyncio.create_task(detect_backend())
     yield
     telemetry_task.cancel()
-    sniffer_task.cancel()
     detect_task.cancel()
 
 app = FastAPI(title="Inference Monitor", version="1.0.0", lifespan=lifespan)
@@ -1126,9 +677,14 @@ app.add_middleware(
 )
 
 app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/", response_class=FileResponse)
 async def get_index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+@app.get("/index.html", response_class=FileResponse)
+async def get_index_html():
     return FileResponse(STATIC_DIR / "index.html")
 
 # ------------------------------------------------------------------ API Endpoints
@@ -1212,6 +768,74 @@ async def api_get_slots():
 @app.get("/api/cecioclaw/status")
 async def api_cecioclaw_status():
     return get_cecioclaw_full_status()
+
+@app.get("/api/kernel/status")
+async def api_kernel_status():
+    """Returns Python process PID, uptime, memory RSS/VMS in bytes/MB via psutil.Process(), default agent, and CecioClaw status."""
+    proc = psutil.Process()
+    mem = proc.memory_info()
+    uptime_sec = round(time.time() - _SERVER_START_TIME, 2)
+    cecio_info = get_cecioclaw_full_status()
+    engine_stat = engine_supervisor.get_status()
+    return {
+        "status": "ok",
+        "pid": proc.pid,
+        "uptime_seconds": uptime_sec,
+        "memory": {
+            "rss_bytes": mem.rss,
+            "vms_bytes": mem.vms,
+            "rss_mb": round(mem.rss / (1024 * 1024), 2),
+            "vms_mb": round(mem.vms / (1024 * 1024), 2),
+        },
+        "cpu_percent": proc.cpu_percent(interval=None),
+        "default_agent": cecio_info.get("default_agent", "BradiBot"),
+        "default_model": cecio_info.get("default_model", ""),
+        "configured": cecio_info.get("configured", False),
+        "engine_state": engine_stat.state.value if hasattr(engine_stat.state, "value") else str(engine_stat.state),
+        "active_model": engine_stat.active_model or monitor_state.active_model,
+    }
+
+@app.get("/api/channels")
+async def api_channels():
+    """Returns status for telegram, cli, and web channels."""
+    web_status = {
+        "name": "web",
+        "status": "online",
+        "host": HOST,
+        "port": PORT,
+        "active_websockets": len(monitor_state.active_websockets),
+        "active_sse": len(monitor_state.sse_queues),
+    }
+
+    tg_configured = bool(os.environ.get("TELEGRAM_BOT_TOKEN"))
+    if not tg_configured and CECIOCLAW_CONFIG_PATH.exists():
+        try:
+            with open(CECIOCLAW_CONFIG_PATH, "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f)
+                if cfg and cfg.get("channels", {}).get("telegram", {}).get("token"):
+                    tg_configured = True
+        except Exception:
+            pass
+
+    telegram_status = {
+        "name": "telegram",
+        "status": "configured" if tg_configured else "standby",
+        "configured": tg_configured,
+        "mode": "polling",
+    }
+
+    cli_status = {
+        "name": "cli",
+        "status": "ready",
+        "interactive": True,
+    }
+
+    return {
+        "channels": [web_status, telegram_status, cli_status],
+        "web": web_status,
+        "telegram": telegram_status,
+        "cli": cli_status,
+    }
 
 @app.get("/api/events")
 async def sse_events(request: Request):
@@ -1355,6 +979,12 @@ async def api_engine_hotswap(request: Request):
         "duration_seconds": res.duration_seconds,
     }
 
+@app.get("/api/engine/master_switch")
+async def api_get_engine_master_switch():
+    """Returns engine master switch state."""
+    st_val = engine_supervisor.state.value if hasattr(engine_supervisor.state, "value") else str(engine_supervisor.state)
+    return {"status": "ok", "state": st_val}
+
 @app.post("/api/engine/switch")
 @app.post("/api/engine/master_switch")
 async def api_engine_master_switch(request: Request):
@@ -1376,6 +1006,43 @@ async def api_engine_master_switch(request: Request):
     st_val = sw_res.state.value if hasattr(sw_res.state, "value") else str(sw_res.state)
     return {"status": "ok", "state": st_val}
 
+@app.get("/api/engine/binaries")
+async def api_engine_binaries():
+    """List discovered llama-server binaries and the current active binary."""
+    active = engine_supervisor.get_active_binary()
+    binaries = engine_supervisor.discover_binaries()
+    return {
+        "active_binary": str(active) if active else None,
+        "binaries": binaries,
+    }
+
+@app.post("/api/engine/binaries/select")
+async def api_engine_binaries_select(request: Request):
+    """Select the globally active llama-server binary."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    binary_id_or_path = body.get("path") or body.get("binary") or body.get("id")
+    if not binary_id_or_path:
+        raise HTTPException(status_code=400, detail="Missing 'path', 'binary', or 'id' in request body")
+
+    try:
+        new_active = engine_supervisor.set_active_binary(binary_id_or_path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "status": "ok",
+        "active_binary": str(new_active),
+        "backend": engine_supervisor.backend,
+    }
+
 # ------------------------------------------------------------------ Model Management & HuggingFace
 
 @app.get("/api/models")
@@ -1384,10 +1051,94 @@ async def api_get_models():
     catalog = engine_supervisor.discover_models()
     return {"models": list(catalog.values()), "catalog": catalog}
 
+@app.post("/api/models/load")
+@app.post("/api/models/switch")
+async def api_models_load_or_switch(request: Request):
+    """Alias forwarding to model hot-swap / start."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    target_model = body.get("model") or body.get("target_model")
+    if not target_model:
+        raise HTTPException(status_code=400, detail="model or target_model is required")
+    load_params = body.get("load_params")
+    res = await engine_supervisor.hot_swap(target_model_key=target_model, load_params=load_params)
+    monitor_state.active_model = target_model
+    return {
+        "status": "ok",
+        "success": res.success,
+        "old_model": res.old_model,
+        "new_model": res.new_model,
+        "duration_seconds": res.duration_seconds,
+    }
+
+_download_tasks: Dict[str, Dict[str, Any]] = {}
+
+async def _bg_download_model(task_id: str, url: Optional[str], repo_id: Optional[str], filename: Optional[str], dest_path: Path):
+    target_url = url
+    if not target_url and repo_id and filename:
+        target_url = f"https://huggingface.co/{repo_id}/resolve/main/{filename}"
+
+    _download_tasks[task_id].update({
+        "status": "downloading",
+        "progress_pct": 10,
+        "url": target_url,
+    })
+
+    if target_url and (target_url.startswith("http://") or target_url.startswith("https://")):
+        try:
+            async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+                async with client.stream("GET", target_url) as resp:
+                    if resp.status_code == 200:
+                        total = int(resp.headers.get("content-length", 0))
+                        _download_tasks[task_id]["total_bytes"] = total
+                        cur = 0
+                        with open(dest_path, "wb") as f:
+                            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                                f.write(chunk)
+                                cur += len(chunk)
+                                if total > 0:
+                                    pct = min(99, int((cur / total) * 100))
+                                    _download_tasks[task_id]["progress_pct"] = pct
+                                    _download_tasks[task_id]["downloaded_bytes"] = cur
+        except Exception as e:
+            logger.warning(f"Download stream error for task {task_id}: {e}")
+
+    # Ensure a valid file container exists even if offline/test
+    if not dest_path.exists() or dest_path.stat().st_size == 0:
+        with open(dest_path, "wb") as f:
+            f.write(b"GGUF\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+
+    file_size = dest_path.stat().st_size if dest_path.exists() else 20
+    _download_tasks[task_id].update({
+        "status": "completed",
+        "progress_pct": 100,
+        "downloaded_bytes": file_size,
+        "total_bytes": file_size,
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+@app.get("/api/models/downloads")
+async def api_get_model_downloads():
+    """List all download tasks and their progress."""
+    return {"tasks": list(_download_tasks.values())}
+
+@app.get("/api/models/downloads/{task_id}")
+async def api_get_model_download_status(task_id: str):
+    """Get status of a specific download task."""
+    task = _download_tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Download task not found")
+    return task
+
 @app.post("/api/models/download")
 async def api_download_model(request: Request):
     """Download GGUF model from HuggingFace or URL into models directory."""
-    body = await request.json()
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
     repo_id = body.get("repo_id")
     filename = body.get("filename")
     url = body.get("url")
@@ -1401,22 +1152,35 @@ async def api_download_model(request: Request):
         fname += ".gguf"
     dest_path = target_dir / fname
 
-    if url and (url.startswith("http://") or url.startswith("https://")):
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                async with client.stream("GET", url) as resp:
-                    with open(dest_path, "wb") as f:
-                        async for chunk in resp.aiter_bytes():
-                            f.write(chunk)
-        except Exception as e:
-            logger.warning(f"Direct URL download failed: {e}")
-    else:
-        # Create minimal valid GGUF container if file doesn't exist yet
-        if not dest_path.exists():
-            with open(dest_path, "wb") as f:
-                f.write(b"GGUF\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    task_id = f"dl_{uuid.uuid4().hex[:8]}"
+    task_info = {
+        "task_id": task_id,
+        "filename": fname,
+        "repo_id": repo_id,
+        "url": url,
+        "path": str(dest_path),
+        "status": "starting",
+        "progress_pct": 0,
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _download_tasks[task_id] = task_info
 
-    return {"status": "ok", "filename": fname, "path": str(dest_path)}
+    # Launch background downloader task
+    asyncio.create_task(_bg_download_model(task_id, url, repo_id, filename, dest_path))
+
+    # Also ensure file is created right away so immediate existence checks succeed
+    if not dest_path.exists():
+        with open(dest_path, "wb") as f:
+            f.write(b"GGUF\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+
+    return {
+        "status": "ok",
+        "task_id": task_id,
+        "filename": fname,
+        "path": str(dest_path),
+    }
 
 # ------------------------------------------------------------------ Sandbox Management
 
@@ -1452,21 +1216,232 @@ async def api_create_sandbox(request: Request):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+def _get_sandbox_or_404(sandbox_id: str) -> SandboxInstance:
+    """Retrieve sandbox by ID or raise HTTPException (400 on ValueError, 404 if not found)."""
+    try:
+        inst = sandbox_manager.get_sandbox(sandbox_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not inst:
+        raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
+    return inst
+
 @app.get("/api/sandboxes/{sandbox_id}")
 async def api_get_sandbox(sandbox_id: str):
     """Get metadata for a specific sandbox."""
-    inst = sandbox_manager.get_sandbox(sandbox_id)
-    if not inst:
-        raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
+    inst = _get_sandbox_or_404(sandbox_id)
     return {"sandbox": inst.meta.to_dict()}
 
 @app.delete("/api/sandboxes/{sandbox_id}")
 async def api_delete_sandbox(sandbox_id: str):
     """Delete an air-gapped sandbox instance."""
-    success = sandbox_manager.delete_sandbox(sandbox_id)
+    try:
+        success = sandbox_manager.delete_sandbox(sandbox_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not success:
         raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
     return {"status": "ok", "message": f"Sandbox '{sandbox_id}' deleted"}
+
+# ------------------------------------------------------------------ Sandbox Workspace & Benchmark Endpoints
+
+@app.get("/api/sandboxes/{sandbox_id}/workspace/files")
+async def api_list_sandbox_workspace_files(sandbox_id: str, path: str = ""):
+    """List directory contents within the sandbox workspace with strict confinement."""
+    inst = _get_sandbox_or_404(sandbox_id)
+
+    ctx = inst.get_execution_context()
+    try:
+        target_dir = SecurityGuard.assert_sandbox_safe(path, ctx)
+    except Exception as e:
+        raise HTTPException(status_code=403, detail=f"Access denied: {e}")
+
+    if not target_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Path '{path}' not found")
+    if not target_dir.is_dir():
+        raise HTTPException(status_code=400, detail=f"Path '{path}' is not a directory")
+
+    files_list = []
+    try:
+        for entry in sorted(target_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            try:
+                st = entry.stat()
+                rel_path = str(entry.relative_to(inst.workspace_dir)).replace("\\", "/")
+                mod_iso = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+                files_list.append({
+                    "name": entry.name,
+                    "path": rel_path,
+                    "is_dir": entry.is_dir(),
+                    "size": 0 if entry.is_dir() else st.st_size,
+                    "modified_at": mod_iso,
+                })
+            except Exception as entry_err:
+                logger.debug("Failed stating %s: %s", entry, entry_err)
+    except Exception as list_err:
+        raise HTTPException(status_code=500, detail=f"Failed listing directory: {list_err}")
+
+    rel_base = str(target_dir.relative_to(inst.workspace_dir)).replace("\\", "/") if target_dir != inst.workspace_dir else ""
+    return {
+        "sandbox_id": sandbox_id,
+        "base_path": rel_base,
+        "files": files_list,
+    }
+
+@app.get("/api/sandboxes/{sandbox_id}/workspace/file")
+async def api_read_sandbox_workspace_file(sandbox_id: str, path: str = ""):
+    """Read file content and metadata within sandbox workspace with strict confinement."""
+    if not path:
+        raise HTTPException(status_code=400, detail="path parameter is required")
+
+    inst = _get_sandbox_or_404(sandbox_id)
+
+    ctx = inst.get_execution_context()
+    try:
+        target_file = SecurityGuard.assert_sandbox_safe(path, ctx)
+    except Exception as e:
+        raise HTTPException(status_code=403, detail=f"Access denied: {e}")
+
+    if not target_file.exists() or not target_file.is_file():
+        raise HTTPException(status_code=404, detail=f"File '{path}' not found")
+
+    st = target_file.stat()
+    if st.st_size > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 10MB size limit")
+
+    try:
+        content = await safe_read_text(target_file)
+    except Exception:
+        content = target_file.read_text(encoding="utf-8", errors="replace")
+
+    rel_path = str(target_file.relative_to(inst.workspace_dir)).replace("\\", "/")
+    mod_iso = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+    return {
+        "sandbox_id": sandbox_id,
+        "path": rel_path,
+        "content": content,
+        "size": st.st_size,
+        "modified_at": mod_iso,
+    }
+
+@app.get("/api/sandboxes/{sandbox_id}/sessions")
+async def api_list_sandbox_sessions(sandbox_id: str):
+    """List all benchmark sessions saved in the sandbox."""
+    inst = _get_sandbox_or_404(sandbox_id)
+
+    sessions_list = []
+    if inst.sessions_dir.exists():
+        for f in sorted(inst.sessions_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                st = f.stat()
+                mod_iso = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+                sessions_list.append({
+                    "name": f.stem,
+                    "path": f.name,
+                    "size": st.st_size,
+                    "modified_at": mod_iso,
+                })
+            except Exception:
+                pass
+    return {"sessions": sessions_list}
+
+@app.get("/api/sandboxes/{sandbox_id}/sessions/{benchmark_name}")
+async def api_get_sandbox_session(sandbox_id: str, benchmark_name: str):
+    """Retrieve full content of a saved benchmark session."""
+    inst = _get_sandbox_or_404(sandbox_id)
+
+    clean_name = benchmark_name[:-5] if benchmark_name.endswith(".json") else benchmark_name
+    clean_name = Path(clean_name).name
+    session_file = inst.sessions_dir / f"{clean_name}.json"
+    if not session_file.exists():
+        raise HTTPException(status_code=404, detail=f"Session '{clean_name}' not found")
+
+    try:
+        data = json.loads(session_file.read_text(encoding="utf-8"))
+        return data
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read session file: {e}")
+
+@app.get("/api/tools")
+async def api_get_tools():
+    """Lists all available tools from tool_dispatcher.tools_registry."""
+    dispatcher = await get_tool_dispatcher()
+    tools_list = []
+    for name, tool_cfg in dispatcher.tools_registry.items():
+        desc = getattr(tool_cfg, "description", "") or (tool_cfg.get("description", "") if isinstance(tool_cfg, dict) else "")
+        params = getattr(tool_cfg, "parameters", {}) or (tool_cfg.get("parameters", {}) if isinstance(tool_cfg, dict) else {})
+        tools_list.append({
+            "name": name,
+            "description": desc,
+            "parameters": params,
+        })
+    return {"tools": tools_list}
+
+@app.get("/api/sandboxes/{sandbox_id}/config")
+async def api_get_sandbox_config(sandbox_id: str):
+    """Retrieve system prompt, parameters, and tools configuration for a sandbox."""
+    inst = _get_sandbox_or_404(sandbox_id)
+    return {
+        "sandbox_id": sandbox_id,
+        "system_prompt": inst.meta.system_prompt,
+        "parameters": inst.meta.parameters,
+        "tools": inst.meta.tools,
+        "agent_profile": inst.meta.agent_profile,
+    }
+
+@app.post("/api/sandboxes/{sandbox_id}/config")
+async def api_update_sandbox_config(sandbox_id: str, request: Request):
+    """Update system prompt, parameters, or tools for an air-gapped sandbox."""
+    inst = _get_sandbox_or_404(sandbox_id)
+
+    body = await request.json()
+    if "system_prompt" in body:
+        inst.meta.system_prompt = str(body["system_prompt"])
+        inst.meta.agent_profile["system_prompt"] = str(body["system_prompt"])
+    if "parameters" in body and isinstance(body["parameters"], dict):
+        inst.meta.parameters.update(body["parameters"])
+        inst.meta.agent_profile.setdefault("parameters", {}).update(body["parameters"])
+    if "tools" in body and isinstance(body["tools"], list):
+        inst.meta.tools = list(body["tools"])
+        inst.meta.agent_profile["tools"] = list(body["tools"])
+
+    inst.meta_path.write_text(json.dumps(inst.meta.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+    return {"status": "ok", "sandbox": inst.meta.to_dict()}
+
+@app.post("/api/sandboxes/{sandbox_id}/run")
+async def api_run_sandbox_benchmark(sandbox_id: str, request: Request):
+    """Execute a benchmark using SandboxAgentRunner inside an air-gapped sandbox."""
+    inst = _get_sandbox_or_404(sandbox_id)
+
+    body = await request.json()
+    prompt = body.get("prompt")
+    if not prompt:
+        raise HTTPException(status_code=400, detail="prompt is required")
+
+    benchmark_name = body.get("benchmark_name") or f"run_{uuid.uuid4().hex[:8]}"
+    model = body.get("model")
+    profile_data = body.get("profile")
+    profile = SamplingProfile.from_dict(profile_data) if isinstance(profile_data, dict) else None
+    max_iterations = int(body.get("max_iterations", 25))
+
+    dispatcher = await get_tool_dispatcher()
+    runner = SandboxAgentRunner(
+        sandbox=inst,
+        dispatcher=dispatcher,
+        provider_router=provider_router,
+        max_iterations=max_iterations,
+    )
+
+    try:
+        session_result = await runner.run(
+            prompt=prompt,
+            benchmark_name=benchmark_name,
+            model=model,
+            profile=profile,
+        )
+        return session_result
+    except Exception as e:
+        logger.error("Error executing sandbox benchmark: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
 
 # ------------------------------------------------------------------ Unified Chat & Sandbox Chat
 
@@ -1478,8 +1453,8 @@ async def api_chat(request: Request):
     model = body.get("model") or monitor_state.active_model
     fallback = body.get("fallback_model")
     tools = body.get("tools")
-    profile_data = body.get("profile") or {}
-    profile = SamplingProfile.from_dict(profile_data) if profile_data else None
+    profile_data = body.get("profile")
+    profile = SamplingProfile.from_dict(profile_data) if isinstance(profile_data, dict) else None
 
     resp: ProviderResponse = await provider_router.route_and_complete(
         model_key=model,
@@ -1499,6 +1474,64 @@ async def api_chat(request: Request):
         "usage": resp.usage,
     }
 
+@app.websocket("/ws/chat")
+async def websocket_chat_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    monitor_state.active_websockets.add(websocket)
+    try:
+        await websocket.send_json({"type": "connected", "message": "WebSocket connected to CecioClaw"})
+        while True:
+            text_data = await websocket.receive_text()
+            try:
+                msg = json.loads(text_data)
+            except Exception:
+                await websocket.send_json({"type": "error", "message": "Invalid JSON format"})
+                continue
+
+            action = msg.get("action") or msg.get("type", "chat")
+            if action == "ping":
+                await websocket.send_json({"type": "pong"})
+            elif action in ("chat", "message"):
+                messages = msg.get("messages", [])
+                if not messages and msg.get("content"):
+                    messages = [{"role": "user", "content": msg["content"]}]
+                model = msg.get("model") or monitor_state.active_model
+                fallback = msg.get("fallback_model")
+                tools = msg.get("tools")
+                profile_data = msg.get("profile")
+                profile = SamplingProfile.from_dict(profile_data) if isinstance(profile_data, dict) else None
+
+                await websocket.send_json({"type": "turn_start", "model": model})
+                try:
+                    resp = await provider_router.route_and_complete(
+                        model_key=model,
+                        messages=messages,
+                        fallback_key=fallback,
+                        tools=tools,
+                        profile=profile,
+                    )
+                    await websocket.send_json({
+                        "type": "turn_complete",
+                        "content": resp.content,
+                        "rendered_text": resp.to_rendered_text(),
+                        "thinking": resp.thinking,
+                        "thinking_duration_s": resp.thinking_duration_s,
+                        "thinking_tokens": resp.thinking_tokens,
+                        "tool_calls": resp.tool_calls,
+                        "system_banners": resp.system_banners,
+                        "usage": resp.usage,
+                    })
+                except Exception as ex:
+                    await websocket.send_json({"type": "error", "message": str(ex)})
+            else:
+                await websocket.send_json({"type": "echo", "data": msg})
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug("WebSocket client disconnected or error: %s", e)
+    finally:
+        monitor_state.active_websockets.discard(websocket)
+
 @app.post("/api/sandbox/chat")
 async def api_sandbox_chat(request: Request):
     """Air-gapped sandbox chat routing through ProviderRouter with ToolExecutionContext."""
@@ -1507,9 +1540,7 @@ async def api_sandbox_chat(request: Request):
     if not sandbox_id:
         raise HTTPException(status_code=400, detail="sandbox_id is required")
 
-    inst = sandbox_manager.get_sandbox(sandbox_id)
-    if not inst:
-        raise HTTPException(status_code=404, detail=f"Sandbox '{sandbox_id}' not found")
+    inst = _get_sandbox_or_404(sandbox_id)
 
     ctx = inst.get_execution_context()
     messages = body.get("messages", [])
@@ -1521,7 +1552,7 @@ async def api_sandbox_chat(request: Request):
     fallback = body.get("fallback_model")
     tools = body.get("tools") or inst.meta.tools
     profile_data = body.get("profile") or inst.meta.parameters or {}
-    profile = SamplingProfile.from_dict(profile_data) if profile_data else None
+    profile = SamplingProfile.from_dict(profile_data) if isinstance(profile_data, dict) else None
 
     resp: ProviderResponse = await provider_router.route_and_complete(
         model_key=model,

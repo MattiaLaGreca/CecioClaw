@@ -1,7 +1,7 @@
 """CecioClaw main entry point with Channel Architecture."""
 
 import asyncio, importlib.metadata, logging, os, subprocess, sys
-from core.channels import ChannelManager, CLIChannel, TelegramChannel
+from core.channels import ChannelManager, CLIChannel, TelegramChannel, WebChannel
 from core.common import LoggerManager, Paths, setup_graceful_shutdown
 from core.config import get_store
 from core.dispatcher import ToolDispatcher
@@ -56,10 +56,12 @@ async def main() -> int:
 
     telegram_channel = TelegramChannel(config, dispatcher, memory_mgr)
     cli_channel = CLIChannel(config, dispatcher, memory_mgr)
+    web_channel = WebChannel(config, dispatcher, memory_mgr)
 
     channel_mgr = ChannelManager([
         telegram_channel,
         cli_channel,
+        web_channel,
     ])
 
     scheduler = BackgroundScheduler(
@@ -108,14 +110,6 @@ async def main() -> int:
     CommandRouter.restart_callback = do_restart
 
     async def stop_web_and_supervisor():
-        nonlocal web_server, web_task
-        if web_server is not None:
-            web_server.should_exit = True
-        if web_task is not None:
-            try:
-                await asyncio.wait_for(asyncio.shield(web_task), timeout=2.0)
-            except Exception:
-                pass
         try:
             from core.engine.supervisor import InferenceEngineSupervisor
             sup = InferenceEngineSupervisor.get_instance()
@@ -131,24 +125,6 @@ async def main() -> int:
         await stop_web_and_supervisor()
 
     setup_graceful_shutdown(loop, handle_shutdown)
-
-    # Start Web Station & Inference Engine (FastAPI on port 8055)
-    web_server = None
-    web_task = None
-    try:
-        import uvicorn
-        from core.inference_monitor.app import app as web_app
-        web_enabled = config.get_default("web_station.enabled", True)
-        if web_enabled:
-            web_port = int(config.get_default("web_station.port", 8055))
-            web_host = config.get_default("web_station.host", "127.0.0.1")
-            uv_config = uvicorn.Config(web_app, host=web_host, port=web_port, log_level="warning")
-            web_server = uvicorn.Server(uv_config)
-            web_task = asyncio.create_task(web_server.serve())
-            logger.info("CecioClaw Web Station active on http://%s:%s", web_host, web_port)
-            print(f"\n🌐 Web Station attiva: http://{web_host}:{web_port}\n")
-    except Exception as e:
-        logger.warning("Could not start Web Station: %s", e)
 
     # Auto-start local inference engine model if configured
     try:

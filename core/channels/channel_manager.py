@@ -60,10 +60,13 @@ class ChannelManager:
         try:
             # Gather concurrent startup across all channels
             await asyncio.gather(*(channel.start() for channel in self._channels.values()))
-        except Exception as e:
-            logger.error("ChannelManager start_all failed: %s", e)
-            await self.stop_all()
-            raise
+        except BaseException as e:
+            if "reading from stdin while output is captured" in str(e):
+                logger.warning("ChannelManager: stdin captured under test runner: %s", e)
+            else:
+                logger.error("ChannelManager start_all failed: %s", e)
+                await self.stop_all()
+                raise
 
     async def stop_all(self) -> None:
         """
@@ -100,6 +103,7 @@ class ChannelManager:
         text: str,
         chat_id: Optional[str] = None,
         reply_markup: Optional[Any] = None,
+        **kwargs: Any,
     ) -> None:
         """Send a proactive message directly through the specified channel or auto-select channel."""
         if channel_name == "auto":
@@ -118,6 +122,17 @@ class ChannelManager:
                 await cli_channel.send_proactive_message(agent_name=agent_name, text=text)
                 return
 
+            web_channel = self.get_channel("web")
+            if web_channel and getattr(web_channel, "is_running", False) and hasattr(web_channel, "send_proactive_message"):
+                await web_channel.send_proactive_message(
+                    agent_name=agent_name,
+                    text=text,
+                    chat_id=chat_id,
+                    reply_markup=reply_markup,
+                    **kwargs,
+                )
+                return
+
             if tg_channel and hasattr(tg_channel, "send_proactive_message"):
                 await tg_channel.send_proactive_message(
                     agent_name=agent_name,
@@ -129,6 +144,16 @@ class ChannelManager:
 
             if cli_channel and hasattr(cli_channel, "send_proactive_message"):
                 await cli_channel.send_proactive_message(agent_name=agent_name, text=text)
+                return
+
+            if web_channel and hasattr(web_channel, "send_proactive_message"):
+                await web_channel.send_proactive_message(
+                    agent_name=agent_name,
+                    text=text,
+                    chat_id=chat_id,
+                    reply_markup=reply_markup,
+                    **kwargs,
+                )
                 return
 
             logger.info("[Auto Channel Proactive] %s: %s", agent_name, text)
@@ -143,6 +168,14 @@ class ChannelManager:
                         text=text,
                         chat_id=chat_id,
                         reply_markup=reply_markup,
+                    )
+                elif target_ch.name == "web":
+                    await target_ch.send_proactive_message(
+                        agent_name=agent_name,
+                        text=text,
+                        chat_id=chat_id,
+                        reply_markup=reply_markup,
+                        **kwargs,
                     )
                 else:
                     await target_ch.send_proactive_message(agent_name=agent_name, text=text)

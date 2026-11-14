@@ -195,7 +195,7 @@ def test_config_loading_and_fallback(tmp_path):
     assert get_max_backups(custom_cfg_path) == 3
 
     paths_explicit = get_data_paths(base_dir=tmp_path)
-    assert paths_explicit["csv"] == tmp_path / "main_workspace" / "data" / "Contabilità" / "transactions.csv"
+    assert paths_explicit["csv"] == tmp_path / "Contabilità" / "transactions.csv"
 
     paths_default = get_data_paths(base_dir=None)
     assert paths_default["csv"].name == "transactions.csv"
@@ -271,7 +271,7 @@ def test_csv_reading_utf8_bom_and_cp1252(tmp_path):
 @pytest.fixture
 def clean_tracker(tmp_path):
     """Fixture che inizializza un FinanceTracker isolato su tmp_path."""
-    contab_dir = tmp_path / "main_workspace" / "data" / "Contabilità"
+    contab_dir = tmp_path / "Contabilità"
     contab_dir.mkdir(parents=True, exist_ok=True)
 
     cats = {
@@ -470,12 +470,47 @@ async def test_finanza_tool_schema_and_execution():
     assert "Categorie Disponibili" in res_c.output
 
 
+@pytest.mark.asyncio
+async def test_confirm_and_edit_skip_vals(clean_tracker):
+    """Verifica che cmd_confirm e cmd_edit gestiscano correttamente valori segnaposto come '{}', '-', '', None."""
+    ft = clean_tracker
+
+    # Crea transazione expected
+    await ft.cmd_entrata(amount=50, category="ripetizioni", description="Lezione test", expected=True)
+
+    # Modifica parziale con skip_vals
+    res_edit = await ft.cmd_edit(id=1, date="-", category="{}", amount=None, description="Lezione aggiornata", type="{}")
+    assert "✅ Transazione modificata con successo!" in res_edit
+    assert "Lezione aggiornata" in res_edit
+
+    # Conferma con skip_vals
+    res_conf = await ft.cmd_confirm(id=1, date="{}", amount="-", description="")
+    assert "✅ Transazione convertita con successo!" in res_conf
+    assert 'Tipo attuale: "INCOME"' in res_conf
+
+    # Verifica anche via FinanzaTool
+    tool = FinanzaTool()
+    tool.tracker = ft
+    res_tool = await tool.execute({"action": "edit", "id": 1, "date": "{}", "category": "-", "amount": 60})
+    assert res_tool.success is True
+    assert "€60.00" in res_tool.output
+
+    # Verifica anche chiamate posizionali (stile CLI / main.py)
+    await ft.cmd_entrata(amount=40, category="ripetizioni", description="Lezione 2", expected=True)
+    res_pos_edit = await ft.cmd_edit([2, "-", "ripetizioni", 45, "Lezione 2 modificata"])
+    assert "✅ Transazione modificata con successo!" in res_pos_edit
+    assert "€45.00" in res_pos_edit
+
+    res_pos_conf = await ft.cmd_confirm([2])
+    assert "✅ Transazione convertita con successo!" in res_pos_conf
+
+
 # ─── 4. Corruption Recovery & Tool Result Exception Handling ─────────────────
 
 
 def test_finance_tracker_corrupted_categories_raises_without_bak(tmp_path):
     """Verify FinanceTracker raises RuntimeError and saves diagnostic copy if categories.json is corrupt and no .bak exists."""
-    cat_path = tmp_path / "main_workspace" / "data" / "Contabilità" / "categories.json"
+    cat_path = tmp_path / "Contabilità" / "categories.json"
     cat_path.parent.mkdir(parents=True, exist_ok=True)
     cat_path.write_text("CORRUPTED { INVALID JSON ]]", encoding="utf-8")
 
@@ -492,7 +527,7 @@ def test_finance_tracker_corrupted_categories_raises_without_bak(tmp_path):
 
 def test_finance_tracker_corrupted_categories_restores_from_bak(tmp_path):
     """Verify FinanceTracker automatically restores from categories.json.bak when primary is corrupt."""
-    cat_dir = tmp_path / "main_workspace" / "data" / "Contabilità"
+    cat_dir = tmp_path / "Contabilità"
     cat_dir.mkdir(parents=True, exist_ok=True)
     cat_path = cat_dir / "categories.json"
     bak_path = cat_dir / "categories.json.bak"
@@ -507,7 +542,7 @@ def test_finance_tracker_corrupted_categories_restores_from_bak(tmp_path):
 
 def test_finance_tracker_corrupted_state_raises_without_bak(tmp_path):
     """Verify FinanceTracker raises RuntimeError if state.json is corrupt and no .bak exists."""
-    contab_dir = tmp_path / "main_workspace" / "data" / "Contabilità"
+    contab_dir = tmp_path / "Contabilità"
     contab_dir.mkdir(parents=True, exist_ok=True)
     state_path = contab_dir / "state.json"
     state_path.write_text("MALFORMED STATE DATA :::", encoding="utf-8")

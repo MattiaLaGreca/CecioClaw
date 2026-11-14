@@ -165,6 +165,15 @@ class SecurityService:
                 error_message="Percorso non specificato (None).",
             )
 
+        if "\0" in str(path):
+            return PathAuthResult(
+                is_authorized=False,
+                resolved_path=None,
+                escalation_eligible=False,
+                error_type="SandboxEscapeDenied",
+                error_message="Accesso negato: carattere nullo nel percorso.",
+            )
+
         op = (operation or "read").strip().lower()
 
         # Strict Default-Deny Sandbox Confinement
@@ -184,7 +193,7 @@ class SecurityService:
                     resolved_path=safe_path,
                     escalation_eligible=False,
                 )
-            except SecurityAccessDeniedError as e:
+            except (SecurityAccessDeniedError, ValueError) as e:
                 return PathAuthResult(
                     is_authorized=False,
                     resolved_path=None,

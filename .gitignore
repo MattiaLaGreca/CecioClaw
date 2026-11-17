@@ -1,36 +1,41 @@
 # ==============================================================================
-# 1. Byte-compiled / Cache Python
+# 1. Byte-compiled / Cache Python / Junk Data
 # ==============================================================================
 __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
-inference_monitor/.cache/
-core/inference_monitor/.cache/
+temp_fin_ws/
 
 # ==============================================================================
 # 2. File di Configurazione Personali & Segreti
 # ==============================================================================
 /config.yaml
+/heartbeat.yaml
+/routines.yaml
+/timers.json
 .env
 .env.*
 .backups/
 
 # ==============================================================================
-# 3. Dati Personali e Contabilità
+# 3. Dati Operativi
 # ==============================================================================
-main_workspace/Contabilità/
-main_workspace/data/
-main_workspace/ResearchResults/*.md
-!main_workspace/ResearchResults/.gitkeep
+agents/*
+!agents/.gitkeep
+main_workspace/*
+!main_workspace/.gitkeep
+!main_workspace/_context/
+!main_workspace/_context/**
 
 # ==============================================================================
 # 4. Log e Sessioni di Runtime
 # ==============================================================================
-logs/
-sessions/
-timers.json
-*.log
+deploy/*
+logs/*
+!logs/.gitkeep
+sessions/*
+!sessions/.gitkeep
 
 # ==============================================================================
 # 5. Configurazioni Editor / IDE Locali
@@ -50,4 +55,3 @@ tools/*
 models/
 *.gguf
 sandboxes/
-

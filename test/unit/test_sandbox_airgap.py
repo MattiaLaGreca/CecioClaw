@@ -4,15 +4,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
-from core.common.exceptions import SecurityAccessDeniedError
-from core.common.path_resolver import Paths
+from core.common.exceptions import SecurityAccessDeniedError, ValidationError
+from core.common.paths import Paths
 from core.security.security_guard import SecurityGuard
 
 from core.security.context import ToolExecutionContext
-from tools.finanza.tool import FinanzaTool
-from core.system_tools.list_directory.tool import ListDirectoryTool
-from core.system_tools.read_file.tool import ReadFileTool
-from core.system_tools.write_file.tool import WriteFileTool
+from core.system_tools.esplora_cartella.tool import EsploraCartellaTool as ListDirectoryTool
+from core.system_tools.leggi_file.tool import LeggiFileTool as ReadFileTool
+from core.system_tools.scrivi_file.tool import ScriviFileTool as WriteFileTool
 
 
 # ─── 1. ToolExecutionContext Tests ──────────────────────────────────────────
@@ -254,82 +253,25 @@ class TestPathsResolveWorkspaceConfinement:
             Paths.resolve_workspace("data.txt", ctx=ctx)
 
 
-# ─── 7. Finanza Sandbox Quarantine & Isolation ──────────────────────────────
 
-class TestFinanzaToolSandboxIsolation:
-    """Ensure FinanzaTool strictly isolates transactions, state, and categories in sandbox."""
-
-    @pytest.mark.asyncio
-    async def test_finanza_add_category_confined_to_sandbox_workspace(self, tmp_path):
-        """add-category in sandbox writes to sandbox workspace and NEVER mutates root categories.json."""
-        import hashlib
-        import json
-        root_cat_file = Paths.root / "tools" / "finanza" / "categories.json"
-        assert root_cat_file.exists()
-        h_before = hashlib.sha256(root_cat_file.read_bytes()).hexdigest()
-
-        workspace = tmp_path / "sandboxes" / "sbx_fin_test" / "workspace"
-        workspace.mkdir(parents=True)
-        ctx = ToolExecutionContext(is_sandbox=True, sandbox_id="sbx_fin_test", workspace_dir=workspace)
-
-        tool = FinanzaTool()
-        result = await tool.execute(
-            {"action": "add-category", "type": "expense", "category": "isolated_sandbox_cat"},
-            execution_context=ctx
-        )
-        assert "aggiunta con successo" in str(result).lower() or "success" in str(result).lower()
-
-        # Check repository root categories.json was NOT touched
-        h_after = hashlib.sha256(root_cat_file.read_bytes()).hexdigest()
-        assert h_before == h_after, "VULNERABILITY: root tools/finanza/categories.json was modified by sandbox!"
-
-        # Check sandbox workspace contains categories.json with the new category
-        sb_cat_file = workspace / "categories.json"
-        assert sb_cat_file.exists(), "categories.json was not written to sandbox workspace!"
-        sb_cat_data = json.loads(sb_cat_file.read_text(encoding="utf-8"))
-        assert "isolated_sandbox_cat" in sb_cat_data.get("categories", {}).get("expense", [])
-
-    @pytest.mark.asyncio
-    async def test_finanza_transactions_strictly_confined_to_workspace(self, tmp_path):
-        """Financial transactions stay strictly inside sandbox workspace."""
-        workspace = tmp_path / "sandboxes" / "sbx_fin_tx" / "workspace"
-        workspace.mkdir(parents=True)
-        ctx = ToolExecutionContext(is_sandbox=True, sandbox_id="sbx_fin_tx", workspace_dir=workspace)
-
-        tool = FinanzaTool()
-        await tool.execute(
-            {"action": "entrata", "importo": 250.0, "categoria": "lavoro", "descrizione": "Stipendio sandbox"},
-            execution_context=ctx
-        )
-
-        assert (workspace / "transactions.csv").exists()
-        csv_content = (workspace / "transactions.csv").read_text(encoding="utf-8")
-        assert "Stipendio sandbox" in csv_content
-
-        # Confirm no write to main_workspace/data/Contabilità
-        prod_csv = Paths.root / "main_workspace" / "data" / "Contabilità" / "transactions.csv"
-        if prod_csv.exists():
-            assert "Stipendio sandbox" not in prod_csv.read_text(encoding="utf-8")
-
-
-# ─── 8. Sandbox Agent Cloning Validation ────────────────────────────────────
+# ─── 7. Sandbox Agent Cloning Validation ────────────────────────────────────
 
 class TestSandboxAgentCloningValidation:
     """Ensure SandboxManager.clone_agent_profile strictly validates source agent existence."""
 
     def test_clone_nonexistent_agent_raises_keyerror(self, tmp_path):
-        """Attempting to clone an unknown agent name raises KeyError."""
+        """Attempting to clone an unknown agent name raises ValidationError."""
         from core.sandbox.manager import SandboxManager
         mgr = SandboxManager(sandboxes_dir=tmp_path / "sandboxes")
-        with pytest.raises(KeyError) as exc_info:
+        with pytest.raises(ValidationError) as exc_info:
             mgr.clone_agent_profile("NonExistentAgent999", sandbox_id="sbx_val_01")
         assert "does not exist" in str(exc_info.value).lower()
 
     def test_clone_wildcard_placeholder_raises_keyerror(self, tmp_path):
-        """Attempting to clone the '<agent_name>' wildcard template raises KeyError."""
+        """Attempting to clone the '<agent_name>' wildcard template raises ValidationError."""
         from core.sandbox.manager import SandboxManager
         mgr = SandboxManager(sandboxes_dir=tmp_path / "sandboxes")
-        with pytest.raises(KeyError) as exc_info:
+        with pytest.raises(ValidationError) as exc_info:
             mgr.clone_agent_profile("<agent_name>", sandbox_id="sbx_val_01")
         assert "does not exist" in str(exc_info.value).lower()
 

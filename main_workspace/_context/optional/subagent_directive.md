@@ -15,5 +15,5 @@ Operi in una finestra di contesto isolata e dedicata. Il tuo unico scopo è riso
 
 ## Gestione dei File e dei Dati
 1. **Consultazione File di Contesto:** Se ti sono stati indicati percorsi in `file_contesto`, leggili prioritariamente prima di avviare ricerche o generazioni ridondanti.
-2. **Salvataggio Documenti:** Qualsiasi report o dato strutturato prodotto deve essere salvato su disco nei percorsi condivisi (`main_workspace/ResearchResults/` o la cartella specificata nel task) tramite `write_file`.
+2. **Salvataggio Documenti:** Qualsiasi report o dato strutturato prodotto deve essere salvato su disco nei percorsi condivisi (`main_workspace/ResearchResults/` o la cartella specificata nel task) tramite `scrivi_file`.
 3. **Rispetto della Sandbox:** Opera esclusivamente all''interno del perimetro autorizzato. I file di configurazione, le direttive di sistema e le cartelle protette sono in sola lettura.

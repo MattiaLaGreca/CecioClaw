@@ -125,7 +125,9 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 
                 tool_wrapper = await make_wrapper(tool_instance)
                 
-                is_native = "native" in tool_py.parts or "system_tools" in tool_py.parts
+                is_native = "system_tools" in tool_py.parts
+                user_command = getattr(tool_instance, "user_command", True)
+                allow_in_subagents = getattr(tool_instance, "allow_in_subagents", True)
                 
                 await dispatcher.register_tool(
                     name=tool_name,
@@ -133,7 +135,9 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                     description=description,
                     parameters=parameters,
                     is_native=is_native,
-                    tool_instance=tool_instance
+                    tool_instance=tool_instance,
+                    user_command=user_command,
+                    allow_in_subagents=allow_in_subagents,
                 )
                 # Dynamically register aliases from tool instance
                 tool_aliases = []
@@ -152,6 +156,29 @@ async def load_all_tools(dispatcher: "ToolDispatcher") -> None:
                 for alias in tool_aliases:
                     if alias and isinstance(alias, str):
                         dispatcher.command_aliases[alias] = tool_name
+
+                # Dynamically register tool reflex criteria and primary param
+                try:
+                    from .tool_arguments import register_tool_primary_param
+                    p_param = tool_instance.get_primary_parameter() if hasattr(tool_instance, "get_primary_parameter") else None
+                    if p_param:
+                        register_tool_primary_param(tool_name, p_param)
+                        for alias in tool_aliases:
+                            if alias and isinstance(alias, str):
+                                register_tool_primary_param(alias, p_param)
+                except Exception:
+                    pass
+
+                try:
+                    from core.engine.reflex_layer import ReflexLayer
+                    tool_crit = tool_instance.get_reflex_criteria() if hasattr(tool_instance, "get_reflex_criteria") else None
+                    tool_q = tool_instance.get_reflex_parameter_questions() if hasattr(tool_instance, "get_reflex_parameter_questions") else None
+                    ReflexLayer.register_tool_metadata(tool_name, criteria=tool_crit, questions=tool_q)
+                    for alias in tool_aliases:
+                        if alias and isinstance(alias, str):
+                            ReflexLayer.register_tool_metadata(alias, criteria=tool_crit, questions=tool_q)
+                except Exception:
+                    pass
 
                 logger.info(f"Loaded tool: {tool_name}")
                 

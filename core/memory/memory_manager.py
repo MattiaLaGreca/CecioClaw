@@ -1,6 +1,7 @@
 """Agent and user memory management with persistence and validation."""
 
 import asyncio
+import json
 import shutil
 import re
 from pathlib import Path
@@ -8,7 +9,7 @@ from datetime import datetime
 from typing import Tuple, Optional, List, Dict, Any
 from logging import getLogger
 
-from core.common import MemoryError, ValidationError
+from core.common import MemoryStoreError, ValidationError
 from core.common import Paths
 from core.config import ConfigStore, get_store
 
@@ -20,8 +21,6 @@ MEMORY_TEMPLATE = """# Memoria Agenti
 ## Generale
 
 ## Lezioni Apprese
-
-## Sessioni Chiuse (non promosse a memoria principale)
 """
 
 MEMORY_SECTIONS = {"Generale", "Lezioni Apprese", "Sessioni Chiuse (non promosse a memoria principale)"}
@@ -40,7 +39,7 @@ class MemoryManager:
             config: ConfigStore instance
             
         Raises:
-            MemoryError: If agent directory doesn't exist
+            MemoryStoreError: If agent directory doesn't exist
         """
         self.config = config or get_store()
         self._agent_locks: Dict[str, asyncio.Lock] = {}
@@ -64,7 +63,7 @@ class MemoryManager:
         raw_workdir = agent_config.get("working_dir") or agent_config.get("working_directory") or f"agents/{agent_name}"
         agent_path = Paths.resolve(raw_workdir)
         if not agent_path.exists():
-            raise MemoryError(f"Agent directory not found: {agent_path}")
+            raise MemoryStoreError(f"Agent directory not found: {agent_path}")
         return agent_path
 
     async def append_to_memory_async(self, agent_name: str, content: str, section: str = "Generale") -> None:
@@ -82,7 +81,7 @@ class MemoryManager:
             section: Memory section (default: "Generale")
             
         Raises:
-            MemoryError: If operation fails
+            MemoryStoreError: If operation fails
             ValidationError: If section invalid
         """
         if not content or not content.strip():
@@ -96,7 +95,7 @@ class MemoryManager:
         
         # Ensure agent directory exists
         if not agent_path.exists():
-            raise MemoryError(f"Agent directory not found: {agent_path}")
+            raise MemoryStoreError(f"Agent directory not found: {agent_path}")
         
         try:
             # Initialize memory file if doesn't exist
@@ -112,7 +111,7 @@ class MemoryManager:
             match = re.search(section_pattern, current, re.MULTILINE)
             
             if not match:
-                raise MemoryError(f"Memory section '{section}' not found in {agent_name}")
+                raise MemoryStoreError(f"Memory section '{section}' not found in {agent_name}")
             
             # Insert content after section header
             insert_pos = match.end()
@@ -131,12 +130,12 @@ class MemoryManager:
             mem_path.write_text(new_content, encoding="utf-8")
             logger.debug(f"Appended to memory for agent '{agent_name}' in section '{section}'")
             
-        except MemoryError:
+        except MemoryStoreError:
             raise
         except ValidationError:
             raise
         except Exception as e:
-            raise MemoryError(f"Failed to append to memory for '{agent_name}': {e}")
+            raise MemoryStoreError(f"Failed to append to memory for '{agent_name}': {e}")
     
     def safe_edit_system_file(
         self,
@@ -202,36 +201,148 @@ class MemoryManager:
             File content
             
         Raises:
-            MemoryError: If file not found or read fails
+            MemoryStoreError: If file not found or read fails
         """
         path = self._agent_path(agent_name) / filename
         
         if not path.exists():
-            raise MemoryError(f"Agent file not found: {path}")
+            raise MemoryStoreError(f"Agent file not found: {path}")
         
         try:
             return path.read_text(encoding="utf-8")
         except Exception as e:
-            raise MemoryError(f"Failed to read {path}: {e}")
+            raise MemoryStoreError(f"Failed to read {path}: {e}")
+
+    def _rolling_buffer_path(self, agent_name: str) -> Path:
+        """Return the path to the dedicated rolling summaries JSON file."""
+        sess_dir = Paths.resolve(f"sessions/{agent_name}")
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        return sess_dir / "rolling_summaries.json"
+
+    def bonify_memory_file(self, agent_name: str) -> bool:
+        """Strip '## Sessioni Chiuse' from memory.md, preserving Generale and Lezioni Apprese.
+
+        Returns True if memory.md was modified.
+        """
+        try:
+            agent_path = self._agent_path(agent_name)
+            mem_path = agent_path / "memory.md"
+            if not mem_path.exists():
+                return False
+            content = mem_path.read_text(encoding="utf-8")
+            section_title = "Sessioni Chiuse (non promosse a memoria principale)"
+            section_pattern = rf"\n*## {re.escape(section_title)}\s*([\s\S]*?)(?=\n## |\Z)"
+            match = re.search(section_pattern, content)
+            if match:
+                body = match.group(1).strip()
+                if body:
+                    buf_path = self._rolling_buffer_path(agent_name)
+                    if not buf_path.exists() or buf_path.stat().st_size <= 2:
+                        raw_parts = re.split(r"(?=^###\s+)", body, flags=re.MULTILINE)
+                        migrated = []
+                        for part in raw_parts:
+                            part_str = part.strip()
+                            if not part_str:
+                                continue
+                            first_line = part_str.split("\n", 1)[0]
+                            m_id = re.search(r"###\s+(?:Session\s+)?([^\s\n]+)", first_line)
+                            sid = m_id.group(1) if m_id else "unknown"
+                            migrated.append({
+                                "session_id": sid,
+                                "summary": part_str,
+                                "content": part_str,
+                                "timestamp": datetime.now().isoformat(),
+                            })
+                        if migrated:
+                            buf_path.write_text(json.dumps(migrated, ensure_ascii=False, indent=2), encoding="utf-8")
+                cleaned = re.sub(section_pattern, "", content).rstrip() + "\n"
+                mem_path.write_text(cleaned, encoding="utf-8")
+                logger.info("Bonified memory.md for agent '%s': stripped '## Sessioni Chiuse'", agent_name)
+                return True
+            return False
+        except Exception as e:
+            logger.warning("Could not bonify memory file for %s: %s", agent_name, e)
+            return False
+
+    def get_rolling_summaries(self, agent_name: str) -> List[Dict[str, Any]]:
+        """Return list of closed session summaries currently in the dedicated rolling buffer."""
+        buf_path = self._rolling_buffer_path(agent_name)
+        if buf_path.exists():
+            try:
+                raw_text = buf_path.read_text(encoding="utf-8").strip()
+                if raw_text:
+                    data = json.loads(raw_text)
+                    if isinstance(data, list) and data:
+                        res: List[Dict[str, Any]] = []
+                        for item in data:
+                            if isinstance(item, dict):
+                                sid = str(item.get("session_id", "unknown"))
+                                cnt = item.get("content") or item.get("summary") or ""
+                                if not cnt.startswith("### Session") and not cnt.startswith(f"### {sid}"):
+                                    formatted_content = f"### Session {sid}\n{cnt}"
+                                else:
+                                    formatted_content = cnt
+                                res.append({
+                                    "session_id": sid,
+                                    "summary": item.get("summary") or cnt,
+                                    "content": formatted_content,
+                                    "timestamp": item.get("timestamp", ""),
+                                })
+                        return res
+            except Exception as e:
+                logger.warning("Error reading rolling summaries for %s: %s", agent_name, e)
+
+        # Fallback to checking memory.md for legacy section
+        try:
+            agent_path = self._agent_path(agent_name)
+            mem_path = agent_path / "memory.md"
+            if mem_path.exists():
+                current = mem_path.read_text(encoding="utf-8")
+                section_title = "Sessioni Chiuse (non promosse a memoria principale)"
+                section_pattern = rf"^## {re.escape(section_title)}\s*$([\s\S]*?)(?=^## |\Z)"
+                match = re.search(section_pattern, current, re.MULTILINE)
+                if match:
+                    section_body = match.group(1).strip()
+                    if section_body:
+                        raw_parts = re.split(r"(?=^###\s+)", section_body, flags=re.MULTILINE)
+                        legacy_results: List[Dict[str, Any]] = []
+                        for part in raw_parts:
+                            part_str = part.strip()
+                            if not part_str:
+                                continue
+                            first_line = part_str.split("\n", 1)[0]
+                            m_id = re.search(r"###\s+(?:Session\s+)?([^\s\n]+)", first_line)
+                            sid = m_id.group(1) if m_id else "unknown"
+                            legacy_results.append({
+                                "session_id": sid,
+                                "summary": part_str,
+                                "content": part_str,
+                                "timestamp": datetime.now().isoformat(),
+                            })
+                        return legacy_results
+        except Exception:
+            pass
+        return []
+
+    def get_closed_sessions(self, agent_name: str) -> List[Dict[str, str]]:
+        """Return list of closed session summaries currently in the rolling buffer (for backward compatibility)."""
+        return self.get_rolling_summaries(agent_name)
 
     def append_session_summary(
         self,
         agent_name: str,
         session_id: str,
-        summary: str,
-        max_rolling: int = 3
+        summary: Any,
+        max_rolling: Optional[int] = None,
     ) -> None:
         """
-        Append or update a session summary in the rolling buffer section of memory.md.
+        Append or update a session summary in the dedicated rolling buffer.
         
-        Maintains at most max_rolling recent closed sessions, dropping older sessions
-        from memory.md to prevent prompt bloat (the full summary remains archived on disk).
+        Maintains at most max_rolling recent closed sessions (default from config.yaml
+        memory.rolling_buffer_size or 3), dropping older sessions from the buffer
+        (the full raw transcripts remain safely archived on disk in sessions/<agent>/<session_id>.jsonl).
         
-        Args:
-            agent_name: Name of agent.
-            session_id: Session identifier.
-            summary: Summary content.
-            max_rolling: Maximum number of closed sessions to retain (default: 3).
+        Also bonifies memory.md by stripping any legacy ## Sessioni Chiuse section.
         """
         if hasattr(summary, "success") and not summary.success:
             raise ValidationError(f"Cannot append failed summary to memory: {getattr(summary, 'error', summary)}")
@@ -243,109 +354,76 @@ class MemoryManager:
         if summary_clean.startswith("❌"):
             raise ValidationError(f"Cannot append failed summary to memory: {summary_clean}")
 
+        if max_rolling is None:
+            if hasattr(self.config, "get_default"):
+                max_rolling = int(self.config.get_default("memory.rolling_buffer_size", 3))
+            elif hasattr(self.config, "get"):
+                val = self.config.get("memory.rolling_buffer_size")
+                max_rolling = int(val) if val is not None else 3
+            else:
+                max_rolling = 3
+
+        # Ensure agent directory and memory.md exist
         agent_path = self._agent_path(agent_name)
         mem_path = agent_path / "memory.md"
-
         if not mem_path.exists():
             mem_path.write_text(MEMORY_TEMPLATE, encoding="utf-8")
+        else:
+            self.bonify_memory_file(agent_name)
 
-        current = mem_path.read_text(encoding="utf-8")
+        # Retrieve current rolling summaries
+        current_summaries = self.get_rolling_summaries(agent_name)
 
         if not summary_clean.startswith(f"### Session {session_id}") and not summary_clean.startswith(f"### {session_id}"):
-            new_block = f"### Session {session_id}\n{summary_clean}"
+            formatted_content = f"### Session {session_id}\n{summary_clean}"
         else:
-            new_block = summary_clean
+            formatted_content = summary_clean
 
-        section_title = "Sessioni Chiuse (non promosse a memoria principale)"
-        section_pattern = rf"(^## {re.escape(section_title)}\s*$)([\s\S]*?)(?=^## |\Z)"
-        match = re.search(section_pattern, current, re.MULTILINE)
+        new_entry = {
+            "session_id": str(session_id),
+            "summary": summary_clean,
+            "content": formatted_content,
+            "timestamp": datetime.now().isoformat(),
+        }
 
-        if not match:
-            current = current.rstrip() + f"\n\n## {section_title}\n"
-            match = re.search(section_pattern, current, re.MULTILINE)
-
-        header_matched = match.group(1)
-        section_body = match.group(2)
-
-        existing_blocks: List[str] = []
-        raw_parts = re.split(r"(?=^###\s+)", section_body.strip(), flags=re.MULTILINE)
-        for part in raw_parts:
-            part_str = part.strip()
-            if part_str:
-                existing_blocks.append(part_str)
-
-        replaced = False
-        target_token = f"Session {session_id}"
-        alt_token = f"### {session_id}"
-        updated_blocks: List[str] = []
-        for blk in existing_blocks:
-            first_line = blk.split("\n", 1)[0]
-            if target_token in first_line or blk.startswith(alt_token):
-                updated_blocks.append(new_block)
-                replaced = True
+        updated = False
+        new_list: List[Dict[str, Any]] = []
+        for item in current_summaries:
+            if str(item.get("session_id")) == str(session_id):
+                new_list.append(new_entry)
+                updated = True
             else:
-                updated_blocks.append(blk)
+                new_list.append(item)
+        if not updated:
+            new_list.append(new_entry)
 
-        if not replaced:
-            updated_blocks.append(new_block)
+        if max_rolling > 0 and len(new_list) > max_rolling:
+            new_list = new_list[-max_rolling:]
+        elif max_rolling == 0:
+            new_list = []
 
-        if len(updated_blocks) > max_rolling:
-            updated_blocks = updated_blocks[-max_rolling:]
-
-        new_body = ("\n\n" + "\n\n".join(updated_blocks) + "\n") if updated_blocks else "\n"
-        new_section = f"{header_matched}{new_body}"
-
-        new_content = current[:match.start()] + new_section + current[match.end():]
-        mem_path.write_text(new_content, encoding="utf-8")
-        logger.debug(f"Appended session summary for {agent_name} (retained {len(updated_blocks)}/{max_rolling})")
-
-    def get_closed_sessions(self, agent_name: str) -> List[Dict[str, str]]:
-        """Return list of closed session summaries currently in memory.md."""
-        agent_path = self._agent_path(agent_name)
-        mem_path = agent_path / "memory.md"
-        if not mem_path.exists():
-            return []
-
-        current = mem_path.read_text(encoding="utf-8")
-        section_title = "Sessioni Chiuse (non promosse a memoria principale)"
-        section_pattern = rf"^## {re.escape(section_title)}\s*$([\s\S]*?)(?=^## |\Z)"
-        match = re.search(section_pattern, current, re.MULTILINE)
-        if not match:
-            return []
-
-        section_body = match.group(1).strip()
-        if not section_body:
-            return []
-
-        raw_parts = re.split(r"(?=^###\s+)", section_body, flags=re.MULTILINE)
-        results: List[Dict[str, str]] = []
-        for part in raw_parts:
-            part_str = part.strip()
-            if not part_str:
-                continue
-            first_line = part_str.split("\n", 1)[0]
-            m_id = re.search(r"###\s+(?:Session\s+)?([^\s\n]+)", first_line)
-            sid = m_id.group(1) if m_id else "unknown"
-            results.append({"session_id": sid, "content": part_str})
-        return results
+        buf_path = self._rolling_buffer_path(agent_name)
+        buf_path.write_text(json.dumps(new_list, ensure_ascii=False, indent=2), encoding="utf-8")
+        logger.debug(f"Appended session summary for {agent_name} in rolling buffer (retained {len(new_list)}/{max_rolling})")
 
     def consolidate_memory(
         self,
         agent_name: str,
         distilled_general: Optional[List[str]] = None,
-        distilled_lessons: Optional[List[str]] = None
+        distilled_lessons: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Consolidate memory: promotes stable facts into 'Generale' and 'Lezioni Apprese'
-        and clears the 'Sessioni Chiuse' temporary buffer.
+        in memory.md and clears the promoted entries from the rolling summary buffer.
         """
         agent_path = self._agent_path(agent_name)
         mem_path = agent_path / "memory.md"
         if not mem_path.exists():
             mem_path.write_text(MEMORY_TEMPLATE, encoding="utf-8")
 
+        self.bonify_memory_file(agent_name)
         current = mem_path.read_text(encoding="utf-8")
-        closed_sessions = self.get_closed_sessions(agent_name)
+        closed_sessions = self.get_rolling_summaries(agent_name)
 
         if distilled_general is None and distilled_lessons is None:
             if not closed_sessions:
@@ -354,12 +432,13 @@ class MemoryManager:
                     "message": "Nessuna sessione chiusa da consolidare.",
                     "added_general": [],
                     "added_lessons": [],
-                    "cleared_sessions_count": 0
+                    "cleared_sessions_count": 0,
                 }
             distilled_general = []
             distilled_lessons = []
             for s in closed_sessions:
-                lines = s["content"].split("\n")
+                cnt = s.get("content") or s.get("summary") or ""
+                lines = cnt.split("\n")
                 for line in lines:
                     line_s = line.strip()
                     if line_s.startswith(("-", "*")) and len(line_s) > 3:
@@ -378,7 +457,8 @@ class MemoryManager:
             pattern = rf"(^## {re.escape(section_name)}\s*$)([\s\S]*?)(?=^## |\Z)"
             m = re.search(pattern, content, re.MULTILINE)
             if not m:
-                return content, []
+                content = content.rstrip() + f"\n\n## {section_name}\n"
+                m = re.search(pattern, content, re.MULTILINE)
             hdr = m.group(1)
             body = m.group(2)
             existing_lines = set(line.strip().lower() for line in body.split("\n") if line.strip())
@@ -401,13 +481,18 @@ class MemoryManager:
         current, added_gen = _add_to_section(current, "Generale", distilled_general)
         current, added_les = _add_to_section(current, "Lezioni Apprese", distilled_lessons)
 
+        # Clear rolling summary buffer
+        buf_path = self._rolling_buffer_path(agent_name)
+        buf_path.write_text("[]", encoding="utf-8")
+
+        # Strip any legacy section if still present
         closed_title = "Sessioni Chiuse (non promosse a memoria principale)"
         closed_pattern = rf"(^## {re.escape(closed_title)}\s*$)([\s\S]*?)(?=^## |\Z)"
-        current = re.sub(closed_pattern, rf"\1\n", current, flags=re.MULTILINE)
+        current = re.sub(closed_pattern, "", current, flags=re.MULTILINE).rstrip() + "\n"
 
         mem_path.write_text(current, encoding="utf-8")
         logger.info(
-            "Consolidated memory for %s: +%d general, +%d lessons, cleared %d sessions",
+            "Consolidated memory for %s: +%d general, +%d lessons, cleared %d sessions from rolling buffer",
             agent_name, len(added_gen), len(added_les), len(closed_sessions)
         )
 
@@ -415,8 +500,9 @@ class MemoryManager:
             "status": "success",
             "added_general": added_gen,
             "added_lessons": added_les,
-            "cleared_sessions_count": len(closed_sessions)
+            "cleared_sessions_count": len(closed_sessions),
         }
+
 
     async def consolidate_memory_async(
         self,
@@ -473,7 +559,7 @@ class MemoryManager:
         closed_sessions = self.get_closed_sessions(agent_name)
 
         # Inspect sessions directory: sessions/<agent_name>/
-        sess_dir = (Paths.sessions / agent_name).resolve()
+        sess_dir = Paths.resolve(f"sessions/{agent_name}")
         summaries_count = 0
         summarized_logs_count = 0
         pending_sessions: List[str] = []
@@ -512,4 +598,42 @@ class MemoryManager:
         """Inspect and return comprehensive status of agent's memory asynchronously."""
         async with self.get_agent_lock(agent_name):
             return await asyncio.to_thread(self.get_memory_status, agent_name)
+
+    async def search_memory(
+        self,
+        agent_name: str,
+        query: str,
+        limit: int = 3,
+    ) -> Any:
+        """Search historical sessions and consolidated memory for the given agent."""
+        from .memory_search import search_agent_memory
+
+        return await search_agent_memory(query=query, agent_name=agent_name, limit=limit)
+
+    async def summarize_session(
+        self,
+        agent_name: str,
+        session_id: Optional[str] = None,
+        mode: str = "auto",
+        model: Optional[str] = None,
+        active_session_id: Optional[str] = None,
+        context_messages: Optional[List[Dict[str, Any]]] = None,
+        update_memory: bool = True,
+        sessions_dir: Optional[Path] = None,
+    ) -> Any:
+        """Summarize an active or archived session for the given agent."""
+        from .session_summarizer import SessionSummarizer
+
+        return await SessionSummarizer.summarize_session(
+            agent_name=agent_name,
+            session_id=session_id,
+            mode=mode,
+            model=model,
+            active_session_id=active_session_id,
+            context_messages=context_messages,
+            update_memory=update_memory,
+            sessions_dir=sessions_dir,
+            memory_mgr=self,
+            config_store=self.config,
+        )
 

@@ -11,7 +11,7 @@ echo "========================================================"
 if [ -z "$1" ]; then
     echo "Avvio modalità interattiva REPL..."
     echo "(Digita qualsiasi richiesta per visualizzare i punteggi dei tool)"
-    echo "(Comandi speciali: :agent RiccBot | :agent TalpaBot | exit)"
+    echo "(Comandi speciali: :agent <nome_agente> | exit)"
     echo ""
     python -m core.engine.demo.demo_laya --interactive
 else

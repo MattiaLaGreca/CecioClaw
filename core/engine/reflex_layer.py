@@ -12,28 +12,166 @@ from core.config import get_store
 
 logger = logging.getLogger("cecioclaw.reflex")
 
-# Standard tool summaries in Italian optimized for semantic matching
-STANDARD_TOOL_CRITERIA: Dict[str, str] = {
-    "finanza": "transazioni, transazione, mostrare le ultime transazioni, elenco movimenti contabili, visualizzare, registrare, modificare, cambiare tipo o eliminare spese, entrate, compensi ripetizioni, saldo, balance, portafoglio, investimenti e contabilità",
-    "cerca_memoria": "cercare nella memoria a lungo termine o conversazioni passate ricordi, fatti o eventi discussi in precedenza con l'utente (non per consultare o mostrare transazioni contabili, movimenti o finanze)",
-    "bacheca": "leggere, scrivere, pubblicare o aggiornare note e messaggi nella bacheca o lavagna condivisa del team",
-    "web_search": "cercare informazioni, notizie, documentazione, fatti o contenuti su internet o su Google",
-    "fetch_web_page": "scaricare, estrarre e leggere il contenuto testuale di una pagina web o di un articolo da un URL",
-    "timer": "impostare, avviare o gestire un timer, conto alla rovescia, sveglia o promemoria a tempo",
-    "agenda": "gestire calendario, impegni, appuntamenti, scadenze e date pianificate",
-    "read_file": "leggere o consultare file di testo o documenti salvati sul disco",
-    "write_file": "creare, scrivere, modificare o salvare file sul disco",
-    "list_directory": "elencare o esplorare file, cartelle e struttura delle directory nello spazio di lavoro",
-    "routine": "gestire, pianificare, creare o consultare routine pianificate, cron job e attività ricorrenti",
-    "chiedi_oracolo": "consultare l'oracolo cloud per ragionamento complesso, calcoli matematici avanzati o sintesi logica",
-    "delega": "delegare o assegnare un compito specifico a un subagente o worker specializzato (TalpaBot, RiccBot, generic_worker)",
-    "summarize_session": "riassumere, sintetizzare e consolidare la sessione corrente nella memoria permanente",
-    "heartbeat": "inviare o verificare lo stato di attività periodica del bot (heartbeat)",
-}
+# Dynamic caches for tool reflex criteria and parameter questions
+_DYNAMIC_TOOL_CRITERIA_CACHE: Dict[str, str] = {}
+_DYNAMIC_TOOL_QUESTIONS_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+def _resolve_tool_reflex_metadata(tool_name: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Dynamically resolve reflex criteria and parameter questions from loaded tools or tool plugins."""
+    if not tool_name:
+        return None, None
+    name_clean = str(tool_name).strip().lower()
+    if name_clean in _DYNAMIC_TOOL_CRITERIA_CACHE or name_clean in _DYNAMIC_TOOL_QUESTIONS_CACHE:
+        return _DYNAMIC_TOOL_CRITERIA_CACHE.get(name_clean), _DYNAMIC_TOOL_QUESTIONS_CACHE.get(name_clean)
+
+    # 1. Search in sys.modules
+    import sys
+    for mod_name, mod in list(sys.modules.items()):
+        if mod and (mod_name.startswith("core.system_tools.") or mod_name.startswith("tools.")):
+            for attr_name in dir(mod):
+                attr = getattr(mod, attr_name, None)
+                if isinstance(attr, type) and hasattr(attr, "execute"):
+                    t_name = getattr(attr, "name", "") or attr.__name__.lower().replace("tool", "")
+                    aliases = getattr(attr, "aliases", []) or []
+                    alias = getattr(attr, "alias", None)
+                    all_names = {t_name.lower()}
+                    if alias:
+                        all_names.add(str(alias).lower())
+                    for a in aliases:
+                        all_names.add(str(a).lower())
+                    if name_clean in all_names:
+                        try:
+                            inst = attr()
+                            crit = inst.get_reflex_criteria() if hasattr(inst, "get_reflex_criteria") else None
+                            q = inst.get_reflex_parameter_questions() if hasattr(inst, "get_reflex_parameter_questions") else None
+                        except Exception:
+                            crit = getattr(attr, "reflex_criteria", None) or getattr(attr, "description", None)
+                            q = getattr(attr, "reflex_parameter_questions", None)
+                        if crit or q:
+                            for n in all_names:
+                                if crit:
+                                    _DYNAMIC_TOOL_CRITERIA_CACHE[n] = crit
+                                if q:
+                                    _DYNAMIC_TOOL_QUESTIONS_CACHE[n] = q
+                            return _DYNAMIC_TOOL_CRITERIA_CACHE.get(name_clean), _DYNAMIC_TOOL_QUESTIONS_CACHE.get(name_clean)
+
+    # 2. Dynamic import fallback
+    for prefix in ("tools", "core.system_tools"):
+        mod_path = f"{prefix}.{name_clean}.tool"
+        try:
+            import importlib
+            mod = importlib.import_module(mod_path)
+            for attr_name in dir(mod):
+                attr = getattr(mod, attr_name, None)
+                if isinstance(attr, type) and hasattr(attr, "execute"):
+                    t_name = getattr(attr, "name", "") or attr.__name__.lower().replace("tool", "")
+                    aliases = getattr(attr, "aliases", []) or []
+                    alias = getattr(attr, "alias", None)
+                    all_names = {t_name.lower()}
+                    if alias:
+                        all_names.add(str(alias).lower())
+                    for a in aliases:
+                        all_names.add(str(a).lower())
+                    try:
+                        inst = attr()
+                        crit = inst.get_reflex_criteria() if hasattr(inst, "get_reflex_criteria") else None
+                        q = inst.get_reflex_parameter_questions() if hasattr(inst, "get_reflex_parameter_questions") else None
+                    except Exception:
+                        crit = getattr(attr, "reflex_criteria", None) or getattr(attr, "description", None)
+                        q = getattr(attr, "reflex_parameter_questions", None)
+                    if crit or q:
+                        for n in all_names:
+                            if crit:
+                                _DYNAMIC_TOOL_CRITERIA_CACHE[n] = crit
+                            if q:
+                                _DYNAMIC_TOOL_QUESTIONS_CACHE[n] = q
+                        return _DYNAMIC_TOOL_CRITERIA_CACHE.get(name_clean), _DYNAMIC_TOOL_QUESTIONS_CACHE.get(name_clean)
+        except Exception:
+            pass
+
+    # 3. Scan tool directories
+    from pathlib import Path
+    try:
+        from core.common.paths import Paths
+        root_dir = Paths.root
+    except Exception:
+        root_dir = Path(__file__).resolve().parent.parent.parent
+
+    for search_dir in (root_dir / "tools", root_dir / "core" / "system_tools"):
+        if not search_dir.exists():
+            continue
+        for tool_file in search_dir.glob("*/tool.py"):
+            folder_name = tool_file.parent.name
+            rel_mod = f"{'core.system_tools' if 'system_tools' in tool_file.parts else 'tools'}.{folder_name}.tool"
+            try:
+                import importlib
+                mod = importlib.import_module(rel_mod)
+                for attr_name in dir(mod):
+                    attr = getattr(mod, attr_name, None)
+                    if isinstance(attr, type) and hasattr(attr, "execute"):
+                        t_name = getattr(attr, "name", "") or attr.__name__.lower().replace("tool", "")
+                        aliases = getattr(attr, "aliases", []) or []
+                        alias = getattr(attr, "alias", None)
+                        all_names = {t_name.lower()}
+                        if alias:
+                            all_names.add(str(alias).lower())
+                        for a in aliases:
+                            all_names.add(str(a).lower())
+                        if name_clean in all_names:
+                            try:
+                                inst = attr()
+                                crit = inst.get_reflex_criteria() if hasattr(inst, "get_reflex_criteria") else None
+                                q = inst.get_reflex_parameter_questions() if hasattr(inst, "get_reflex_parameter_questions") else None
+                            except Exception:
+                                crit = getattr(attr, "reflex_criteria", None) or getattr(attr, "description", None)
+                                q = getattr(attr, "reflex_parameter_questions", None)
+                            if crit or q:
+                                for n in all_names:
+                                    if crit:
+                                        _DYNAMIC_TOOL_CRITERIA_CACHE[n] = crit
+                                    if q:
+                                        _DYNAMIC_TOOL_QUESTIONS_CACHE[n] = q
+                                return _DYNAMIC_TOOL_CRITERIA_CACHE.get(name_clean), _DYNAMIC_TOOL_QUESTIONS_CACHE.get(name_clean)
+            except Exception:
+                pass
+
+    return None, None
+
+
+class _StandardToolCriteriaDict(dict):
+    """Dictionary mapping tool names to semantic criteria with dynamic plugin resolution."""
+
+    def __getitem__(self, key: str) -> Any:
+        if super().__contains__(key):
+            return super().__getitem__(key)
+        crit, _ = _resolve_tool_reflex_metadata(str(key))
+        if crit:
+            return crit
+        return super().__getitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        if super().__contains__(key):
+            return True
+        if isinstance(key, str):
+            crit, _ = _resolve_tool_reflex_metadata(key)
+            if crit:
+                return True
+        return False
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+
+# Dynamically populated from registered BaseTool subclasses
+STANDARD_TOOL_CRITERIA: Dict[str, str] = _StandardToolCriteriaDict({})
 
 
 class _ToolParameterQuestionsDict(dict):
-    """Dictionary mapping tool names to parameter specs, with flat question key lookup fallback."""
+    """Dictionary mapping tool names to parameter specs, with flat question key lookup fallback and dynamic plugin resolution."""
 
     def __getitem__(self, key: str) -> Any:
         if super().__contains__(key):
@@ -42,6 +180,18 @@ class _ToolParameterQuestionsDict(dict):
             for param, spec in params.items():
                 if f"{tool}_{param}" == key:
                     return spec
+        if isinstance(key, str):
+            _, q = _resolve_tool_reflex_metadata(key)
+            if q:
+                return q
+            if "_" in key:
+                parts = key.split("_")
+                for i in range(1, len(parts)):
+                    t_name = "_".join(parts[:i])
+                    p_name = "_".join(parts[i:])
+                    _, q_candidate = _resolve_tool_reflex_metadata(t_name)
+                    if q_candidate and p_name in q_candidate:
+                        return q_candidate[p_name]
         return super().__getitem__(key)
 
     def __contains__(self, key: object) -> bool:
@@ -52,6 +202,17 @@ class _ToolParameterQuestionsDict(dict):
                 for param in params:
                     if f"{tool}_{param}" == key:
                         return True
+            _, q = _resolve_tool_reflex_metadata(key)
+            if q:
+                return True
+            if "_" in key:
+                parts = key.split("_")
+                for i in range(1, len(parts)):
+                    t_name = "_".join(parts[:i])
+                    p_name = "_".join(parts[i:])
+                    _, q_candidate = _resolve_tool_reflex_metadata(t_name)
+                    if q_candidate and p_name in q_candidate:
+                        return True
         return False
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -61,66 +222,8 @@ class _ToolParameterQuestionsDict(dict):
             return default
 
 
-# Categorical tool parameters for key tools evaluated in parallel by Laya
-TOOL_PARAMETER_QUESTIONS: Dict[str, Dict[str, Dict[str, Any]]] = _ToolParameterQuestionsDict({
-    "finanza": {
-        "action": {
-            "type": "choice",
-            "instructions": "Quale operazione o azione specifica del tool finanza è richiesta?",
-            "criteria": {
-                "edit": "modificare, cambiare tipo, aggiornare o correggere una transazione esistente",
-                "add": "registrare o aggiungere una nuova spesa, uscita o entrata",
-                "last": "vedere, mostrare o controllare le ultime transazioni registrate",
-                "balance": "consultare il saldo, balance rapido o totale del conto",
-                "confirm": "confermare una transazione prevista/expected convertendola in effettiva",
-                "remove": "eliminare o cancellare una transazione per ID",
-                "update_portfolio": "aggiornare il valore di mercato di piattaforme d'investimento (moneyfarm, bitpanda)",
-                "categories": "elencare le categorie disponibili",
-            },
-        },
-        "type": {
-            "type": "choice",
-            "instructions": "Qual è la tipologia o stato della transazione finanziaria indicata o richiesta?",
-            "criteria": {
-                "expected": "prevista, compenso futuro o non ancora incassato/saldato",
-                "income": "entrata effettiva, guadagno, incasso, compenso ripetizioni già pagato",
-                "expense": "spesa, uscita di denaro, acquisto o costo",
-                "invested": "investimento o trasferimento di capitale",
-            },
-        },
-    },
-    "write_file": {
-        "mode": {
-            "type": "choice",
-            "instructions": "In quale modalità deve essere scritto o modificato il file sul disco?",
-            "criteria": {
-                "overwrite": "creare un nuovo file o riscriverlo per intero",
-                "append": "aggiungere nuove righe o log in fondo a un file esistente",
-                "replace_lines": "sostituire un intervallo specifico di righe preservando il resto",
-            },
-        },
-    },
-    "list_directory": {
-        "recursive": {
-            "type": "choice",
-            "instructions": "L'elenco o esplorazione della directory deve includere ricorsivamente tutte le sottocartelle?",
-            "criteria": {
-                "true": "esplorare ricorsivamente anche tutte le sottocartelle",
-                "false": "elencare solo i file e cartelle di primo livello",
-            },
-        },
-    },
-    "web_search": {
-        "fetch_content": {
-            "type": "choice",
-            "instructions": "La ricerca sul web richiede il download e la lettura del testo completo delle pagine?",
-            "criteria": {
-                "true": "scaricare e leggere direttamente il testo completo dei primi risultati",
-                "false": "estrarre solo link, titoli e snippet sintetici rapidi",
-            },
-        },
-    },
-})
+# Dynamically populated from registered BaseTool subclasses
+TOOL_PARAMETER_QUESTIONS: Dict[str, Dict[str, Dict[str, Any]]] = _ToolParameterQuestionsDict({})
 
 
 class ReflexLayer:
@@ -134,6 +237,22 @@ class ReflexLayer:
         if cls._instance is None:
             cls._instance = ReflexLayer(config)
         return cls._instance
+
+    @classmethod
+    def register_tool_metadata(
+        cls,
+        name: str,
+        criteria: Optional[str] = None,
+        questions: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Register reflex metadata for a tool dynamically."""
+        if not name:
+            return
+        n = str(name).strip().lower()
+        if criteria:
+            _DYNAMIC_TOOL_CRITERIA_CACHE[n] = str(criteria).strip()
+        if questions:
+            _DYNAMIC_TOOL_QUESTIONS_CACHE[n] = questions
 
     def __init__(self, config: Optional[Dict[str, Any]] = None) -> None:
         """Initialize the ReflexLayer with optional config overrides.
@@ -229,14 +348,6 @@ class ReflexLayer:
         """Extract a 1-line semantic role summary for the agent to anchor Laya's decisions."""
         if not agent_name:
             return ""
-        name_lower = agent_name.lower()
-        if "ricc" in name_lower:
-            return "Agente contabile personale: gestisce finanze e transazioni, visualizza le ultime transazioni, registra, modifica e controlla spese, entrate, compensi ripetizioni, saldo e investimenti"
-        elif "talpa" in name_lower:
-            return "Agente ricercatore web: effettua ricerche online su Google o internet, analisi fonti, documentazione e notizie"
-        elif "bradi" in name_lower:
-            return "Agente orchestratore generale: gestione promemoria, timer, bacheca condivisa, file e delega a subagenti"
-
         try:
             from core.common import Paths
             ident_path = Paths.root / "agents" / agent_name / "identity.md"

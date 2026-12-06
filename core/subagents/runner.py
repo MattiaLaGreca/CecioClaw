@@ -1,6 +1,6 @@
 """Subagent runner and execution engine for CecioClaw delegation.
 
-Manages isolated execution of specialist agents (TalpaBot, RiccBot) and ephemeral
+Manages isolated execution of specialist agents and ephemeral
 general workers (general_worker) with zero token pollution of the orchestrator context window.
 """
 
@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from core.common import Paths
+from core.common import Paths, ValidationError
 from core.config import ConfigStore, get_store
 from core.dispatcher import ToolDispatcher
 from core.security import SecurityService
@@ -74,7 +74,7 @@ class SubagentRunner:
         config: Optional[ConfigStore] = None,
         dispatcher: Optional[Any] = None,
         memory_mgr: Optional[Any] = None,
-        parent_agent: str = "BradiBot",
+        parent_agent: Optional[str] = None,
         parent_client_id: Optional[str] = None,
     ):
         self.agente = agente
@@ -85,7 +85,12 @@ class SubagentRunner:
         self.config = config
         self.dispatcher = dispatcher
         self.memory_mgr = memory_mgr
-        self.parent_agent = parent_agent
+        base_store = self.config or get_store()
+        if parent_agent and parent_agent != "default":
+            self.parent_agent = parent_agent
+        else:
+            eff_parent = base_store.get_default("global.default_agent", "default") if base_store else "default"
+            self.parent_agent = eff_parent or "default"
         self.parent_client_id = parent_client_id
 
         # Determine timeout with fallback to subagents.default_timeout
@@ -106,7 +111,7 @@ class SubagentRunner:
         """
         raw_name = (name or "").strip()
         if not raw_name:
-            raise ValueError("Nome agente destinatario non specificato.")
+            raise ValidationError("Nome agente destinatario non specificato.", field="target_agent")
 
         lower_name = raw_name.lower()
         if lower_name in ("generico", "general_worker", "generic_worker", "generic", "worker"):
@@ -124,9 +129,10 @@ class SubagentRunner:
             if existing_agent.lower() == lower_name:
                 return existing_agent
 
-        raise ValueError(
+        raise ValidationError(
             f"Agente '{raw_name}' non riconosciuto. Agenti disponibili: "
-            f"{', '.join(k for k in agents_dict.keys() if not k.startswith('<'))} o 'general_worker'/'generico'."
+            f"{', '.join(k for k in agents_dict.keys() if not k.startswith('<'))} o 'general_worker'/'generico'.",
+            field="target_agent",
         )
 
     @classmethod
@@ -171,7 +177,7 @@ class SubagentRunner:
         parts: List[str] = []
 
         # 1. Direttive esecutive in sola lettura
-        directive_path = Paths.root / "main_workspace" / "_context" / "optional" / "subagent_directive.md"
+        directive_path = Paths.workspace / "_context" / "optional" / "subagent_directive.md"
         directive_content = ""
         if directive_path.exists():
             try:
@@ -197,7 +203,7 @@ class SubagentRunner:
             if display_paths:
                 lines = [f"- `{p}`" for p in display_paths]
                 parts.append(
-                    "### FILE DI CONTESTO AUTORIZZATI (consultabili on-demand via 'read_file')\n"
+                    "### FILE DI CONTESTO AUTORIZZATI (consultabili on-demand via 'leggi_file')\n"
                     + "\n".join(lines)
                 )
 
@@ -247,7 +253,7 @@ class SubagentRunner:
         # Resolve target agent
         try:
             target_agent = self.resolve_target_agent(target_agent_raw)
-        except ValueError as e:
+        except ValidationError as e:
             return (
                 f"**Esito:** Fallito\n"
                 f"**Sintesi Esecutiva:** Destinatario della delega non valido: {e}\n"
@@ -280,9 +286,9 @@ class SubagentRunner:
                     ],
                     "load_optional_context": ["subagent_directive.md"],
                     "tools": {
-                        "read_file": {},
-                        "write_file": {},
-                        "list_directory": {},
+                        "leggi_file": {},
+                        "scrivi_file": {},
+                        "esplora_cartella": {},
                     },
                 }
 
@@ -312,12 +318,20 @@ class SubagentRunner:
 
             overrides["agents.general_worker"] = gw_cfg
         else:
-            # Specialist agent (TalpaBot, RiccBot): strip 'delega' and inject subagent_directive.md
+            # Specialist agent: strip tools disallowed in subagents and inject subagent_directive.md
             spec_tools = base_store.get_dict(f"agents.{target_agent}.tools") if base_store.has(f"agents.{target_agent}.tools") else {}
-            filtered_tools = {
-                k: v for k, v in spec_tools.items()
-                if k not in ("delega", "delega_task")
-            }
+            filtered_tools = {}
+            for k, v in spec_tools.items():
+                if self.dispatcher:
+                    t_cfg = self.dispatcher.get_tool_config(k)
+                    if t_cfg and (
+                        not getattr(t_cfg, "allow_in_subagents", True)
+                        or not getattr(t_cfg.tool_instance, "allow_in_subagents", True)
+                    ):
+                        continue
+                elif k in ("delega", "delega_task"):
+                    continue
+                filtered_tools[k] = v
             overrides[f"agents.{target_agent}.tools"] = filtered_tools
 
             # Ensure subagent_directive.md is in load_optional_context
@@ -356,7 +370,12 @@ class SubagentRunner:
         unique_id = uuid.uuid4().hex[:8]
         client_id = f"sub_{target_agent}_{unique_id}"
 
-        sub_engine = CecioEngine(config=sub_store, client_id=client_id, agent_name=target_agent)
+        sub_engine = CecioEngine(
+            config=sub_store,
+            client_id=client_id,
+            agent_name=target_agent,
+            use_agent_queue=False,
+        )
         if hasattr(sub_engine, "_llm_client") and sub_engine._llm_client:
             sub_engine._llm_client._override_slot_id = delegation_slot
 

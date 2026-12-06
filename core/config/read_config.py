@@ -2,8 +2,8 @@
 
 Il config NON sa chi lo chiede. Risponde a query:
     Engine:   "Dammi providers.LMStudio"
-    Dispatcher: "Dammi agents.BradiBot.tools"
-    Memory:   "Dammi agents.BradiBot.working_dir"
+    Dispatcher: "Dammi agents.default.tools"
+    Memory:   "Dammi agents.default.working_dir"
 
 Accesso con dot-notation, fallback automatico su config_template.yaml
 per i valori di default.
@@ -26,8 +26,8 @@ import yaml
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from core.common.path_resolver import Paths
-from core.common.exceptions import ConfigKeyError, ConfigTypeMismatch
+from core.common.paths import Paths
+from core.common.exceptions import ConfigKeyError, ConfigTypeMismatch, ValidationError
 
 logger = logging.getLogger("cecioclaw.config")
 
@@ -309,7 +309,7 @@ class ConfigStore:
                 print("✅ Config generato dal template. Riavvia l'applicazione.\n")
                 return True
 
-            raise ValueError(
+            raise ValidationError(
                 "Config validation failed and recovery impossible:\n"
                 + "\n".join(f"  - {e}" for e in errors)
             )

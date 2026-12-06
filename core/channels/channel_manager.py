@@ -103,9 +103,14 @@ class ChannelManager:
         text: str,
         chat_id: Optional[str] = None,
         reply_markup: Optional[Any] = None,
+        actions: Optional[List[Any]] = None,
         **kwargs: Any,
     ) -> None:
         """Send a proactive message directly through the specified channel or auto-select channel."""
+        extra_tg = {"actions": actions} if actions is not None else {}
+        extra_cli = {"actions": actions} if actions is not None else {}
+        extra_web = {"actions": actions} if actions is not None else {}
+
         if channel_name == "auto":
             tg_channel = self.get_channel("telegram")
             if tg_channel and getattr(tg_channel, "is_running", False):
@@ -114,12 +119,13 @@ class ChannelManager:
                     text=text,
                     chat_id=chat_id,
                     reply_markup=reply_markup,
+                    **extra_tg,
                 )
                 return
 
             cli_channel = self.get_channel("cli")
             if cli_channel and getattr(cli_channel, "is_running", False) and hasattr(cli_channel, "send_proactive_message"):
-                await cli_channel.send_proactive_message(agent_name=agent_name, text=text)
+                await cli_channel.send_proactive_message(agent_name=agent_name, text=text, **extra_cli)
                 return
 
             web_channel = self.get_channel("web")
@@ -129,6 +135,7 @@ class ChannelManager:
                     text=text,
                     chat_id=chat_id,
                     reply_markup=reply_markup,
+                    **extra_web,
                     **kwargs,
                 )
                 return
@@ -139,11 +146,12 @@ class ChannelManager:
                     text=text,
                     chat_id=chat_id,
                     reply_markup=reply_markup,
+                    **extra_tg,
                 )
                 return
 
             if cli_channel and hasattr(cli_channel, "send_proactive_message"):
-                await cli_channel.send_proactive_message(agent_name=agent_name, text=text)
+                await cli_channel.send_proactive_message(agent_name=agent_name, text=text, **extra_cli)
                 return
 
             if web_channel and hasattr(web_channel, "send_proactive_message"):
@@ -152,6 +160,7 @@ class ChannelManager:
                     text=text,
                     chat_id=chat_id,
                     reply_markup=reply_markup,
+                    **extra_web,
                     **kwargs,
                 )
                 return
@@ -168,6 +177,7 @@ class ChannelManager:
                         text=text,
                         chat_id=chat_id,
                         reply_markup=reply_markup,
+                        **extra_tg,
                     )
                 elif target_ch.name == "web":
                     await target_ch.send_proactive_message(
@@ -175,10 +185,11 @@ class ChannelManager:
                         text=text,
                         chat_id=chat_id,
                         reply_markup=reply_markup,
+                        **extra_web,
                         **kwargs,
                     )
                 else:
-                    await target_ch.send_proactive_message(agent_name=agent_name, text=text)
+                    await target_ch.send_proactive_message(agent_name=agent_name, text=text, **extra_cli)
             else:
                 logger.warning("Channel '%s' does not implement send_proactive_message", channel_name)
         else:

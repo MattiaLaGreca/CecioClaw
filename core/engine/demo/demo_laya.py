@@ -4,9 +4,9 @@ Run this script independently to inspect and evaluate Laya's reactive tool
 recommendations without running the full CecioClaw agent engine.
 
 Usage:
-    python demo_laya.py --agent RiccBot --input "20 euro ripetizioni greta oggi"
-    python demo_laya.py --agent TalpaBot --input "cerca su google notizie su deepseek"
-    python demo_laya.py --agent BradiBot --input "metti un timer di 10 minuti"
+    python demo_laya.py --agent default --input "20 euro ripetizioni greta oggi"
+    python demo_laya.py --agent default --input "cerca su google notizie su deepseek"
+    python demo_laya.py --agent default --input "metti un timer di 10 minuti"
     python demo_laya.py --interactive
 """
 
@@ -127,7 +127,7 @@ async def evaluate_query(
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Standalone Laya System 1 Demo for CecioClaw")
-    parser.add_argument("--agent", default="RiccBot", help="Agent name (default: RiccBot)")
+    parser.add_argument("--agent", default="default", help="Agent name (default: default)")
     parser.add_argument("--input", default="20 euro ripetizioni greta oggi", help="Input query to classify")
     parser.add_argument("--interactive", action="store_true", help="Launch interactive testing loop")
     args = parser.parse_args()

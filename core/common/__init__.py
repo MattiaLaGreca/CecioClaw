@@ -1,19 +1,32 @@
 from .logger import LoggerManager
+from .debug_channel import DebugChannel, get_debug_channel, reset_debug_channel
 from .exceptions import (
     CecioException,
+    FatalEngineError,
+    RecoverableToolError,
+    SecurityGateRequired,
+    SecurityEscalationRequired,
     ConfigKeyError,
     ConfigTypeMismatch,
-    EngineError,
-    ToolExecutionError,
-    MemoryError,
-    SessionError,
     ValidationError,
-    LMStudioError,
+    EngineError,
+    SessionError,
+    InferenceError,
+    MemoryStoreError,
     SecurityAccessDeniedError,
+    ToolExecutionError,
+    # Legacy aliases
+    LMStudioError,
+    MemoryError,
 )
-from .path_resolver import Paths, SecurityGuard
-from .json_repair import repair_json, normalize_tool_arguments
-from .async_io import (
+from .paths import Paths
+from .json_repair import repair_json
+from .file_io import (
+    get_path_lock,
+    sync_read_text,
+    sync_atomic_write_text,
+    sync_append_text_atomic,
+    sync_atomic_write_json,
     safe_read_text,
     atomic_write_text,
     atomic_write_json,
@@ -21,24 +34,36 @@ from .async_io import (
     atomic_append_text,
 )
 from .task_tracker import TaskTracker
-from .os_helper import setup_graceful_shutdown, is_filesystem_case_sensitive
+from .signals import setup_graceful_shutdown
 
 __all__ = [
     "LoggerManager",
+    "DebugChannel",
+    "get_debug_channel",
+    "reset_debug_channel",
     "CecioException",
+    "FatalEngineError",
+    "RecoverableToolError",
+    "SecurityGateRequired",
+    "SecurityEscalationRequired",
     "ConfigKeyError",
     "ConfigTypeMismatch",
-    "EngineError",
-    "ToolExecutionError",
-    "MemoryError",
-    "SessionError",
     "ValidationError",
-    "LMStudioError",
+    "EngineError",
+    "SessionError",
+    "InferenceError",
+    "MemoryStoreError",
     "SecurityAccessDeniedError",
+    "ToolExecutionError",
+    "LMStudioError",
+    "MemoryError",
     "Paths",
-    "SecurityGuard",
     "repair_json",
-    "normalize_tool_arguments",
+    "get_path_lock",
+    "sync_read_text",
+    "sync_atomic_write_text",
+    "sync_append_text_atomic",
+    "sync_atomic_write_json",
     "safe_read_text",
     "atomic_write_text",
     "atomic_write_json",
@@ -46,5 +71,4 @@ __all__ = [
     "atomic_append_text",
     "TaskTracker",
     "setup_graceful_shutdown",
-    "is_filesystem_case_sensitive",
 ]

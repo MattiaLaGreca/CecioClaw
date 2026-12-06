@@ -5,21 +5,45 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from core.common.exceptions import InferenceError
 from .base import BaseInferenceProvider, ProviderResponse, SamplingProfile
+from .openai import OpenAICompatibleProvider
 
 logger = logging.getLogger("cecioclaw.providers.router")
 
 
 class ProviderRouter:
-    """Orchestrates model routing, on-demand boot, fallback, and banner injection."""
+    """Orchestrates model routing and automatic fallback across OpenAI-compatible providers."""
 
-    def __init__(self, supervisor: Optional[Any] = None) -> None:
-        self.supervisor = supervisor
+    def __init__(self) -> None:
         self._providers: Dict[str, BaseInferenceProvider] = {}
 
     def register_provider(self, name: str, provider: BaseInferenceProvider) -> None:
         """Register a provider instance under a key name."""
         self._providers[name] = provider
+
+    def sync_from_config(self, config_store: Any) -> None:
+        """Register or update OpenAICompatibleProvider instances from config.yaml providers."""
+        if config_store is None:
+            return
+        providers_cfg = config_store.get_dict("providers") or {}
+        if not isinstance(providers_cfg, dict):
+            return
+
+        for prov_name, prov_cfg in providers_cfg.items():
+            if not isinstance(prov_cfg, dict):
+                continue
+            base_url = prov_cfg.get("base_url")
+            if not base_url:
+                continue
+            self.register_provider(
+                prov_name,
+                OpenAICompatibleProvider(
+                    base_url=str(base_url),
+                    models=prov_cfg.get("models") or {},
+                    api_key=prov_cfg.get("api_key"),
+                ),
+            )
 
     def get_provider(self, name_or_key: str) -> Optional[BaseInferenceProvider]:
         """Resolve a registered provider by exact name or prefix."""
@@ -41,20 +65,14 @@ class ProviderRouter:
 
     def _resolve_target_provider(self, model_key: str) -> BaseInferenceProvider:
         """Determine appropriate provider based on model key."""
-        # 1. Exact or prefix match in registry
         provider = self.get_provider(model_key)
         if provider:
             return provider
 
-        # 2. Default fallback to registered local_llama
-        if "local_llama" in self._providers:
-            return self._providers["local_llama"]
-
-        # 3. First available provider in registry
         if self._providers:
             return next(iter(self._providers.values()))
 
-        raise ValueError(f"No provider registered to handle model_key '{model_key}'")
+        raise InferenceError(f"No provider registered to handle model_key '{model_key}'")
 
     async def route_and_complete(
         self,
@@ -63,38 +81,9 @@ class ProviderRouter:
         fallback_key: Optional[str] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
         profile: Optional[SamplingProfile] = None,
-        model_exists_on_disk: bool = True,
         **kwargs: Any,
     ) -> ProviderResponse:
-        """Route turn to the appropriate provider with automatic agnostic fallback and banners."""
-        # 1. Check Master Switch (STANDBY Mode)
-        if self.supervisor and hasattr(self.supervisor, "state"):
-            state = self.supervisor.state
-            state_str = getattr(state, "value", str(state))
-            if state_str == "STANDBY":
-                return await self._execute_fallback(
-                    fallback_key=fallback_key,
-                    messages=messages,
-                    tools=tools,
-                    profile=profile,
-                    reason="Engine in STANDBY mode",
-                    target_model=model_key,
-                    **kwargs,
-                )
-
-        # 2. Check if local model file is missing on SSD
-        if not model_exists_on_disk:
-            return await self._execute_fallback(
-                fallback_key=fallback_key,
-                messages=messages,
-                tools=tools,
-                profile=profile,
-                reason=f"modello locale {model_key} non presente su SSD",
-                target_model=model_key,
-                **kwargs,
-            )
-
-        # 3. Attempt primary provider
+        """Route turn to the appropriate provider with automatic fallback and banners."""
         primary_provider = self._resolve_target_provider(model_key)
         try:
             return await primary_provider.complete(
@@ -140,18 +129,12 @@ class ProviderRouter:
             )
 
         fallback_provider = self.get_provider(fallback_key)
-        if not fallback_provider:
-            # Fallback to any registered external provider (excluding target_model)
-            for name in ("fallback", "gemini", "openai"):
-                if name in self._providers and name != target_model:
-                    fallback_provider = self._providers[name]
-                    break
         if not fallback_provider and self._providers:
             candidates = [p for k, p in self._providers.items() if k != target_model]
             if candidates:
                 fallback_provider = candidates[0]
         if not fallback_provider:
-            raise ValueError(f"Fallback provider '{fallback_key}' not found in registered providers.")
+            raise InferenceError(f"Fallback provider '{fallback_key}' not found in registered providers.")
 
         banner = BaseInferenceProvider.format_banner(
             f"Fallback attivo su {fallback_key} — Motivo: {reason}",
@@ -182,22 +165,3 @@ class ProviderRouter:
             res.system_banners.insert(0, banner)
 
         return res
-
-    async def route_turn(
-        self,
-        model_key: str,
-        fallback_key: str,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
-        model_exists_on_disk: bool = True,
-        **kwargs: Any,
-    ) -> ProviderResponse:
-        """Alias for route_and_complete matching E2E contract adapter naming."""
-        return await self.route_and_complete(
-            model_key=model_key,
-            messages=messages,
-            fallback_key=fallback_key,
-            tools=tools,
-            model_exists_on_disk=model_exists_on_disk,
-            **kwargs,
-        )

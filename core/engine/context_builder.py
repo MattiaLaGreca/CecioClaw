@@ -4,7 +4,7 @@ import time
 import logging
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
-from core.common.async_io import safe_read_text
+from core.common.file_io import safe_read_text
 
 logger = logging.getLogger("cecioclaw.engine.context")
 
@@ -118,6 +118,16 @@ class ContextBuilder:
                 except Exception as e:
                     logger.warning(f"Failed to read instructions.md: {e}")
 
+            # 4b. Direttiva Terminazione e <no_output> (Zero-Token ReAct)
+            no_output_directive = (
+                "### Direttiva Terminazione e <no_output>\n"
+                "Se hai completato l'azione richiesta dall'utente tramite i tool e l'output dei tool "
+                "è esaustivo (o l'operazione non richiede ulteriore testo conversazionale per l'utente), "
+                "rispondi tassativamente ed esclusivamente con il tag `<no_output>`.\n"
+                "Non aggiungere convenevoli, saluti o conferme ridondanti se l'azione è già completata."
+            )
+            parts.append(no_output_directive)
+
             # 5. Environment & Shared Context
             # 5a. Minimal context files (e.g. blackboard.md, excluding user.md already loaded above)
             minimal_dir = Path("main_workspace/_context/minimal")
@@ -171,7 +181,6 @@ class ContextBuilder:
                 for sf in scoped_files:
                     fs_lines.append(f"- `{sf}`")
 
-            fs_lines.append("*(I file in queste cartelle sono accessibili tramite i tool 'list_directory', 'read_file' e 'write_file')*")
             parts.append("\n".join(fs_lines))
 
             # 6. Long-term Memory (Knowledge base & lessons learned - placed at the end before conversation)
@@ -188,6 +197,26 @@ class ContextBuilder:
                     parts.append(f"\n### memory.md\n{memory_content}")
                 except Exception as e:
                     logger.debug(f"No memory file for {current_agent}: {e}")
+
+                try:
+                    rolling_summaries = (
+                        memory_mgr.get_rolling_summaries(current_agent)
+                        if hasattr(memory_mgr, "get_rolling_summaries")
+                        else memory_mgr.get_closed_sessions(current_agent)
+                    )
+                    if rolling_summaries:
+                        formatted_summaries = []
+                        for s in rolling_summaries:
+                            cnt = s.get("content") or s.get("summary") or ""
+                            sid = s.get("session_id", "")
+                            if not cnt.startswith("### Session") and not cnt.startswith(f"### {sid}"):
+                                formatted_summaries.append(f"### Session {sid}\n{cnt}")
+                            else:
+                                formatted_summaries.append(cnt)
+                        if formatted_summaries:
+                            parts.append("\n### Recent Session Summaries\n" + "\n\n".join(formatted_summaries))
+                except Exception as e:
+                    logger.debug(f"No rolling summaries for {current_agent}: {e}")
 
             prompt = "\n\n".join(parts)
             if not prompt:

@@ -22,8 +22,13 @@
 #   log_level         — (opzionale, default: "INFO") Livello di logging (DEBUG, INFO, WARNING, ERROR).
 #   api_debug         — (opzionale, default: false) Se true, effettua il log dettagliato di prompt e payload API.
 #   max_iterations    — (opzionale, default: 25) Numero massimo di iterazioni nel loop REACT per prompt.
-#   forbidden_paths   — (opzionale, default: lista interna) Percorsi aggiuntivi bloccati a livello di sicurezza.
+#   gate_timeout_seconds — (opzionale, default: 120) Secondi di attesa per l'approvazione utente prima che la richiesta scada.
 #   telemetry         — (opzionale) Visualizzazione metriche di velocità (tok/s, TTFT) a CLI e Telegram.
+#   compaction        — (opzionale) Parametri per la compattazione automatica del contesto (two-phase).
+#     trigger_ratio   — (opzionale, default: 0.85) Soglia saturazione contesto (0.85 = 85%) che innesca la compattazione.
+#     target_ratio    — (opzionale, default: 0.60) Soglia target (0.60 = 60%) sotto cui scendere con il trim in RAM.
+#     cut_thinking    — (opzionale, default: true) Se eliminare i tag <think> dei turni passati durante il trim.
+#     max_tool_output_chars — (opzionale, default: 100) Lunghezza massima a cui tagliare gli output dei tool passati.
 # </DOC:global>
 global:
   default_agent: "<agent_name>"
@@ -31,21 +36,58 @@ global:
   log_level: "INFO"
   api_debug: false
   max_iterations: 25
-  forbidden_paths: []
+  gate_timeout_seconds: 120
   telemetry:
     show_in_cli: true
     show_in_telegram: false
+  compaction:
+    trigger_ratio: 0.85
+    target_ratio: 0.60
+    cut_thinking: true
+    max_tool_output_chars: 100
+
+# <DOC:memory>
+# ── Memoria & Rolling Buffer ──────────────────────────────────────────────────
+# Parametri di gestione della memoria continua:
+#   rolling_buffer_size — (opzionale, default: 3) Numero massimo di riassunti recenti mantenuti nel buffer prima del consolidamento semantico.
+# </DOC:memory>
+memory:
+  rolling_buffer_size: 3
+
+# <DOC:debug_channel>
+# ── Debug Channel ─────────────────────────────────────────────────────────────
+# Canale di notifica di servizio / debug (Livello 2 di logging).
+# Invia segnali semaforo sintetici (avvio turno 🟡, completamento 🟢, alert critici ⚠️, gate 🛡️).
+#
+# Parametri:
+#   enabled    — (opzionale, default: true) Abilita notifiche del canale di debug.
+#   target     — (opzionale, default: "terminal") Destinazione: "terminal", "telegram", "file".
+#   chat_id    — (opzionale, default: "") Chat ID Telegram se target="telegram".
+#   file_path  — (opzionale, default: "logs/debug_channel.log") Percorso file se target="file".
+# </DOC:debug_channel>
+debug_channel:
+  enabled: true
+  target: "terminal"
+  chat_id: ""
+  file_path: "logs/debug_channel.log"
 
 # <DOC:channels>
 # ── Channels ──────────────────────────────────────────────────────────────────
-# Canali di comunicazione interattivi (CLI, Telegram).
+# Canali di comunicazione interattivi (CLI, Web, Telegram).
 # Parametri:
 #   cli.show_telemetry       — (opzionale, default: true) Mostra telemetria (tok/s, TTFT) nel terminale CLI.
+#   cli.auto_launch          — (opzionale, default: false) Se true, all'avvio del demone apre la CLI in un terminale separato (core/channels/cli/run.bat|.sh).
+#   web.auto_launch          — (opzionale, default: false) Se true, all'avvio del demone apre la Web Station in un terminale separato (core/channels/web/run.bat|.sh).
+#   web.open_browser         — (opzionale, default: true) Se true, all'avvio della Web Station apre automaticamente la scheda nel browser.
 #   telegram.show_telemetry  — (opzionale, default: false) Mostra telemetria nei messaggi Telegram.
 # </DOC:channels>
 channels:
   cli:
     show_telemetry: true
+    auto_launch: false
+  web:
+    auto_launch: false
+    open_browser: true
   telegram:
     show_telemetry: false
 
@@ -121,6 +163,8 @@ providers:
 #   fallback_model                 — (opzionale, default: "") Modello alternativo se il principale fallisce.
 #   working_dir                    — (opzionale, default: "agents/<agent_name>") Cartella di lavoro dell'agente.
 #   shared_dirs                    — (opzionale, default: []) Lista di cartelle condivise con altri agenti.
+#   allowed_dirs                   — (opzionale, default: []) Lista di cartelle consentite (perimetro RBAC in main_workspace o assolute).
+#   system_access                  — (opzionale, default: false) Se true, consente l'accesso diretto ai file di codice del repository (.env rimane sempre protetto).
 #   load_optional_context          — (opzionale, default: []) File di contesto facoltativi da caricare all'avvio.
 #   inference_slot_id              — (opzionale, default: null) Identificativo numerico o stringa dello slot di inferenza fisso per KV cache reuse e zero TTFT su modelli locali.
 #   telegram_token                 — (opzionale, default: "") Token del bot Telegram associato all'agente.
@@ -139,7 +183,7 @@ providers:
 #   keep_to_context    — (opzionale, default: true) Mantiene l'output del tool nel contesto (true, false, "on_failure", "ephemeral").
 #   show_output_chars  — (opzionale, default: 0) Caratteri massimi di output mostrati nei log/UI (0 = nessuno, -1 = tutti).
 #   no_agent_response  — (opzionale, default: false) Se true, l'agente non genera un messaggio testuale dopo il tool.
-#   Tool disponibili: cerca_memoria (recall), chiedi_oracolo (oracolo), delega (delega_task), fetch_web_page (read_web_page, web_fetch), finanza, heartbeat, list_directory (ls, dir), read_file, routine, summarize_session, timer, web_search, write_file.
+#   Tool disponibili: automazione (pianifica), battito (hb), cerca_memoria (recall), chiedi_oracolo (oracolo), delega (delega_task), esplora_cartella (ls, dir), fetch_web_page (read_web_page, web_fetch), finanza, leggi_file (cat), promemoria (sveglia), scrivi_file, web_search.
 # </DOC:agents>
 agents:
   general_worker:
@@ -155,9 +199,9 @@ agents:
     load_optional_context:
       - "subagent_directive.md"
     tools:
-      read_file: {}
-      write_file: {}
-      list_directory: {}
+      leggi_file: {}
+      scrivi_file: {}
+      esplora_cartella: {}
   <agent_name>:
     model: ""
     fallback_model: ""
@@ -207,7 +251,7 @@ subagents:
 #    - Esecuzioni pianificate deterministiche (es. cron "0 9 * * *").
 #    - Collocato nella cartella principale del progetto (routines.yaml).
 #    - Supporta tre modalità operative:
-#        * tipo: "tool"     -> Esegue direttamente un tool (es. read_file) senza chiamare l'LLM.
+#        * tipo: "tool"     -> Esegue direttamente un tool (es. leggi_file) senza chiamare l'LLM.
 #        * tipo: "agentico" -> Esegue un prompt guidato via LLM con tool abilitati.
 #        * tipo: "ibrido"   -> Esegue prima un tool deterministico e passa l'output all'agente.
 #    - Politiche di recupero su riavvio (misfire_policy: run_once / skip / catchup).
@@ -222,8 +266,8 @@ subagents:
 #    - Supporta silence_token (default: "HEARTBEAT_OK") per sopprimere messaggi vuoti
 #      e non disturbare l'utente se non vi sono novità operative.
 #
-# 3. TIMER RAPIDI E PROMEMORIA (Comando: /timer oppure timers.json)
-#    - Sveglie deterministiche one-shot o ricorrenti a breve termine (es. /timer in 10m Controlla build).
+# 3. TIMER RAPIDI E PROMEMORIA (Tool: /promemoria oppure timers.json)
+#    - Sveglie deterministiche one-shot o ricorrenti a breve termine (es. /promemoria in 10m Controlla build).
 #    - Gestiti in memoria con persistenza JSON atomica in timers.json.
 #    - Notificano l'utente direttamente sul canale d'origine (CLI o Telegram).
 # </DOC:scheduler>

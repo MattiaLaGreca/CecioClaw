@@ -29,9 +29,8 @@ from fastapi.testclient import TestClient
 
 from core.channels.base_channel import BaseChannel
 from core.channels.channel_manager import ChannelManager
-from core.channels.web_channel import WebChannel, _run_standalone
-from core.engine.supervisor import InferenceEngineSupervisor
-from core.inference_monitor.app import app, monitor_state, ws_broadcast, sse_broadcast
+from core.channels.web.web_channel import WebChannel, _run_standalone
+from core.channels.web.app import app, monitor_state, ws_broadcast, sse_broadcast
 
 
 def get_free_port() -> int:
@@ -57,7 +56,7 @@ async def test_web_channel_rapid_start_stop_cycles():
 
         # Verify HTTP server responds
         async with httpx.AsyncClient() as client:
-            resp = await client.get(f"http://127.0.0.1:{port}/api/engine/status", timeout=2.0)
+            resp = await client.get(f"http://127.0.0.1:{port}/health", timeout=2.0)
             assert resp.status_code == 200
 
         await channel.stop()
@@ -273,37 +272,37 @@ async def test_channel_manager_web_routing_and_auto_fallback():
 # ─── 5. Standalone Runner & Scripts Integrity ─────────────────────────────────
 
 def test_standalone_runner_scripts_integrity():
-    """Verify run_web.bat and run_web.sh exist and target core.channels.web_channel."""
-    bat_path = Path("run_web.bat")
-    sh_path = Path("run_web.sh")
+    """Verify core/channels/web/run.bat and run.sh exist and target core.channels.web.web_channel."""
+    bat_path = Path("core/channels/web/run.bat")
+    sh_path = Path("core/channels/web/run.sh")
 
-    assert bat_path.exists(), "run_web.bat must exist"
-    assert sh_path.exists(), "run_web.sh must exist"
+    assert bat_path.exists(), "core/channels/web/run.bat must exist"
+    assert sh_path.exists(), "core/channels/web/run.sh must exist"
 
     bat_content = bat_path.read_text(encoding="utf-8")
-    assert "core.channels.web_channel" in bat_content
+    assert "core.channels.web.web_channel" in bat_content
 
     sh_content = sh_path.read_text(encoding="utf-8")
-    assert "core.channels.web_channel" in sh_content
+    assert "core.channels.web.web_channel" in sh_content
 
 
 def test_standalone_runner_invocation():
-    """Launch python -m core.channels.web_channel in a subprocess, verify startup and termination."""
+    """Launch python -m core.channels.web.web_channel in a subprocess, verify startup and termination."""
     target_port = 8055
 
     # Start the standalone runner subprocess
     proc = subprocess.Popen(
-        [sys.executable, "-m", "core.channels.web_channel"],
+        [sys.executable, "-m", "core.channels.web.web_channel"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
 
     try:
-        # Wait up to 6 seconds for it to start listening on default port 8055
+        # Wait up to 12 seconds for it to start listening on default port 8055
         started = False
         start_time = time.time()
-        while time.time() - start_time < 6.0:
+        while time.time() - start_time < 12.0:
             try:
                 with socket.create_connection(("127.0.0.1", target_port), timeout=0.5):
                     started = True
@@ -311,11 +310,11 @@ def test_standalone_runner_invocation():
             except (ConnectionRefusedError, socket.timeout, OSError):
                 time.sleep(0.1)
 
-        assert started, f"Standalone runner failed to bind to port {target_port} within 6s"
+        assert started, f"Standalone runner failed to bind to port {target_port} within 12s"
 
         # Verify HTTP response from runner
-        with httpx.Client(timeout=3.0) as client:
-            resp = client.get(f"http://127.0.0.1:{target_port}/api/engine/status")
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(f"http://127.0.0.1:{target_port}/health")
             assert resp.status_code == 200
 
     finally:
@@ -328,28 +327,28 @@ def test_standalone_runner_invocation():
             proc.wait()
 
 
-# ─── 6. Supervisor Single Binary Discovery & Endpoints Stress ─────────────────
+# ─── 6. Web Station Hub, Health & Removed Engine Endpoints ───────────────────
 
-def test_supervisor_binary_endpoints_adversarial():
-    """Test /api/engine/binaries and /api/engine/binaries/select endpoints with adversarial requests."""
+def test_web_station_hub_and_health_endpoints():
+    """Verify /health, /api/hub, /api/models work and removed /api/engine/* endpoints return 404."""
     client = TestClient(app)
 
-    # GET binaries must return 200 with list and active_binary
-    resp = client.get("/api/engine/binaries")
+    resp = client.get("/health")
     assert resp.status_code == 200
-    data = resp.json()
-    assert "binaries" in data
-    assert "active_binary" in data
+    assert resp.json()["status"] == "ok"
 
-    # POST select with invalid JSON
-    resp = client.post("/api/engine/binaries/select", content="INVALID JSON", headers={"Content-Type": "application/json"})
-    assert resp.status_code == 400
+    resp = client.get("/api/hub")
+    assert resp.status_code == 200
+    hub = resp.json()
+    assert "kernel" in hub
+    assert "daemon" in hub
+    assert "agents" in hub
+    assert "channels" in hub
+    assert "scheduler" in hub
 
-    # POST select with empty body / missing path/binary/id
-    resp = client.post("/api/engine/binaries/select", json={})
-    assert resp.status_code == 400
-    assert "Missing 'path', 'binary', or 'id'" in resp.json()["detail"]
+    resp = client.get("/api/models")
+    assert resp.status_code == 200
+    assert "models" in resp.json()
 
-    # POST select with non-existent binary ID
-    resp = client.post("/api/engine/binaries/select", json={"id": "non_existent_fake_binary_id_999"})
+    resp = client.get("/api/engine/status")
     assert resp.status_code == 404

@@ -27,8 +27,8 @@ import pytest
 
 from core.channels.base_channel import BaseChannel
 from core.channels.channel_manager import ChannelManager
-from core.channels.web_channel import WebChannel, _is_port_in_use
-from core.inference_monitor.app import app, monitor_state, sse_broadcast, ws_broadcast
+from core.channels.web.web_channel import WebChannel, _is_port_in_use
+from core.channels.web.app import app, monitor_state, sse_broadcast, ws_broadcast
 
 
 def get_free_port() -> int:
@@ -97,7 +97,7 @@ async def test_port_collision_raises_oserror_cleanly_and_preserves_event_loop():
 
         # Verify it actually accepts HTTP traffic
         async with httpx.AsyncClient() as client:
-            resp = await client.get(f"http://127.0.0.1:{port}/api/engine/status", timeout=2.0)
+            resp = await client.get(f"http://127.0.0.1:{port}/health", timeout=2.0)
             assert resp.status_code == 200
     finally:
         await channel.stop()

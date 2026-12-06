@@ -11,11 +11,11 @@ logger = logging.getLogger("cecioclaw.engine.concurrency")
 
 
 class AgentConcurrencyQueue:
-    """Manages FIFO serialization of concurrent turns per agent_name.
-    
-    Ensures that concurrent turns targeting the same agent are cleanly serialized
-    to protect engine state, session files, and working directory integrity,
-    while allowing distinct agents to execute in parallel.
+    """Manages FIFO serialization of concurrent turns per persistent agent_name.
+
+    Ensures that concurrent turns targeting the same persistent agent across
+    channels are serialized to protect its single continuous context and session
+    files, while distinct agents and isolated subagents execute concurrently.
     """
 
     _locks: Dict[str, asyncio.Lock] = {}
@@ -23,14 +23,7 @@ class AgentConcurrencyQueue:
 
     @classmethod
     def _normalize_agent_name(cls, agent_name: str) -> str:
-        norm = str(agent_name or "default").strip()
-        if norm.startswith("sub_"):
-            parts = norm.split("_")
-            if len(parts) >= 3:
-                norm = "_".join(parts[1:-1])
-            elif len(parts) == 2:
-                norm = parts[1]
-        return norm
+        return str(agent_name or "default").strip()
 
     @classmethod
     def _get_master_lock(cls) -> asyncio.Lock:

@@ -4,10 +4,13 @@ import time
 import json
 import re
 import asyncio
+import inspect
 import logging
 from typing import Optional, Any, Callable, Dict, List
-from core.common import normalize_tool_arguments, Paths
-from core.common.async_io import safe_read_text, atomic_write_text
+from core.common import Paths
+from core.common.actions import InteractiveAction, format_cli_actions_hint, normalize_actions
+from core.common.file_io import safe_read_text, atomic_write_text
+from core.dispatcher import normalize_tool_arguments
 from core.dispatcher.base_tool import ToolResult
 from core.security import SecurityEscalationRequired, SecurityService
 
@@ -24,6 +27,19 @@ class EngineExecutor:
             engine: The parent CecioEngine instance.
         """
         self._engine = engine
+
+    def _notify_tool_executed(
+        self,
+        tool_name: Any,
+        tool_args: Any,
+        output: str,
+        success: bool,
+        tool_call_id: str,
+    ) -> None:
+        """Invoke optional engine hook when a tool attempt completes, fails, or is blocked."""
+        hook = getattr(self._engine, "on_tool_executed", None)
+        if callable(hook):
+            hook(tool_name, tool_args, output, success, tool_call_id)
 
     @staticmethod
     def _evaluate_legacy_tool_success(tool_result_str: str) -> bool:
@@ -88,66 +104,18 @@ class EngineExecutor:
         reply_callback=None,
         gate_callback=None,
     ) -> None:
-        await self._engine._check_context_saturation(dispatcher, memory_mgr)
-
-        # Reflex Layer (Laya System 1 tool suggestion)
-        reflex_suggestion = ""
-        self._last_reflex_info = None
-        reflex_layer = getattr(self._engine, "reflex_layer", None)
-        if reflex_layer and reflex_layer.is_enabled() and hasattr(dispatcher, "tools_registry"):
-            try:
-                agent_tools_cfg = self._engine.config.get_dict(f"agents.{self._engine.current_agent}.tools") or {}
-                available_tools: Dict[str, str] = {}
-                for t_name in agent_tools_cfg.keys():
-                    if not t_name or t_name.startswith("<"):
-                        continue
-                    t_conf = dispatcher.get_tool_config(t_name)
-                    if not t_conf:
-                        continue
-                    desc = t_conf.description if t_conf else t_name
-                    first_line = desc.strip().split("\n")[0] if desc else t_name
-                    available_tools[t_name] = first_line[:120]
-
-                if available_tools:
-                    res = await reflex_layer.suggest_tools(
-                        current_input=user_input,
-                        available_tools=available_tools,
-                        context_window=self._engine.context_window,
-                        agent_name=self._engine.current_agent,
-                    )
-                    if isinstance(res, tuple) and len(res) == 2 and isinstance(res[1], dict):
-                        suggestions, estimated_params = res
-                    else:
-                        suggestions, estimated_params = res, {}
-
-                    if suggestions:
-                        reflex_suggestion = reflex_layer.format_suggestion_text(suggestions, estimated_params)
-                        logger.info("[ReflexLayer] 💡 Suggerimento iniettato nel turno di '%s': %s", self._engine.current_agent, reflex_suggestion)
-                    else:
-                        logger.info("[ReflexLayer] ℹ️ Nessun tool raccomandato (o sotto soglia %.2f) per l'agente '%s'.", reflex_layer.threshold, self._engine.current_agent)
-
-                    self._last_reflex_info = {
-                        "state": reflex_layer.build_state(user_input, self._engine.context_window, self._engine.current_agent),
-                        "candidates": list(available_tools.keys()),
-                        "suggestions": suggestions,
-                        "estimated_params": estimated_params,
-                        "formatted_suggestion": reflex_suggestion,
-                    }
-            except Exception as e:
-                logger.debug("[ReflexLayer] Failed to suggest tools: %s", e)
+        if hasattr(self._engine, "_check_context_saturation"):
+            sat_res = self._engine._check_context_saturation(dispatcher, memory_mgr)
+            if inspect.isawaitable(sat_res):
+                await sat_res
 
         session_user_message = user_input
-        await self._engine._append_session({"role": "user", "content": session_user_message})
-
-        turn_user_content = session_user_message
-        if reflex_suggestion:
-            turn_user_content += f"\n\n{reflex_suggestion}"
-
+        channel = getattr(self._engine, "current_turn_channel", "cli") or "cli"
+        await self._engine._append_session({"role": "user", "content": session_user_message, "channel": channel})
 
         self._engine.context_window.append({
             "role": "user",
-            "content": turn_user_content,
-            "_has_reflex_suggestion": bool(reflex_suggestion),
+            "content": session_user_message,
         })
 
         try:
@@ -157,6 +125,14 @@ class EngineExecutor:
                 reply_callback=reply_callback,
                 gate_callback=gate_callback,
             )
+            # Post-turn Two-Phase Compaction (Lotto 4)
+            if hasattr(self._engine, "post_turn_compaction"):
+                try:
+                    res = self._engine.post_turn_compaction(dispatcher, memory_mgr)
+                    if inspect.isawaitable(res):
+                        await res
+                except Exception as comp_err:
+                    logger.warning("Post-turn compaction failed: %s", comp_err)
         except asyncio.CancelledError:
             logger.info("Turn cancelled by user via abort signal.")
             partial = getattr(getattr(self._engine, "_llm_client", None), "partial_text", "")
@@ -185,16 +161,6 @@ class EngineExecutor:
                         half = (max_eph_len - 30) // 2
                         msg["content"] = content[:half] + "\n... [TRUNCATED OUTPUT] ...\n" + content[-half:]
                     del msg["_cecio_ephemeral"]
-
-            # Prune reflex suggestions from context_window so history stays clean
-            for msg in self._engine.context_window:
-                if msg.get("_has_reflex_suggestion"):
-                    content = msg.get("content", "")
-                    for prefix in ("\n\n[System Reflex:", "\n\n[Suggerimento riflessivo:"):
-                        if prefix in content:
-                            msg["content"] = content.split(prefix)[0]
-                            break
-                    del msg["_has_reflex_suggestion"]
 
 
             # Anti-leak pruning: strip all <think>...</think> blocks across context_window if not preserve_thinking_in_history
@@ -231,7 +197,9 @@ class EngineExecutor:
             try:
                 system_prompt = await self._engine._context_builder.build_system_prompt(memory_mgr)
 
-                raw_st = self._engine.agent_config.get("show_thinking")
+                raw_st = getattr(self._engine, "show_thinking_override", None)
+                if raw_st is None:
+                    raw_st = self._engine.agent_config.get("show_thinking")
                 if raw_st is None:
                     raw_st = self._engine.config.get_default("global.show_thinking", None)
                 if raw_st is None:
@@ -248,13 +216,6 @@ class EngineExecutor:
                     gate_warn = f"\n\n[SYSTEM WARNING: A security gate is active. You can ONLY use the '{gated_tool_name}' tool. All other tools are blocked until the user replies. You can also reply directly to the user without using tools.]"
                     full_context_window[-1]["content"] = f"{full_context_window[-1].get('content', '')}{gate_warn}"
 
-                if suppress_next_text and full_context_window and full_context_window[-1].get("role") == "tool":
-                    directive = (
-                        "[SYSTEM DIRECTIVE] L'output del tool precedente è già stato mostrato all'utente. "
-                        "Se non devi invocare altri tool, rispondi ESCLUSIVAMENTE con il tag <DONE> senza alcun testo aggiuntivo, saluto o conferma. "
-                        "Se rimangono altre operazioni per completare la richiesta, chiama subito il prossimo tool senza aggiungere testo."
-                    )
-                    full_context_window[-1]["content"] = f"{full_context_window[-1].get('content', '')}\n\n{directive}"
 
                 full_context = [{"role": "system", "content": system_prompt}] + full_context_window
 
@@ -303,6 +264,10 @@ class EngineExecutor:
                             roll_threshold,
                         )
                         await self._engine._auto_roll_session(dispatcher, memory_mgr)
+                        ctx_limit_notice = "⚠️ Limite massimo di token di contesto raggiunto: sessione archiviata e resettata. Rinvia il messaggio se necessario."
+                        self._engine._print(f"\n{ctx_limit_notice}")
+                        if reply_callback:
+                            await reply_callback(ctx_limit_notice)
                         break
 
                 raw_pt = self._engine.agent_config.get("preserve_thinking_in_loop")
@@ -315,21 +280,22 @@ class EngineExecutor:
 
                 # Generate human-readable context snapshot and clear console summary
                 snap_path = None
-                try:
-                    from core.engine.context_inspector import ContextInspector
-                    snap_path, console_summary = ContextInspector.dump_turn_context(
-                        agent_name=str(getattr(self._engine, "current_agent", "default")),
-                        session_id=str(getattr(self._engine, "session_id", "session")),
-                        iteration=iteration,
-                        system_prompt=system_prompt,
-                        context_window=self._engine.context_window,
-                        tools_schema=tools_schema,
-                        model_name=str(getattr(self._engine, "model_name", getattr(self._engine, "model_key", "default_model"))),
-                        reflex_info=getattr(self, "_last_reflex_info", None),
-                    )
-                    logger.info(console_summary)
-                except Exception as insp_err:
-                    logger.debug("ContextInspector snapshot skipped: %s", insp_err)
+                if not getattr(self._engine, "is_sandbox", False):
+                    try:
+                        from core.engine.context_inspector import ContextInspector
+                        snap_path, console_summary = ContextInspector.dump_turn_context(
+                            agent_name=str(getattr(self._engine, "current_agent", "default")),
+                            session_id=str(getattr(self._engine, "session_id", "session")),
+                            iteration=iteration,
+                            system_prompt=system_prompt,
+                            context_window=self._engine.context_window,
+                            tools_schema=tools_schema,
+                            model_name=str(getattr(self._engine, "model_name", getattr(self._engine, "model_key", "default_model"))),
+                            reflex_info=None,
+                        )
+                        logger.info(console_summary)
+                    except Exception as insp_err:
+                        logger.debug("ContextInspector snapshot skipped: %s", insp_err)
 
                 llm_res = await self._engine._llm_client.call_lmstudio(
                     full_context, dispatcher, suppress_output=suppress_next_text, reply_callback=reply_callback
@@ -344,6 +310,16 @@ class EngineExecutor:
                     tool_calls = None
                     reasoning_content = ""
 
+                last_finish_reason = getattr(self._engine, "last_finish_reason", None)
+                self._engine.last_finish_reason = None
+                hit_max_tokens = (
+                    isinstance(last_finish_reason, str)
+                    and last_finish_reason.strip().lower() in ("length", "max_tokens")
+                )
+                token_limit_notice = "⚠️ Limite massimo di token raggiunto: la risposta potrebbe essere incompleta."
+                if hit_max_tokens:
+                    logger.warning("LLM generation hit max_tokens limit (finish_reason=%s)", last_finish_reason)
+
                 if snap_path:
                     try:
                         ContextInspector.append_llm_response(
@@ -355,12 +331,19 @@ class EngineExecutor:
                     except Exception:
                         pass
 
-
+                has_no_output = False
                 has_done_marker = False
                 raw_ai_text = ai_response or ""
                 if ai_response:
+                    # Detect <no_output> strictly in visible text (ai_response is already free of <think> blocks)
+                    has_no_output = bool(re.search(r'<\s*/?\s*no_output\s*/?\s*>', ai_response, flags=re.IGNORECASE))
+                    if has_no_output:
+                        ai_response = re.sub(r'<\s*/?\s*no_output\s*/?\s*>', '', ai_response, flags=re.IGNORECASE).strip()
+
+                    # Retain backward compatibility for <done>
                     has_done_marker = bool(re.search(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', ai_response, flags=re.IGNORECASE))
-                    ai_response = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', ai_response, flags=re.IGNORECASE).strip()
+                    if has_done_marker:
+                        ai_response = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', ai_response, flags=re.IGNORECASE).strip()
 
                 has_silent_tool = False
                 if tool_calls:
@@ -382,36 +365,17 @@ class EngineExecutor:
                             has_silent_tool = True
                             break
 
-                should_suppress_output = suppress_next_text or has_silent_tool
+                should_suppress_output = suppress_next_text or has_silent_tool or has_no_output
 
-                # Post-tool directive & Laya relevance filter
-                pending_check = getattr(self, "_pending_post_tool_check", None)
-                self._pending_post_tool_check = None
-
-                if pending_check:
-                    if has_done_marker and not ai_response:
-                        # Responded with ONLY <DONE> (or empty + <DONE>): suppress output immediately (zero overhead, no Laya)
-                        should_suppress_output = True
-                        logger.debug("Assistant responded with ONLY <DONE> after tool: output suppressed (zero overhead).")
-                    elif ai_response:
-                        # Assistant wrote text before/alongside <DONE>
-                        reflex_layer = getattr(self._engine, "reflex_layer", None)
-                        classification = "utile"
-                        if reflex_layer and reflex_layer.is_enabled():
-                            try:
-                                classification = await reflex_layer.check_post_tool_relevance(
-                                    tool_output=pending_check.get("tool_output", ""),
-                                    assistant_text=ai_response,
-                                )
-                            except Exception as e:
-                                logger.debug("Laya relevance check failed, defaulting to utile: %s", e)
-                                classification = "utile"
-
-                        if classification == "superfluo/ovvio":
-                            should_suppress_output = True
-                            logger.debug("Laya classified post-tool response as 'superfluo/ovvio': output suppressed.")
-                        else:
-                            logger.debug("Laya classified post-tool response as 'utile': sending message to user.")
+                if has_no_output and not getattr(self._engine, "is_sandbox", False):
+                    try:
+                        from core.common.debug_channel import get_debug_channel
+                        agent_name = getattr(self._engine, "current_agent", "default")
+                        await get_debug_channel().send(
+                            f"🔇 [{agent_name}] Output utente soppresso (<no_output>)"
+                        )
+                    except Exception as dbg_err:
+                        logger.debug("Failed to send <no_output> notification to debug channel: %s", dbg_err)
 
                 # Format tool calls for context and session persistence
                 formatted_tool_calls = None
@@ -449,15 +413,24 @@ class EngineExecutor:
                             asst_msg["tool_calls"] = formatted_tool_calls
                         self._engine.context_window.append(asst_msg)
 
-                    if not should_suppress_output and not (has_done_marker and not ai_response):
-                        if reply_callback:
-                            if show_thinking and reasoning_content:
-                                formatted_reply = f"> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> ") + f"\n\n{ai_response}" if ai_response else f"> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> ")
-                                await reply_callback(formatted_reply)
-                            elif ai_response:
-                                await reply_callback(ai_response)
+                    if not should_suppress_output and (not (has_done_marker and not ai_response) or hit_max_tokens):
+                        reply_parts: List[str] = []
+                        if show_thinking and reasoning_content:
+                            reply_parts.append("> 💭 *Thinking...*\n> " + reasoning_content.replace("\n", "\n> "))
+                        if ai_response:
+                            reply_parts.append(ai_response)
+                        if hit_max_tokens:
+                            reply_parts.append(token_limit_notice)
+                            self._engine._print(f"\n{token_limit_notice}")
+
+                        if reply_callback and reply_parts:
+                            await reply_callback("\n\n".join(reply_parts))
                     else:
                         logger.debug("Suppressed agent response display due to suppress_next_text / has_silent_tool / done marker")
+                elif hit_max_tokens and not should_suppress_output:
+                    self._engine._print(f"\n{token_limit_notice}")
+                    if reply_callback:
+                        await reply_callback(token_limit_notice)
                 
                 suppress_next_text = False
 
@@ -484,6 +457,7 @@ class EngineExecutor:
                         err_content = f"Error: Malformed arguments for tool '{tool_name}': {e}"
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": err_content, "tool_call_id": tool_id})
                         await self._engine._append_session({"role": "tool", "name": tool_name, "content": err_content, "tool_call_id": tool_id})
+                        self._notify_tool_executed(tool_name, raw_tool_args, err_content, False, tool_id)
                         continue
 
                     if gated_tool_name and tool_name != gated_tool_name:
@@ -492,6 +466,7 @@ class EngineExecutor:
                         msg = "Error: Tool execution blocked by gate. Await user input."
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
                         await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
+                        self._notify_tool_executed(tool_name, tool_args, msg, False, tool_id)
                         break
 
                     # --- TOOL EXECUTION LOGIC MIGRATED FROM DISPATCHER ---
@@ -505,6 +480,7 @@ class EngineExecutor:
                         logger.error(error_msg)
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
                         await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
+                        self._notify_tool_executed(tool_name, tool_args, error_msg, False, tool_id)
                         continue
                         
                     canonical_name = tool_registry_obj.name
@@ -513,6 +489,7 @@ class EngineExecutor:
                         logger.error(error_msg)
                         self._engine.context_window.append({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
                         await self._engine._append_session({"role": "tool", "name": tool_name, "content": error_msg, "tool_call_id": tool_id})
+                        self._notify_tool_executed(tool_name, tool_args, error_msg, False, tool_id)
                         continue
                         
                     # Merge dynamic settings
@@ -559,6 +536,7 @@ class EngineExecutor:
                                 "tool_call_id": tool_id,
                             })
                             await self._engine._append_session({"role": "tool", "name": tool_name, "content": msg, "tool_call_id": tool_id})
+                            self._notify_tool_executed(tool_name, tool_args, msg, False, tool_id)
                             continue
 
                     logger.info(f"Iteration {iteration + 1} [{tc_idx + 1}/{len(tool_calls)}]: executing tool {tool_name}")
@@ -566,23 +544,21 @@ class EngineExecutor:
                     # Execute the tool safely
                     success = False
                     tool_args_to_pass = dict(tool_args)
-                    if tool_name == "delega":
-                        tool_args_to_pass["_caller_client_id"] = getattr(self._engine, "client_id", "unknown")
 
                     from core.security.context import ToolExecutionContext
                     exec_ctx = getattr(self._engine, "execution_context", None)
+                    caller_client_id = getattr(self._engine, "client_id", "unknown")
                     if not isinstance(exec_ctx, ToolExecutionContext):
-                        if getattr(self._engine, "is_sandbox", False) is True or (isinstance(getattr(self._engine, "sandbox_id", None), str) and getattr(self._engine, "sandbox_id")):
-                            exec_ctx = ToolExecutionContext(
-                                is_sandbox=bool(getattr(self._engine, "is_sandbox", False)),
-                                sandbox_id=getattr(self._engine, "sandbox_id", None),
-                                workspace_dir=getattr(self._engine, "workspace_dir", None),
-                                agent_id=getattr(self._engine, "current_agent", None),
-                            )
-                        else:
-                            exec_ctx = None
+                        exec_ctx = ToolExecutionContext(
+                            is_sandbox=bool(getattr(self._engine, "is_sandbox", False)),
+                            sandbox_id=getattr(self._engine, "sandbox_id", None),
+                            workspace_dir=getattr(self._engine, "workspace_dir", None),
+                            agent_id=getattr(self._engine, "current_agent", None),
+                            client_id=caller_client_id,
+                        )
+                    elif not exec_ctx.client_id:
+                        exec_ctx.client_id = caller_client_id
                     try:
-                        import inspect
                         func_sig = inspect.signature(tool_registry_obj.func)
                         call_kwargs = {}
                         if "agent_name" in func_sig.parameters:
@@ -595,8 +571,10 @@ class EngineExecutor:
                         if not isinstance(tool_res_raw, ToolResult):
                             tool_res_raw = ToolResult(success=True, output=str(tool_res_raw))
                         success = tool_res_raw.success
-                        tool_result_str = tool_res_raw.output
+                        tool_result_str = tool_res_raw.output or ""
                         tool_error = tool_res_raw.error
+                        if not success and not tool_result_str and tool_error:
+                            tool_result_str = f"Error: {tool_error}"
                         if not success and tool_res_raw.data and tool_res_raw.data.get("escalation_required"):
                             raise SecurityEscalationRequired(
                                 path=tool_res_raw.data["path"],
@@ -642,7 +620,6 @@ class EngineExecutor:
 
                             # Riesegui con allow_escalation=True
                             tool_args["allow_escalation"] = True
-                            import inspect
                             func_sig = inspect.signature(tool_registry_obj.func)
                             call_kwargs = {}
                             if "agent_name" in func_sig.parameters:
@@ -655,8 +632,10 @@ class EngineExecutor:
                             if not isinstance(tool_res_raw, ToolResult):
                                 tool_res_raw = ToolResult(success=True, output=str(tool_res_raw))
                             success = tool_res_raw.success
-                            tool_result_str = tool_res_raw.output
+                            tool_result_str = tool_res_raw.output or ""
                             tool_error = tool_res_raw.error
+                            if not success and not tool_result_str and tool_error:
+                                tool_result_str = f"Error: {tool_error}"
                         else:
                             success = False
                             tool_error = "EscalationDenied"
@@ -692,6 +671,8 @@ class EngineExecutor:
                         except Exception as e:
                             logger.debug("Failed to truncate tool output: %s", e)
 
+                    self._notify_tool_executed(tool_name, tool_args, tool_result_str, success, tool_id)
+
                     if not success:
                         # Error display: always show failed tool calls truncated in the middle
                         max_err_len = 350
@@ -716,11 +697,11 @@ class EngineExecutor:
                         self._engine._print_markdown(tool_banner)
                         if reply_callback:
                             await reply_callback(tool_banner)
-
-                        self._pending_post_tool_check = {
-                            "tool_name": tool_name,
-                            "tool_output": tool_result_str
-                        }
+                    elif getattr(self._engine, "show_tools", False) is True:
+                        minimal_tool_msg = f"🔧 `{tool_name}`"
+                        self._engine._print_markdown(minimal_tool_msg)
+                        if reply_callback:
+                            await reply_callback(minimal_tool_msg)
 
                     should_keep = True
                     is_ephemeral = False
@@ -735,10 +716,6 @@ class EngineExecutor:
                     
                     if should_keep:
                         ctx_content = tool_result_str
-                        if getattr(self, "_pending_post_tool_check", None):
-                            post_tool_directive = "\n\n[SYSTEM: L'azione è stata eseguita e l'output è già stato mostrato all'utente. Se hai qualcosa da dire dillo, altrimenti solo <DONE>.]"
-                            ctx_content = f"{tool_result_str}{post_tool_directive}"
-
                         msg_for_context = {
                             "role": "tool",
                             "name": tool_name,
@@ -797,5 +774,31 @@ class EngineExecutor:
 
             except Exception as e:
                 logger.error(f"REACT iteration {iteration + 1} failed: {e}")
-                self._engine._print(f"❌ Error: {e}")
+                error_msg = f"❌ Errore: {e}\nUsa /riprova per rinviare il messaggio."
+                retry_actions = [
+                    InteractiveAction(
+                        id="retry_last",
+                        label="🔁 Riprova",
+                        command="/riprova",
+                        row=0,
+                    ).to_dict()
+                ]
+                if reply_callback:
+                    try:
+                        sig = inspect.signature(reply_callback)
+                        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                        cb_kwargs: Dict[str, Any] = {}
+                        if "actions" in sig.parameters or has_varkw:
+                            cb_kwargs["actions"] = retry_actions
+                        cb_res = reply_callback(error_msg, **cb_kwargs)
+                        if inspect.isawaitable(cb_res):
+                            await cb_res
+                    except Exception as cb_err:
+                        logger.debug("Failed to deliver retry error notification via reply_callback: %s", cb_err)
+                else:
+                    self._engine._print(error_msg)
+                    self._engine._last_actions = normalize_actions(retry_actions)
+                    hint = format_cli_actions_hint(retry_actions)
+                    if hint:
+                        self._engine._print(hint)
                 break

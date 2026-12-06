@@ -7,8 +7,8 @@ import asyncio
 import httpx
 import logging
 from typing import List, Dict, Any, Tuple, Optional
-from contextlib import asynccontextmanager, nullcontext
-from core.common import LMStudioError, Paths, LoggerManager, normalize_tool_arguments, repair_json
+from core.common import InferenceError, Paths, LoggerManager, repair_json
+from core.dispatcher import normalize_tool_arguments
 from .telemetry import GenerationMetrics
 
 logger = logging.getLogger("cecioclaw.engine.llm")
@@ -80,36 +80,12 @@ class LLMClient:
     """Handles communication with the LM Studio / OpenAI compatible API with failover and thinking extraction."""
     
     _SENSITIVE_LOG_KEYS = {"api_key", "token", "password", "secret"}
-    _local_semaphore: asyncio.Semaphore = asyncio.Semaphore(1)
-    _user_turns_active: int = 0
-    _slot_locks: Dict[Any, asyncio.Lock] = {}
 
     @classmethod
     def is_local_endpoint(cls, url: str) -> bool:
         """Check if an endpoint URL targets a local model instance (e.g. LM Studio / Ollama)."""
         low = url.lower()
         return any(h in low for h in ("127.0.0.1", "localhost", "0.0.0.0", ":1234", ":11434"))
-
-    @classmethod
-    def get_local_semaphore(cls) -> asyncio.Semaphore:
-        return cls._local_semaphore
-
-    @classmethod
-    def get_active_user_turns(cls) -> int:
-        return cls._user_turns_active
-
-    @classmethod
-    def get_slot_lock(cls, slot_id: Any) -> asyncio.Lock:
-        """Restituisce il lock dedicato per uno specifico slot di inferenza."""
-        if slot_id not in cls._slot_locks:
-            cls._slot_locks[slot_id] = asyncio.Lock()
-        return cls._slot_locks[slot_id]
-
-    @classmethod
-    def reset_inference_state(cls) -> None:
-        cls._local_semaphore = asyncio.Semaphore(1)
-        cls._user_turns_active = 0
-        cls._slot_locks.clear()
 
     def get_agent_slot_id(self) -> Optional[Any]:
         """Recupera l'inference_slot_id per l'agente corrente da config."""
@@ -126,50 +102,6 @@ class LLMClient:
         except Exception:
             pass
         return None
-
-    @asynccontextmanager
-    async def inference_lock(self, url: str, is_background: Optional[bool] = None, slot_id: Optional[Any] = None):
-        """Context manager enforcing single-inference on local GPU with user precedence and per-slot serialization."""
-        is_local = self.is_local_endpoint(url)
-        if not is_local:
-            yield
-            return
-
-        if slot_id is None:
-            slot_id = self.get_agent_slot_id()
-
-        slot_lock = self.get_slot_lock(slot_id) if slot_id is not None else None
-
-        if is_background is None:
-            is_background = getattr(self._engine, "is_background", False) or getattr(self._engine, "_is_background_turn", False)
-
-        async with slot_lock if slot_lock else nullcontext():
-            if is_background:
-                has_lock = False
-                try:
-                    await LLMClient._local_semaphore.acquire()
-                    has_lock = True
-                    while LLMClient._user_turns_active > 0:
-                        LLMClient._local_semaphore.release()
-                        has_lock = False
-                        await asyncio.sleep(0.05)
-                        await LLMClient._local_semaphore.acquire()
-                        has_lock = True
-                    yield
-                finally:
-                    if has_lock:
-                        LLMClient._local_semaphore.release()
-            else:
-                # Interactive user turn: takes precedence
-                LLMClient._user_turns_active += 1
-                try:
-                    await LLMClient._local_semaphore.acquire()
-                    try:
-                        yield
-                    finally:
-                        LLMClient._local_semaphore.release()
-                finally:
-                    LLMClient._user_turns_active = max(0, LLMClient._user_turns_active - 1)
 
     def __init__(self, engine: Any) -> None:
         """Initialize LLMClient bound to the parent CecioEngine.
@@ -298,12 +230,12 @@ class LLMClient:
     ) -> Tuple[str, Dict[str, Any], Dict[str, str], str, bool]:
         url = p_cfg.get("base_url", "")
         if not url:
-            raise LMStudioError(f"Provider '{p_cfg.get('name', 'unknown')}' has no base_url configured.")
+            raise InferenceError(f"Provider '{p_cfg.get('name', 'unknown')}' has no base_url configured.")
         url = normalize_endpoint(url)
 
         model_id = str(m_cfg.get("id", "")).strip()
         if not model_id:
-            raise LMStudioError(
+            raise InferenceError(
                 f"Model '{m_key}' is not configured with an 'id'. "
                 "Use Provider/ModelName from providers.<provider>.models or a matching model id."
             )
@@ -318,9 +250,12 @@ class LLMClient:
             raw_st = m_cfg.get("enable_thinking", False)
 
         if isinstance(raw_st, str):
-            show_thinking = raw_st.lower() in ("true", "1", "yes", "y", "on")
+            enable_thinking = raw_st.lower() in ("true", "1", "yes", "y", "on")
         else:
-            show_thinking = bool(raw_st)
+            enable_thinking = bool(raw_st)
+
+        override_st = getattr(self._engine, "show_thinking_override", None)
+        show_thinking = override_st if isinstance(override_st, bool) else enable_thinking
 
         # Sanitize messages to guarantee strict schema compliance with OpenAI/Ollama/Anthropic
         clean_messages: List[Dict[str, Any]] = []
@@ -349,7 +284,7 @@ class LLMClient:
             "messages": clean_messages,
             "stream": True,
             "stream_options": {"include_usage": True},
-            "enable_thinking": show_thinking
+            "enable_thinking": enable_thinking
         }
 
         param_types = {
@@ -410,8 +345,8 @@ class LLMClient:
         m_key: str = "",
         m_name: str = "",
     ) -> Tuple[str, List[Dict[str, Any]], str]:
-        p_cfg = p_cfg or self._engine.provider_config
-        m_key = m_key or self._engine.model_key
+        p_cfg = p_cfg or getattr(self._engine, "provider_config", {})
+        m_key = m_key or getattr(self._engine, "model_key", "")
         m_name = m_name or getattr(self._engine, "model_name", m_key)
 
         api_call_id = f"{self._engine.session_id}-{int(time.time() * 1000)}"
@@ -479,6 +414,8 @@ class LLMClient:
         full_text = ""
         accumulated_reasoning = ""
         tool_calls_dict: Dict[int, Dict[str, Any]] = {}
+        finish_reason: Optional[str] = None
+        self._engine.last_finish_reason = None
 
         in_think_implicit = False
         in_think_explicit = False
@@ -496,7 +433,11 @@ class LLMClient:
 
         has_printed_robot = False
 
-        if is_streaming and self._engine.client_id == "cli" and not suppress_output:
+        current_chan = getattr(self._engine, "current_turn_channel", None)
+        if not isinstance(current_chan, str):
+            cid = getattr(self._engine, "client_id", "cli")
+            current_chan = cid if isinstance(cid, str) else "cli"
+        if is_streaming and current_chan == "cli" and not suppress_output:
             try:
                 from rich.live import Live
                 from rich.console import Console
@@ -512,8 +453,12 @@ class LLMClient:
             if live_display:
                 from rich.markdown import Markdown
                 streaming_buffer += raw_chunk
-                
-                check_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', streaming_buffer, flags=re.IGNORECASE).strip()
+
+                clean_buf_visible, _ = extract_thinking(streaming_buffer)
+                if re.search(r'<\s*/?\s*no_output\s*/?\s*>', clean_buf_visible, flags=re.IGNORECASE):
+                    return
+
+                check_text = re.sub(r'<\s*/?\s*(?:done|no_output)\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', streaming_buffer, flags=re.IGNORECASE).strip()
                 if not show_thinking:
                     check_text, _ = extract_thinking(check_text)
                 if not check_text:
@@ -533,7 +478,7 @@ class LLMClient:
                         dt = p
                         if show_thinking:
                             dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
-                        dt = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
+                        dt = re.sub(r'<\s*/?\s*(?:done|no_output)\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
                         if dt:
                             console.print(Markdown(dt))
                     streaming_buffer = parts[-1]
@@ -541,11 +486,15 @@ class LLMClient:
                 dt = streaming_buffer
                 if show_thinking:
                     dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
-                dt = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
+                dt = re.sub(r'<\s*/?\s*(?:done|no_output)\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
                 if dt:
                     live_display.update(Markdown(dt), refresh=True)
             else:
-                clean_chunk = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', raw_chunk, flags=re.IGNORECASE)
+                streaming_buffer += raw_chunk
+                clean_buf_visible, _ = extract_thinking(streaming_buffer)
+                if re.search(r'<\s*/?\s*no_output\s*/?\s*>', clean_buf_visible, flags=re.IGNORECASE):
+                    return
+                clean_chunk = re.sub(r'<\s*/?\s*(?:done|no_output)\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', raw_chunk, flags=re.IGNORECASE)
                 if clean_chunk:
                     if not has_printed_robot:
                         has_printed_robot = True
@@ -561,7 +510,7 @@ class LLMClient:
                     self._engine._print() 
                     body_text = body.decode(errors='ignore')
                     logger.warning("API call %s error body: %s", api_call_id, body_text[:2000])
-                    raise LMStudioError(f"API returned {resp.status_code}: {body_text}")
+                    raise InferenceError(f"API returned {resp.status_code}: {body_text}")
 
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
@@ -581,7 +530,12 @@ class LLMClient:
                             elif "total_tokens" in server_usage:
                                 self._engine.exact_context_tokens = int(server_usage["total_tokens"])
 
-                        delta = data.get("choices", [{}])[0].get("delta", {}) if data.get("choices") else {}
+                        choices = data.get("choices") or []
+                        if choices and isinstance(choices[0], dict):
+                            fr = choices[0].get("finish_reason")
+                            if fr:
+                                finish_reason = str(fr)
+                        delta = choices[0].get("delta", {}) if choices and isinstance(choices[0], dict) else {}
                         
                         if first_token_at is None:
                             if (
@@ -630,7 +584,6 @@ class LLMClient:
                                 if "</think>" in display_chunk:
                                     in_think_explicit = False
 
-                        choices = data.get("choices") or []
                         raw_tool_calls = delta.get("tool_calls") or (choices[0].get("message", {}).get("tool_calls") if choices else None)
                         if raw_tool_calls:
                             for tc_delta in raw_tool_calls:
@@ -699,7 +652,7 @@ class LLMClient:
                 e,
             )
             raise e
-        except LMStudioError as e:
+        except InferenceError as e:
             if live_display:
                 try:
                     live_display.stop()
@@ -718,7 +671,7 @@ class LLMClient:
                 time.perf_counter() - api_started_at,
                 e,
             )
-            raise LMStudioError(f"Unexpected error: {e}")
+            raise InferenceError(f"Unexpected error: {e}")
 
         if in_think_implicit or in_think_explicit:
             if show_thinking:
@@ -749,28 +702,42 @@ class LLMClient:
                     "arguments": args_obj,
                 })
 
+        clean_visible_text, _ = extract_thinking(full_text)
+        has_visible_no_output = bool(re.search(r'<\s*/?\s*no_output\s*/?\s*>', clean_visible_text, flags=re.IGNORECASE))
+
         if not suppress_output:
             if not is_streaming and not parsed_tool_calls:
-                clean_display, _ = extract_thinking(full_text)
-                clean_display = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', clean_display, flags=re.IGNORECASE).strip()
-                if show_thinking:
-                    formatted_text = full_text.replace("<think>", "\033[90m\n[Thinking...]\n").replace("</think>", "\033[0m\n")
-                    formatted_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', formatted_text, flags=re.IGNORECASE).strip()
-                    if formatted_text:
-                        self._engine._print("\n🤖 ", end="")
-                        self._engine._print_markdown(formatted_text)
-                else:
-                    if clean_display:
+                clean_display = clean_visible_text
+                clean_display = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', clean_display, flags=re.IGNORECASE)
+                clean_display = re.sub(r'<\s*/?\s*no_output\s*/?\s*>', '', clean_display, flags=re.IGNORECASE).strip()
+                if not has_visible_no_output and clean_display:
+                    if show_thinking:
+                        formatted_text = full_text.replace("<think>", "\033[90m\n[Thinking...]\n").replace("</think>", "\033[0m\n")
+                        formatted_text = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', formatted_text, flags=re.IGNORECASE)
+                        formatted_text = re.sub(r'<\s*/?\s*no_output\s*/?\s*>', '', formatted_text, flags=re.IGNORECASE).strip()
+                        if formatted_text:
+                            self._engine._print("\n🤖 ", end="")
+                            self._engine._print_markdown(formatted_text)
+                    else:
                         self._engine._print("\n🤖 ", end="")
                         self._engine._print_markdown(clean_display)
             elif is_streaming:
                 if live_display:
-                    if has_printed_robot:
+                    if has_visible_no_output:
+                        try:
+                            live_display.update("", refresh=True)
+                        except Exception:
+                            pass
+                        try:
+                            live_display.stop()
+                        except Exception:
+                            pass
+                    elif has_printed_robot:
                         from rich.markdown import Markdown
                         dt = streaming_buffer
                         if show_thinking:
                             dt = dt.replace("<think>", "> *Thinking...*\n> ").replace("</think>", "\n")
-                        dt = re.sub(r'<\s*/?\s*done\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
+                        dt = re.sub(r'<\s*/?\s*(?:done|no_output)\s*/?\s*>|\[\s*/?\s*done\s*/?\s*\]', '', dt, flags=re.IGNORECASE).strip()
                         if dt:
                             live_display.update(Markdown(dt), refresh=True)
                         else:
@@ -780,7 +747,7 @@ class LLMClient:
                         except Exception:
                             pass
                 else:
-                    if has_printed_robot:
+                    if has_printed_robot and not has_visible_no_output:
                         self._engine._print()
 
         total_duration_seconds = max(0.0, time.perf_counter() - api_started_at)
@@ -830,7 +797,11 @@ class LLMClient:
         else:
             show_in_cli = bool(show_in_cli)
 
-        if show_in_cli and not suppress_output and self._engine.client_id == "cli":
+        current_chan = getattr(self._engine, "current_turn_channel", None)
+        if not isinstance(current_chan, str):
+            cid = getattr(self._engine, "client_id", "cli")
+            current_chan = cid if isinstance(cid, str) else "cli"
+        if show_in_cli and not suppress_output and not has_visible_no_output and current_chan == "cli":
             self._engine._print(metrics.format_cli())
 
         clean_content, reasoning_content = extract_thinking(full_text, accumulated_reasoning, strip_done=False)
@@ -855,13 +826,15 @@ class LLMClient:
             except Exception as e:
                 logger.error(f"Failed to append assistant response to api_debug_messages.md: {e}")
 
+        self._engine.last_finish_reason = finish_reason
         logger.debug(
-            "API call %s completed: duration=%.2fs response_chars=%d total_tokens=%d tool_calls_count=%d",
+            "API call %s completed: duration=%.2fs response_chars=%d total_tokens=%d tool_calls_count=%d finish_reason=%s",
             api_call_id,
             time.perf_counter() - api_started_at,
             len(full_text),
             self._engine.exact_context_tokens,
             len(parsed_tool_calls),
+            finish_reason,
         )
         return clean_content, parsed_tool_calls, reasoning_content
 
@@ -886,7 +859,7 @@ class LLMClient:
             Tuple of (clean_text, parsed_tool_calls, reasoning_content).
 
         Raises:
-            LMStudioError: If primary and fallback models fail.
+            InferenceError: If primary and fallback models fail.
         """
         p_cfg = self._engine.provider_config
         m_cfg = self._engine.model_config
@@ -897,33 +870,32 @@ class LLMClient:
             url, payload, headers, model_id, show_thinking = self._build_payload_and_headers(
                 messages, dispatcher, p_cfg, m_cfg, m_key
             )
-            async with self.inference_lock(url, is_background):
-                return await self._execute_stream(
-                    url,
-                    payload,
-                    headers,
-                    model_id,
-                    show_thinking,
-                    suppress_output=suppress_output,
-                    p_cfg=p_cfg,
-                    m_key=m_key,
-                    m_name=m_name,
-                )
-        except (httpx.RequestError, LMStudioError) as primary_err:
+            return await self._execute_stream(
+                url,
+                payload,
+                headers,
+                model_id,
+                show_thinking,
+                suppress_output=suppress_output,
+                p_cfg=p_cfg,
+                m_key=m_key,
+                m_name=m_name,
+            )
+        except (httpx.RequestError, InferenceError) as primary_err:
             # Determine if failover should be attempted
             is_failover_eligible = False
             if isinstance(primary_err, httpx.RequestError):
                 is_failover_eligible = True
-            elif isinstance(primary_err, LMStudioError):
+            elif isinstance(primary_err, InferenceError):
                 err_msg = str(primary_err)
                 if any(k in err_msg for k in ("API returned 5", "Connection failed", "Server error")):
                     is_failover_eligible = True
 
             fallback_key = getattr(self._engine, "fallback_model_key", None)
             if not is_failover_eligible or not fallback_key:
-                if isinstance(primary_err, LMStudioError):
+                if isinstance(primary_err, InferenceError):
                     raise primary_err
-                raise LMStudioError(f"Connection failed ({p_cfg.get('base_url', '')}): {primary_err}")
+                raise InferenceError(f"Connection failed ({p_cfg.get('base_url', '')}): {primary_err}")
 
             # Fallback failover
             fallback_notify = (
@@ -940,7 +912,7 @@ class LLMClient:
 
             fb_p_name, fb_p_cfg, fb_m_name, fb_m_cfg = self._resolve_model_info(fallback_key)
             if not fb_p_cfg or not fb_m_cfg:
-                raise LMStudioError(
+                raise InferenceError(
                     f"Primary model '{m_key}' failed ({primary_err}), "
                     f"and fallback model '{fallback_key}' is not properly configured in providers."
                 )
@@ -949,21 +921,20 @@ class LLMClient:
                 fb_url, fb_payload, fb_headers, fb_model_id, fb_show_thinking = self._build_payload_and_headers(
                     messages, dispatcher, fb_p_cfg, fb_m_cfg, fallback_key
                 )
-                async with self.inference_lock(fb_url, is_background):
-                    return await self._execute_stream(
-                        fb_url,
-                        fb_payload,
-                        fb_headers,
-                        fb_model_id,
-                        fb_show_thinking,
-                        suppress_output=suppress_output,
-                        p_cfg=fb_p_cfg,
-                        m_key=fallback_key,
-                        m_name=fb_m_name,
-                    )
+                return await self._execute_stream(
+                    fb_url,
+                    fb_payload,
+                    fb_headers,
+                    fb_model_id,
+                    fb_show_thinking,
+                    suppress_output=suppress_output,
+                    p_cfg=fb_p_cfg,
+                    m_key=fallback_key,
+                    m_name=fb_m_name,
+                )
             except Exception as fb_err:
                 logger.error(f"Fallback model '{fallback_key}' also failed: {fb_err}")
-                raise LMStudioError(
+                raise InferenceError(
                     f"Primary model '{m_key}' failed ({primary_err}), "
                     f"and fallback model '{fallback_key}' also failed: {fb_err}"
                 )

@@ -19,16 +19,26 @@ class ToolDispatcher:
     registry and schema generator for tools.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, config: Optional[Any] = None) -> None:
         """Initialize ToolDispatcher with empty registries and config store."""
         self.tools_registry: Dict[str, ToolConfig] = {}
         self.command_aliases: Dict[str, str] = {}
-        self._config = get_store()
+        try:
+            self._config = config if config is not None else get_store()
+        except Exception:
+            self._config = None
 
     async def load_tools(self) -> None:
         """Dynamically discover, load, and register all tools from the tools directory."""
         await load_all_tools(self)
         logger.info(f"Registered {len(self.tools_registry)} tools.")
+
+    async def reload_tools(self) -> None:
+        """Clear and reload all tools dynamically from system_tools and tools directories."""
+        self.tools_registry.clear()
+        self.command_aliases.clear()
+        await load_all_tools(self)
+        logger.info(f"Reloaded {len(self.tools_registry)} tools.")
 
     async def register_tool(
         self,
@@ -38,6 +48,8 @@ class ToolDispatcher:
         parameters: Optional[Dict[str, Any]] = None,
         is_native: bool = False,
         tool_instance: Optional[Any] = None,
+        user_command: Optional[bool] = None,
+        allow_in_subagents: Optional[bool] = None,
         **default_settings: Any,
     ) -> None:
         """Register a tool in the registry.
@@ -49,10 +61,24 @@ class ToolDispatcher:
             parameters: JSON schema parameters dictionary for function calling.
             is_native: Whether the tool is a native CecioClaw tool.
             tool_instance: Optional reference to the underlying BaseTool instance.
+            user_command: Whether this tool should be exposed as a user slash command.
+            allow_in_subagents: Whether subagents (depth >= 1) may invoke this tool.
             **default_settings: Arbitrary default configuration settings for the tool.
         """
         if name in self.tools_registry:
             logger.warning(f"Overwriting tool '{name}'")
+
+        eff_user_cmd = user_command
+        if eff_user_cmd is None and tool_instance is not None:
+            eff_user_cmd = getattr(tool_instance, "user_command", True)
+        if eff_user_cmd is None:
+            eff_user_cmd = True
+
+        eff_sub = allow_in_subagents
+        if eff_sub is None and tool_instance is not None:
+            eff_sub = getattr(tool_instance, "allow_in_subagents", True)
+        if eff_sub is None:
+            eff_sub = True
             
         config = ToolConfig(
             name=name,
@@ -61,6 +87,8 @@ class ToolDispatcher:
             parameters=parameters,
             is_native=is_native,
             tool_instance=tool_instance,
+            user_command=eff_user_cmd,
+            allow_in_subagents=eff_sub,
             default_settings=default_settings
         )
         
@@ -92,7 +120,7 @@ class ToolDispatcher:
         Returns:
             List of OpenAI-compatible function schema dictionaries.
         """
-        agent_tools = self._config.get_dict(f"agents.{agent_name}.tools")
+        agent_tools = self._config.get_dict(f"agents.{agent_name}.tools") if self._config else {}
         if not agent_tools:
             return []
             
@@ -102,9 +130,12 @@ class ToolDispatcher:
             if not t_config:
                 continue
 
-            # Anti-recursion guard: subagents (depth >= 1 or sub_ prefix) cannot delegate
-            if (depth >= 1 or agent_name.startswith("sub_")) and t_config.name in ("delega", "delega_task"):
-                continue
+            # Anti-recursion guard: subagents (depth >= 1 or sub_ prefix) skip tools disallowed in subagents
+            if depth >= 1 or agent_name.startswith("sub_"):
+                if not getattr(t_config, "allow_in_subagents", True) or not getattr(
+                    t_config.tool_instance, "allow_in_subagents", True
+                ):
+                    continue
 
             # System tools and restricted tools are never exposed to LLM function calling
             if (

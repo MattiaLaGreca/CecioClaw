@@ -11,9 +11,12 @@ temp_fin_ws/
 # 2. File di Configurazione Personali & Segreti
 # ==============================================================================
 /config.yaml
+*.bak.yaml
 /heartbeat.yaml
 /routines.yaml
 /timers.json
+state/*
+!state/.gitkeep
 .env
 .env.*
 .backups/
@@ -29,9 +32,8 @@ main_workspace/*
 !main_workspace/_context/**
 
 # ==============================================================================
-# 4. Log e Sessioni di Runtime
+# 4. Log, Stato e Sessioni di Runtime
 # ==============================================================================
-deploy/*
 logs/*
 !logs/.gitkeep
 sessions/*
@@ -42,6 +44,7 @@ sessions/*
 # ==============================================================================
 .vscode/
 .idea/
+.gemini/
 
 # ==============================================================================
 # 6. Tools di Dominio ed Estensioni (Progetti Git Separati)

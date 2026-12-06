@@ -16,6 +16,7 @@ class ToolExecutionContext:
     sandbox_id: Optional[str] = None
     workspace_dir: Optional[Path] = None
     agent_id: Optional[str] = None
+    client_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Normalize workspace_dir to a resolved Path object if provided."""

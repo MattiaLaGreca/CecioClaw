@@ -20,14 +20,14 @@ from typing import Optional, Union, List, Set, Tuple
 
 from core.common import Paths
 from core.common.exceptions import SecurityAccessDeniedError
-from core.common.async_io import _sync_read_text, _sync_atomic_write_text
-from core.common.path_resolver import (
+from core.common.file_io import sync_read_text, sync_atomic_write_text
+from core.security.security_guard import (
     ROOT,
     DEFAULT_FORBIDDEN_PATTERNS,
     SecurityGuard,
+    PathGuard,
     SecurityEscalationRequired,
     _is_subpath,
-    _get_configured_forbidden_paths,
     _get_agent_allowed_dirs,
 )
 
@@ -203,6 +203,33 @@ class SecurityService:
                 )
 
         raw_str = str(path).strip()
+        if raw_str.startswith(("\\\\", "//")):
+            return PathAuthResult(
+                is_authorized=False,
+                resolved_path=None,
+                escalation_eligible=False,
+                error_type="OutsideRoot",
+                error_message=f"Accesso negato: percorsi UNC non consentiti: '{path}'.",
+            )
+
+        # Determina lookup_agent e flag system_access (R3)
+        lookup_agent = agent_name
+        if agent_name and str(agent_name).startswith("sub_"):
+            parts = str(agent_name).split("_")
+            if len(parts) >= 3:
+                lookup_agent = "_".join(parts[1:-1])
+            elif len(parts) == 2:
+                lookup_agent = parts[1]
+
+        system_access = False
+        try:
+            from core.config import get_store
+            store = get_store()
+            agent_cfg = store.get_default(f"agents.{lookup_agent}", default=None)
+            if isinstance(agent_cfg, dict):
+                system_access = bool(agent_cfg.get("system_access", False))
+        except Exception:
+            pass
 
         # 1. Se path è vuoto o . / ./, risolve nella prima directory consentita per l'agente
         if not raw_str or raw_str in (".", "./", ".\\"):
@@ -214,17 +241,41 @@ class SecurityService:
             if raw_path.is_absolute():
                 resolved = raw_path.resolve()
             else:
-                # 5. Gestione percorsi relativi: se il percorso non inizia con un top-level dir
-                # né è assoluto, prova a risolverlo rispetto a working_dir dell'agente prima
-                # di dichiararlo fuori sandbox.
-                parts = raw_path.parts
+                try:
+                    norm_path = PathGuard.normalize_agent_path(raw_str)
+                except SecurityAccessDeniedError as e:
+                    return PathAuthResult(
+                        is_authorized=False,
+                        resolved_path=None,
+                        escalation_eligible=False,
+                        error_type="OutsideRoot",
+                        error_message=str(e),
+                    )
+
+                parts = norm_path.parts
                 starts_with_top_level = bool(parts and parts[0].lower() in TOP_LEVEL_DIRS)
                 if starts_with_top_level:
-                    resolved = (Paths.root / raw_path).resolve()
+                    resolved = (Paths.root / norm_path).resolve()
                 else:
                     allowed = _get_agent_allowed_dirs(agent_name) if agent_name else []
                     agent_working_dir = allowed[0] if allowed else Paths.root
-                    resolved = (agent_working_dir / raw_path).resolve()
+                    ws_candidate = (Paths.workspace / norm_path).resolve()
+                    awd_candidate = (agent_working_dir / norm_path).resolve()
+
+                    if any(_is_subpath(ws_candidate, d) for d in allowed):
+                        resolved = ws_candidate
+                    elif awd_candidate.exists():
+                        resolved = awd_candidate
+                    elif ws_candidate.exists():
+                        resolved = ws_candidate
+                    elif len(norm_path.parts) > 1 and (Paths.workspace / norm_path.parts[0]).is_dir():
+                        resolved = ws_candidate
+                    elif any(_is_subpath(awd_candidate, d) for d in allowed):
+                        resolved = awd_candidate
+                    elif agent_working_dir != Paths.root and not (agent_working_dir == Paths.workspace):
+                        resolved = awd_candidate
+                    else:
+                        resolved = ws_candidate
 
         root_resolved = Paths.root.resolve()
 
@@ -282,6 +333,30 @@ class SecurityService:
             resolved, root_resolved, is_read_op=(op in ("read", "list"))
         )
         if is_forbidden:
+            # R3: Se l'agente ha system_access: true, l'accesso a segreti (.env*)
+            # richiede Gate / conferma esplicita, invece di essere respinto a priori.
+            is_env_secret = (
+                resolved.name.startswith(".env")
+                or (pattern_matched and ".env" in str(pattern_matched))
+            )
+            if system_access and is_env_secret:
+                if allow_escalation:
+                    return PathAuthResult(
+                        is_authorized=True,
+                        resolved_path=resolved,
+                        escalation_eligible=False,
+                        error_message=None,
+                        error_type=None,
+                    )
+                else:
+                    return PathAuthResult(
+                        is_authorized=False,
+                        resolved_path=resolved,
+                        escalation_eligible=True,
+                        error_type="GateRequired",
+                        error_message=f"Accesso al file segreto '{path}' riservato a system_access: richiede approvazione Gate esplicita.",
+                    )
+
             return PathAuthResult(
                 is_authorized=False,
                 resolved_path=resolved,
@@ -300,7 +375,17 @@ class SecurityService:
                 error_type=None,
             )
 
-        # 4. Se allow_escalation=False: verifica se risiede nella sandbox dell'agente (_get_agent_allowed_dirs(agent_name))
+        # R3: Se l'agente ha system_access: true, può accedere direttamente ai file di codice del repository
+        if system_access and _is_subpath(resolved, root_resolved):
+            return PathAuthResult(
+                is_authorized=True,
+                resolved_path=resolved,
+                escalation_eligible=False,
+                error_message=None,
+                error_type=None,
+            )
+
+        # 4. Se allow_escalation=False: verifica se risiede nel perimetro dell'agente (_get_agent_allowed_dirs(agent_name))
         allowed_dirs = _get_agent_allowed_dirs(agent_name) if agent_name else []
         in_sandbox = any(_is_subpath(resolved, d) for d in allowed_dirs)
 
@@ -316,7 +401,7 @@ class SecurityService:
         # Check scoped context files (read-only authorization for specific files outside regular sandbox)
         if op in ("read", "list"):
             scoped_files = cls.get_scoped_files(agent_name)
-            root_candidate = (Paths.root / raw_path).resolve()
+            root_candidate = (Paths.root / (PathGuard.normalize_agent_path(raw_str) if raw_str else "")).resolve() if raw_str else None
             if any(resolved == sf or resolved.resolve() == sf.resolve() for sf in scoped_files):
                 return PathAuthResult(
                     is_authorized=True,
@@ -325,7 +410,7 @@ class SecurityService:
                     error_message=None,
                     error_type=None,
                 )
-            if any(root_candidate == sf or root_candidate.resolve() == sf.resolve() for sf in scoped_files):
+            if root_candidate and any(root_candidate == sf or root_candidate.resolve() == sf.resolve() for sf in scoped_files):
                 return PathAuthResult(
                     is_authorized=True,
                     resolved_path=root_candidate,
@@ -334,7 +419,7 @@ class SecurityService:
                     error_type=None,
                 )
 
-        # Fuori sandbox ma dentro Paths.root e non viola pattern vietati -> escalation eligible!
+        # Fuori perimetro ma dentro Paths.root e non viola pattern vietati -> escalation eligible!
         return PathAuthResult(
             is_authorized=False,
             resolved_path=resolved,
@@ -351,7 +436,7 @@ class SecurityService:
         is_read_op: bool = False,
     ) -> Tuple[bool, Optional[str]]:
         """Verifica se il percorso viola uno dei pattern vietati."""
-        all_patterns = list(DEFAULT_FORBIDDEN_PATTERNS) + _get_configured_forbidden_paths()
+        all_patterns = list(DEFAULT_FORBIDDEN_PATTERNS)
 
         for pattern in all_patterns:
             pat = pattern.strip()
@@ -441,8 +526,8 @@ class SecurityService:
                 backup_file = backup_dir / f"{timestamp}_{uuid.uuid4().hex[:6]}_{slug}_{target.name}"
 
             # Copia atomica del contenuto esistente
-            content = _sync_read_text(target)
-            _sync_atomic_write_text(backup_file, content)
+            content = sync_read_text(target)
+            sync_atomic_write_text(backup_file, content)
 
             # Politica di retention FIFO
             cls._apply_fifo_retention(backup_dir, max_backups)

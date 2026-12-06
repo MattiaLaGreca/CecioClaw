@@ -91,15 +91,46 @@ def validate_config(config_path: str | Path, template_path: Optional[str | Path]
                     f"Il campo 'global.default_model' deve essere nel formato 'provider/modello' (trovato: '{default_model}')."
                 )
 
-        # global.forbidden_paths (opzionale)
-        if "forbidden_paths" in global_cfg:
-            forbidden_paths = global_cfg.get("forbidden_paths")
-            if not isinstance(forbidden_paths, list):
-                errors.append("Il campo 'global.forbidden_paths' deve essere una lista di percorsi.")
+        # global.gate_timeout_seconds (opzionale)
+        if "gate_timeout_seconds" in global_cfg:
+            gts = global_cfg.get("gate_timeout_seconds")
+            if isinstance(gts, bool) or not isinstance(gts, (int, float)) or gts <= 0:
+                errors.append(f"Il campo 'global.gate_timeout_seconds' deve essere un numero positivo (trovato: {gts}).")
+
+        # global.compaction (opzionale)
+        if "compaction" in global_cfg:
+            comp_cfg = global_cfg.get("compaction")
+            if not isinstance(comp_cfg, dict):
+                errors.append("Il campo 'global.compaction' deve essere un dizionario.")
             else:
-                for item in forbidden_paths:
-                    if not isinstance(item, str):
-                        errors.append(f"Ogni elemento in 'global.forbidden_paths' deve essere una stringa (trovato: {type(item).__name__}).")
+                tr_val = None
+                tgt_val = None
+                if "trigger_ratio" in comp_cfg:
+                    tr = comp_cfg.get("trigger_ratio")
+                    if isinstance(tr, bool) or not isinstance(tr, (int, float)) or not (0.0 < tr <= 1.0):
+                        errors.append(f"Il campo 'global.compaction.trigger_ratio' deve essere compreso tra 0 e 1 (trovato: {tr}).")
+                    else:
+                        tr_val = float(tr)
+                if "target_ratio" in comp_cfg:
+                    tgt = comp_cfg.get("target_ratio")
+                    if isinstance(tgt, bool) or not isinstance(tgt, (int, float)) or not (0.0 < tgt <= 1.0):
+                        errors.append(f"Il campo 'global.compaction.target_ratio' deve essere compreso tra 0 e 1 (trovato: {tgt}).")
+                    else:
+                        tgt_val = float(tgt)
+                effective_tr = tr_val if tr_val is not None else 0.85
+                effective_tgt = tgt_val if tgt_val is not None else 0.60
+                if (tr_val is not None or tgt_val is not None) and effective_tgt >= effective_tr:
+                    errors.append(
+                        f"Il campo 'global.compaction.target_ratio' ({effective_tgt}) deve essere inferiore a 'trigger_ratio' ({effective_tr})."
+                    )
+                if "cut_thinking" in comp_cfg:
+                    ct = comp_cfg.get("cut_thinking")
+                    if not isinstance(ct, bool):
+                        errors.append(f"Il campo 'global.compaction.cut_thinking' deve essere un booleano (trovato: {ct}).")
+                if "max_tool_output_chars" in comp_cfg:
+                    mtc = comp_cfg.get("max_tool_output_chars")
+                    if isinstance(mtc, bool) or not isinstance(mtc, int) or mtc < 0:
+                        errors.append(f"Il campo 'global.compaction.max_tool_output_chars' deve essere un intero >= 0 (trovato: {mtc}).")
 
     # 2. Sezione 'providers'
     providers_cfg = data.get("providers")
@@ -140,6 +171,31 @@ def validate_config(config_path: str | Path, template_path: Optional[str | Path]
         agents_dict = {}
     else:
         agents_dict = agents_cfg
+        for agent_name, agent_data in agents_dict.items():
+            if not isinstance(agent_data, dict):
+                continue
+
+            # system_access (opzionale, bool)
+            if "system_access" in agent_data:
+                sa = agent_data.get("system_access")
+                if not isinstance(sa, bool):
+                    errors.append(
+                        f"Il campo 'system_access' dell'agente '{agent_name}' deve essere un booleano (trovato: {sa})."
+                    )
+
+            # allowed_dirs (opzionale, list of str)
+            if "allowed_dirs" in agent_data:
+                ad = agent_data.get("allowed_dirs")
+                if not isinstance(ad, list):
+                    errors.append(
+                        f"Il campo 'allowed_dirs' dell'agente '{agent_name}' deve essere una lista di percorsi."
+                    )
+                else:
+                    for item in ad:
+                        if not isinstance(item, str):
+                            errors.append(
+                                f"Ogni elemento in 'allowed_dirs' dell'agente '{agent_name}' deve essere una stringa (trovato: {type(item).__name__})."
+                            )
 
     # 3b. Sezione 'subagents' (opzionale)
     if "subagents" in data:
@@ -161,6 +217,38 @@ def validate_config(config_path: str | Path, template_path: Optional[str | Path]
                         errors.append("Il campo 'subagents.max_depth' deve essere un intero >= 1.")
                 except (ValueError, TypeError):
                     errors.append("Il campo 'subagents.max_depth' deve essere un intero.")
+
+    # 3c. Sezione 'debug_channel' (opzionale)
+    if "debug_channel" in data:
+        dc_cfg = data.get("debug_channel")
+        if not isinstance(dc_cfg, dict):
+            errors.append("La sezione 'debug_channel' deve essere un dizionario.")
+        else:
+            if "enabled" in dc_cfg and not isinstance(dc_cfg.get("enabled"), bool):
+                errors.append("Il campo 'debug_channel.enabled' deve essere un booleano.")
+            if "target" in dc_cfg:
+                target_raw = dc_cfg.get("target")
+                if not isinstance(target_raw, str) or target_raw.lower().strip() not in ("terminal", "cli", "telegram", "file"):
+                    errors.append(f"Il campo 'debug_channel.target' deve essere uno tra 'terminal', 'cli', 'telegram', 'file' (trovato: {target_raw!r}).")
+            if "chat_id" in dc_cfg and dc_cfg["chat_id"] is not None:
+                cid = dc_cfg.get("chat_id")
+                if isinstance(cid, bool) or not isinstance(cid, (str, int)):
+                    errors.append(f"Il campo 'debug_channel.chat_id' deve essere una stringa o un intero (trovato: {cid!r}).")
+            if "file_path" in dc_cfg:
+                fp = dc_cfg.get("file_path")
+                if fp is None or isinstance(fp, bool) or not isinstance(fp, str) or not fp.strip():
+                    errors.append(f"Il campo 'debug_channel.file_path' deve essere una stringa non vuota (trovato: {fp!r}).")
+
+    # 3d. Sezione 'memory' (opzionale)
+    if "memory" in data:
+        mem_cfg = data.get("memory")
+        if not isinstance(mem_cfg, dict):
+            errors.append("La sezione 'memory' deve essere un dizionario.")
+        else:
+            if "rolling_buffer_size" in mem_cfg:
+                rbs = mem_cfg.get("rolling_buffer_size")
+                if isinstance(rbs, bool) or not isinstance(rbs, int) or rbs < 0:
+                    errors.append(f"Il campo 'memory.rolling_buffer_size' deve essere un intero >= 0 (trovato: {rbs}).")
 
     # 4. Coerenza relazionale
     # A. default_agent deve esistere in agents

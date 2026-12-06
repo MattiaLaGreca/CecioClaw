@@ -24,7 +24,7 @@ routines:
     #   - "ibrido": pre-fetch dei dati tramite tool ed iniezione nel prompt dell'agente per sintesi.
     tipo: "tool"
     # 'tool': nome canonico o alias del tool da invocare (obbligatorio per "tool" e "ibrido").
-    tool: "read_file"
+    tool: "leggi_file"
     # 'tool_args': argomenti per il tool (stringa, mappa chiave-valore o lista di parametri).
     tool_args:
       path: "main_workspace/_context/minimal/blackboard.md"

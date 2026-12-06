@@ -276,7 +276,7 @@ class ProjectScanner:
             "workspace": [],
         }
 
-        # 1. Guide & Readme
+        # 1. Guide, Gateway & Documentazione Modulare
         if (self.root / "README.md").exists():
             tree["guides"].append({
                 "title": "Panoramica Progetto (README)",
@@ -285,60 +285,40 @@ class ProjectScanner:
                 "type": "markdown",
             })
 
-        conceptual_dir = self.root / "docs" / "conceptual_twin"
-        if conceptual_dir.exists():
-            for p in sorted(conceptual_dir.rglob("*.md")):
-                tree["guides"].append({
-                    "title": f"Concetti: {p.stem}",
-                    "path": p.relative_to(self.root).as_posix(),
-                    "badge": "Concetto",
-                    "type": "markdown",
-                })
+        if (self.root / "ARCHITECTURE.md").exists():
+            tree["guides"].append({
+                "title": "Gateway Architettura (ARCHITECTURE)",
+                "path": "ARCHITECTURE.md",
+                "badge": "Gateway",
+                "type": "markdown",
+            })
 
-        lmstudio_dir = self.root / "docs" / "lmstudio"
-        if lmstudio_dir.exists():
-            for p in sorted(lmstudio_dir.rglob("*.md")):
-                tree["guides"].append({
-                    "title": f"LM Studio: {p.stem}",
-                    "path": p.relative_to(self.root).as_posix(),
-                    "badge": "Setup",
-                    "type": "markdown",
-                })
+        if (self.root / "AGENTS.md").exists():
+            tree["guides"].append({
+                "title": "Guida Agenti (AGENTS)",
+                "path": "AGENTS.md",
+                "badge": "Agenti",
+                "type": "markdown",
+            })
 
-        # 2. Piani e Milestone
-        plans_dir = self.root / "docs" / "plans"
-        if plans_dir.exists():
-            # Master plan
-            master_plan = plans_dir / "master_plan.md"
-            if master_plan.exists():
-                tree["plans"].append({
-                    "title": "Master Plan Architetturale",
-                    "path": master_plan.relative_to(self.root).as_posix(),
-                    "badge": "Master",
-                    "type": "markdown",
-                })
-
-            # Milestones directories
-            for milestone_folder in sorted(plans_dir.iterdir()):
-                if milestone_folder.is_dir() and milestone_folder.name.startswith("milestone_"):
-                    m_name = milestone_folder.name.replace("_", " ").title()
-                    m_items = []
-                    for doc_file in sorted(milestone_folder.glob("*.md")):
-                        is_walkthrough = doc_file.name.startswith("walkthrough_")
-                        clean_title = doc_file.stem
-                        if is_walkthrough:
-                            clean_title = "Walkthrough: " + clean_title.replace("walkthrough_", "")
-                        m_items.append({
-                            "title": clean_title,
-                            "path": doc_file.relative_to(self.root).as_posix(),
-                            "badge": "Walkthrough" if is_walkthrough else "Spec",
-                            "type": "markdown",
-                        })
-                    if m_items:
-                        tree["plans"].append({
-                            "group": m_name,
-                            "items": m_items,
-                        })
+        docs_dir = self.root / "docs"
+        if docs_dir.exists():
+            for p in sorted(docs_dir.glob("*.md")):
+                if p.name == "roadmap.md":
+                    tree["plans"].append({
+                        "title": "Roadmap & Backlog Futuro",
+                        "path": p.relative_to(self.root).as_posix(),
+                        "badge": "Roadmap",
+                        "type": "markdown",
+                    })
+                else:
+                    clean_title = p.stem.replace("_", " ").title()
+                    tree["guides"].append({
+                        "title": clean_title,
+                        "path": p.relative_to(self.root).as_posix(),
+                        "badge": "Modulo",
+                        "type": "markdown",
+                    })
 
         # 3. Agenti
         agents_dir = self.root / "agents"

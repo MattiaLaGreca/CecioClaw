@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.common.path_resolver import ROOT, Paths
+from core.common.exceptions import SecurityAccessDeniedError, ValidationError
+from core.common.paths import ROOT, Paths
 from core.security.context import ToolExecutionContext
 
 logger = logging.getLogger("cecioclaw.sandbox.manager")
@@ -74,25 +75,35 @@ class SandboxInstance:
             agent_id=cloned_agent_id,
         )
 
+    def copy_on_demand(
+        self,
+        relative_path: Union[str, Path],
+        source_base: Optional[Path] = None,
+    ) -> Optional[Path]:
+        """Convenience method to clone a production file into this sandbox workspace."""
+        manager = SandboxManager(sandboxes_dir=self.root_dir.parent)
+        return manager.copy_on_demand(relative_path, self.workspace_dir, source_base=source_base)
+
 
 class SandboxManager:
     """Manages lifecycle, agent cloning, and boundary isolation for virtual sandboxes."""
 
     def __init__(self, sandboxes_dir: Optional[Path] = None) -> None:
-        self.sandboxes_dir = (sandboxes_dir or (ROOT / "sandboxes")).resolve()
+        self.sandboxes_dir = (sandboxes_dir or Paths.sandboxes).resolve()
         self.sandboxes_dir.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
     def validate_sandbox_id(sandbox_id: str) -> None:
         """Validate sandbox ID to prevent path traversal or malformed identifiers."""
         if not sandbox_id or not isinstance(sandbox_id, str):
-            raise ValueError("Sandbox ID must be a non-empty string.")
-        if not SANDBOX_ID_PATTERN.match(sandbox_id):
-            raise ValueError(
-                f"Invalid sandbox ID '{sandbox_id}'. Must start with 'sb_' and contain only alphanumeric, dash, or underscore characters."
-            )
+            raise ValidationError("Sandbox ID must be a non-empty string.", field="sandbox_id")
         if ".." in sandbox_id or "/" in sandbox_id or "\\" in sandbox_id:
-            raise ValueError("Sandbox ID cannot contain path traversal or separator characters.")
+            raise SecurityAccessDeniedError("Sandbox ID cannot contain path traversal or separator characters.")
+        if not SANDBOX_ID_PATTERN.match(sandbox_id):
+            raise ValidationError(
+                f"Invalid sandbox ID '{sandbox_id}'. Must start with 'sb_' and contain only alphanumeric, dash, or underscore characters.",
+                field="sandbox_id",
+            )
 
     def clone_agent_profile(
         self,
@@ -116,7 +127,7 @@ class SandboxManager:
         )
         source_agent_dir = ROOT / "agents" / source_agent
         if not agent_in_config and not source_agent_dir.exists():
-            raise KeyError(f"Agent '{source_agent}' does not exist")
+            raise ValidationError(f"Agent '{source_agent}' does not exist", field="source_agent")
 
         agent_cfg = store.get(f"agents.{source_agent}") if agent_in_config else {}
         cfg = copy.deepcopy(agent_cfg) if isinstance(agent_cfg, dict) else {}
@@ -173,7 +184,7 @@ class SandboxManager:
     def create_sandbox(
         self,
         sandbox_id: Optional[str] = None,
-        source_agent: str = "RiccBot",
+        source_agent: Optional[str] = None,
         seed_template: Optional[str] = None,
         seed_files: Optional[Dict[str, str]] = None,
         custom_system_prompt: Optional[str] = None,
@@ -181,6 +192,14 @@ class SandboxManager:
         custom_tools: Optional[List[str]] = None,
     ) -> SandboxInstance:
         """Create and initialize a virtual sandbox directory structure."""
+        if not source_agent or source_agent == "default":
+            try:
+                from core.config import get_store
+                store = get_store()
+                eff_agent = store.get_default("global.default_agent", "default") if store else "default"
+                source_agent = eff_agent or "default"
+            except Exception:
+                source_agent = "default"
         if sandbox_id is None:
             sandbox_id = f"sb_{uuid.uuid4().hex[:8]}"
 
@@ -229,14 +248,8 @@ class SandboxManager:
         )
         meta_path.write_text(json.dumps(meta.to_dict(), indent=2), encoding="utf-8")
 
-        # Seed workspace (minimal or empty)
-        if seed_template == "finanza":
-            fixture_csv = workspace_dir / "transactions.csv"
-            fixture_csv.write_text(
-                "id,date,amount,desc\n1,2026-11-01,150.0,Server\n2,2026-11-02,300.0,GPU\n",
-                encoding="utf-8",
-            )
-        elif seed_files:
+        # Seed workspace (starts completely empty by default for Lotto 2 Copy-on-Demand)
+        if seed_files:
             for fname, content in seed_files.items():
                 target_f = workspace_dir / fname
                 target_f.parent.mkdir(parents=True, exist_ok=True)
@@ -313,3 +326,64 @@ class SandboxManager:
             return False
         shutil.rmtree(root_dir)
         return True
+
+    def copy_on_demand(
+        self,
+        relative_path: Union[str, Path],
+        workspace_dir: Path,
+        source_base: Optional[Path] = None,
+    ) -> Optional[Path]:
+        """Clone an existing production file on-the-fly into the sandbox workspace via shutil.copy2.
+
+        Args:
+            relative_path: Relative path to the target file.
+            workspace_dir: Destination sandbox workspace directory.
+            source_base: Production base directory (default: Paths.workspace).
+
+        Returns:
+            The cloned Path inside workspace_dir, or None if source file does not exist in production.
+        """
+        if source_base is None:
+            source_base = Paths.workspace.resolve()
+        else:
+            source_base = Path(source_base).resolve()
+
+        ws_resolved = Path(workspace_dir).resolve()
+
+        rel_str = str(relative_path).strip().replace("\\", "/").strip("\"'")
+        if rel_str.startswith("/"):
+            rel_str = rel_str.lstrip("/")
+        if rel_str.lower().startswith("main_workspace/"):
+            rel_str = rel_str[len("main_workspace/"):]
+
+        raw = Path(rel_str)
+        from core.security.security_guard import _is_subpath
+        from core.common.exceptions import SecurityAccessDeniedError
+
+        if raw.is_absolute() or raw.drive:
+            if _is_subpath(raw.resolve(), source_base):
+                rel = raw.resolve().relative_to(source_base)
+                dst_file = (ws_resolved / rel).resolve()
+            elif _is_subpath(raw.resolve(), ws_resolved):
+                dst_file = raw.resolve()
+            else:
+                dst_file = raw.resolve()
+        else:
+            dst_file = (ws_resolved / raw).resolve()
+
+        if not _is_subpath(dst_file, ws_resolved):
+            raise SecurityAccessDeniedError(f"Access denied: {dst_file} is outside sandbox workspace {ws_resolved}")
+
+        if dst_file.exists():
+            return dst_file
+
+        rel_within_ws = dst_file.relative_to(ws_resolved)
+        src_file = (source_base / rel_within_ws).resolve()
+
+        if src_file.exists() and src_file.is_file():
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dst_file)
+            logger.info("Sandbox copy-on-demand: cloned '%s' -> '%s'", src_file, dst_file)
+            return dst_file
+
+        return None

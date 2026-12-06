@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, time as dtime, timedelta
-import html
+from enum import Enum
 import json
 import logging
 import os
@@ -14,7 +14,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Union
 import uuid
 import yaml
 
-from core.common import Paths, TaskTracker
+from core.common import Paths, TaskTracker, ValidationError
+from core.common.file_io import sync_atomic_write_json
+from core.dispatcher.base_tool import ToolResult
 
 logger = logging.getLogger("cecioclaw.scheduler")
 
@@ -35,7 +37,7 @@ ROUTINES_YAML_HEADER = """# ═════════════════�
 #   - tool:                Nome del tool da eseguire (per tipo 'tool' o 'ibrido', es. read_file, finanza)
 #   - tool_args:           Argomenti per il tool (dizionario o stringa)
 #   - prompt:              Prompt testuale inviato all'agente (per tipo 'agentico' o 'ibrido')
-#   - agente:              Agente assegnatario del task (es. BradiBot, RiccBot, TalpaBot)
+#   - agente:              Agente assegnatario del task (es. default)
 #   - canale:              Canale di notifica output: "cli", "telegram", o "auto" (ultimo canale attivo)
 #   - ask_before_execute:  Se true, invia una richiesta di conferma interattiva prima di eseguire
 #   - misfire_policy:      Comportamento se l'orario di esecuzione è stato superato durante il downtime:
@@ -66,7 +68,7 @@ HEARTBEAT_YAML_HEADER = """# ═════════════════
 #   - default_channel:     Canale predefinito di emissione ("telegram", "cli", o "auto")
 #
 # GUIDA AI PARAMETRI PER AGENTE (agents):
-#   - agente:              Nome dell'agente risvegliato (es. BradiBot, RiccBot, TalpaBot)
+#   - agente:              Nome dell'agente risvegliato (es. default)
 #   - enabled:             Abilita o esclude questo agente specifico dal ciclo di heartbeat
 #   - checklist:           Istruzioni e prompt operativo per guidare l'ispezione autonoma
 #   - forced_tools:        Elenco di tool deterministici da eseguire prima della valutazione (opzionale)
@@ -129,7 +131,7 @@ def compute_next_cron(cron_expr: str, base_dt: Optional[datetime] = None) -> dat
 
     parts = cron_expr.strip().split()
     if len(parts) != 5:
-        raise ValueError(f"Espressione cron non valida (attesi 5 campi): '{cron_expr}'")
+        raise ValidationError(f"Espressione cron non valida (attesi 5 campi): '{cron_expr}'", field="cron")
 
     m_allowed = parse_cron_field(parts[0], 0, 59)
     h_allowed = parse_cron_field(parts[1], 0, 23)
@@ -183,7 +185,7 @@ def compute_next_cron(cron_expr: str, base_dt: Optional[datetime] = None) -> dat
         current += timedelta(minutes=1)
         steps += 1
 
-    raise ValueError(f"Impossibile calcolare una data futura per cron: '{cron_expr}'")
+    raise ValidationError(f"Impossibile calcolare una data futura per cron: '{cron_expr}'", field="cron")
 
 
 def compute_next_run(quando: str, ripeti: bool = False, base_dt: Optional[datetime] = None) -> datetime:
@@ -274,8 +276,26 @@ def compute_next_heartbeat(
 
 
 # =============================================================================
-# Data Models: TimerEntry, RoutineEntry & HeartbeatConfig
+# Temporal Events & Data Models: SchedulerEvent, TimerEntry, RoutineEntry
 # =============================================================================
+
+class SchedulerEventType(str, Enum):
+    TIMER_TRIGGERED = "timer_triggered"
+    ROUTINE_APPROVAL_REQUEST = "routine_approval_request"
+    ROUTINE_COMPLETED = "routine_completed"
+    ROUTINE_FAILED = "routine_failed"
+    HEARTBEAT_TRIGGERED = "heartbeat_triggered"
+
+
+@dataclass
+class SchedulerEvent:
+    event_type: SchedulerEventType
+    agent: str = "default"
+    channel: str = "auto"
+    chat_id: Optional[str] = None
+    data: Dict[str, Any] = field(default_factory=dict)
+    timestamp: str = field(default_factory=lambda: datetime.now().astimezone().isoformat())
+
 
 @dataclass
 class TimerEntry:
@@ -311,17 +331,19 @@ class TimerEntry:
 
 @dataclass
 class RoutineEntry:
-    """Represents a scheduled unified routine (one-shot or periodic)."""
+    """Represents a scheduled unified routine (one-shot, periodic, or sequential pipeline)."""
 
     id: str
     nome: str
     quando: str
     ripeti: bool = False
-    tipo: str = "tool"  # "tool", "agentico", "ibrido"
+    tipo: str = "tool"  # "tool", "pipeline", "agentico", "ibrido"
     tool: Optional[str] = None
     tool_args: Optional[Any] = None
+    pipeline: Optional[List[Dict[str, Any]]] = None
+    tools: Optional[List[Any]] = None
     prompt: Optional[str] = None
-    agente: str = "BradiBot"
+    agente: str = "default"
     canale: str = "auto"
     ask_before_execute: bool = False
     misfire_policy: str = "run_once"  # "run_once", "skip", "run_all"
@@ -334,17 +356,27 @@ class RoutineEntry:
     def validate(self) -> None:
         """Validate presence and consistency of required configuration fields."""
         if not self.id or not str(self.id).strip():
-            raise ValueError("ID routine obbligatorio.")
+            raise ValidationError("ID routine obbligatorio.", field="id")
         if not self.nome or not str(self.nome).strip():
-            raise ValueError("Nome routine obbligatorio.")
+            raise ValidationError("Nome routine obbligatorio.", field="nome")
         if not self.quando or not str(self.quando).strip():
-            raise ValueError("Campo 'quando' obbligatorio.")
-        if self.tipo not in ("tool", "agentico", "ibrido"):
-            raise ValueError(f"Tipo routine non valido: '{self.tipo}'. Valori ammessi: tool, agentico, ibrido.")
+            raise ValidationError("Campo 'quando' obbligatorio.", field="quando")
+        if self.tipo not in ("tool", "pipeline", "agentico", "ibrido"):
+            raise ValidationError(f"Tipo routine non valido: '{self.tipo}'. Valori ammessi: tool, pipeline, agentico, ibrido.", field="tipo")
         if self.tipo in ("tool", "ibrido") and not self.tool:
-            raise ValueError(f"Per le routine di tipo '{self.tipo}', il campo 'tool' è obbligatorio.")
+            raise ValidationError(f"Per le routine di tipo '{self.tipo}', il campo 'tool' è obbligatorio.", field="tool")
+        if self.tipo == "pipeline":
+            steps = self.pipeline or self.tools
+            if not steps or not isinstance(steps, list):
+                raise ValidationError("Per le routine di tipo 'pipeline', il campo 'pipeline' o 'tools' deve essere una lista non vuota.", field="pipeline")
+            for idx, step in enumerate(steps, 1):
+                if not isinstance(step, dict):
+                    raise ValidationError(f"Passo {idx} della pipeline non valido: deve essere un dizionario.", field="pipeline")
+                tool_name = step.get("tool") or step.get("name")
+                if not tool_name or not isinstance(tool_name, str) or not tool_name.strip():
+                    raise ValidationError(f"Passo {idx} della pipeline non valido: campo 'tool' obbligatorio e non vuoto.", field="pipeline")
         if self.tipo in ("agentico", "ibrido") and not self.prompt:
-            raise ValueError(f"Per le routine di tipo '{self.tipo}', il campo 'prompt' è obbligatorio.")
+            raise ValidationError(f"Per le routine di tipo '{self.tipo}', il campo 'prompt' è obbligatorio.", field="prompt")
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert entry to dictionary for YAML serialization."""
@@ -353,16 +385,31 @@ class RoutineEntry:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "RoutineEntry":
         """Reconstruct and validate routine entry from dictionary."""
+        pipeline_data = data.get("pipeline") or data.get("tools")
+        tipo = str(data.get("tipo", "pipeline" if pipeline_data else "tool")).strip().lower()
+        raw_agente = data.get("agente")
+        if not raw_agente or str(raw_agente).strip() == "default":
+            try:
+                from core.config import get_store
+                store = get_store()
+                eff_agent = store.get_default("global.default_agent", "default") if store else "default"
+                resolved_agente = str(eff_agent or "default").strip()
+            except Exception:
+                resolved_agente = "default"
+        else:
+            resolved_agente = str(raw_agente).strip()
         entry = cls(
             id=str(data["id"]).strip(),
             nome=str(data.get("nome", data["id"])).strip(),
             quando=str(data["quando"]).strip(),
             ripeti=bool(data.get("ripeti", False)),
-            tipo=str(data.get("tipo", "tool")).strip().lower(),
+            tipo=tipo,
             tool=str(data["tool"]).strip() if data.get("tool") else None,
             tool_args=data.get("tool_args"),
+            pipeline=pipeline_data if isinstance(pipeline_data, list) else None,
+            tools=pipeline_data if isinstance(pipeline_data, list) else None,
             prompt=str(data["prompt"]).strip() if data.get("prompt") else None,
-            agente=str(data.get("agente", "BradiBot")).strip(),
+            agente=resolved_agente,
             canale=str(data.get("canale", "auto")).strip(),
             ask_before_execute=bool(data.get("ask_before_execute", False)),
             misfire_policy=str(data.get("misfire_policy", "run_once")).strip().lower(),
@@ -484,37 +531,32 @@ class BackgroundScheduler:
         self._memory_mgr = memory_mgr
 
         # Storage paths
-        if storage_path:
-            self.storage_path = Path(storage_path)
-        elif (Paths.sessions / "timers.json").exists():
-            self.storage_path = Paths.sessions / "timers.json"
-        elif (Paths.root / "timers.json").exists():
-            self.storage_path = Paths.root / "timers.json"
-        else:
-            self.storage_path = Paths.timers
+        self.storage_path = Path(storage_path) if storage_path else Paths.timers
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+        if storage_path is None:
+            self._migrate_legacy_timers_if_needed()
 
         if routines_path:
             self.routines_path = Path(routines_path)
-        elif (Paths.root / "routines.yaml").exists():
-            self.routines_path = Paths.root / "routines.yaml"
-        elif (Paths.root / "main_workspace" / "routines.yaml").exists():
-            self.routines_path = Paths.root / "main_workspace" / "routines.yaml"
+        elif Paths.routines.exists():
+            self.routines_path = Paths.routines
+        elif (Paths.workspace / "routines.yaml").exists():
+            self.routines_path = Paths.workspace / "routines.yaml"
         else:
-            self.routines_path = Paths.root / "routines.yaml"
+            self.routines_path = Paths.routines
         self.routines_path.parent.mkdir(parents=True, exist_ok=True)
 
         if heartbeat_path:
             self.heartbeat_path = Path(heartbeat_path)
-        elif (Paths.root / "heartbeat.yaml").exists():
-            self.heartbeat_path = Paths.root / "heartbeat.yaml"
-        elif (Paths.root / "main_workspace" / "heartbeat.yaml").exists():
-            self.heartbeat_path = Paths.root / "main_workspace" / "heartbeat.yaml"
+        elif Paths.heartbeat.exists():
+            self.heartbeat_path = Paths.heartbeat
+        elif (Paths.workspace / "heartbeat.yaml").exists():
+            self.heartbeat_path = Paths.workspace / "heartbeat.yaml"
         else:
-            self.heartbeat_path = Paths.root / "heartbeat.yaml"
+            self.heartbeat_path = Paths.heartbeat
         self.heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
 
-        self.heartbeat_state_path = Path(heartbeat_state_path or (Paths.sessions / "heartbeat" / "last_state.json"))
+        self.heartbeat_state_path = Path(heartbeat_state_path or Paths.heartbeat_state)
         self.heartbeat_state_path.parent.mkdir(parents=True, exist_ok=True)
 
         # In-memory states
@@ -528,6 +570,7 @@ class BackgroundScheduler:
         self._tick_task: Optional[asyncio.Task] = None
         self._task_tracker = TaskTracker()
         self._active_session_recorder: Optional[Callable[[Dict[str, Any]], Any]] = None
+        self._event_listeners: List[Callable[[SchedulerEvent], Any]] = []
 
         # Load persisted states and configs
         self._load_timers()
@@ -561,6 +604,41 @@ class BackgroundScheduler:
     def set_active_session_recorder(self, recorder: Callable[[Dict[str, Any]], Any]) -> None:
         """Set hook for recording compact causal traces into active sessions."""
         self._active_session_recorder = recorder
+
+    def add_event_listener(self, listener: Callable[[SchedulerEvent], Any]) -> None:
+        """Register a callback for scheduler temporal events."""
+        if listener not in self._event_listeners:
+            self._event_listeners.append(listener)
+
+    def remove_event_listener(self, listener: Callable[[SchedulerEvent], Any]) -> None:
+        """Unregister a callback."""
+        if listener in self._event_listeners:
+            self._event_listeners.remove(listener)
+
+    async def emit_event(self, event: SchedulerEvent) -> None:
+        """Dispatch event asynchronously to all registered listeners."""
+        for listener in list(self._event_listeners):
+            try:
+                res = listener(event)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception as e:
+                logger.error("Error in scheduler event listener: %s", e)
+
+    def _has_channel_listener(self, channel_name: Optional[str]) -> bool:
+        """Check if any registered event listener specifically handles proactive message delivery for the channel."""
+        ch = str(channel_name or "auto").strip().lower()
+        for listener in self._event_listeners:
+            target = getattr(listener, "__self__", None)
+            if target is not None:
+                target_name = str(getattr(target, "name", "")).strip().lower()
+                if not target_name:
+                    continue
+                if ch in ("auto", "all"):
+                    return True
+                if target_name == ch:
+                    return True
+        return False
 
     # -------------------------------------------------------------------------
     # Flexible Time Parser
@@ -651,11 +729,83 @@ class BackgroundScheduler:
 
             return target_dt
 
-        raise ValueError(f"Formato orario non riconosciuto: '{time_str}'")
+        raise ValidationError(f"Formato orario non riconosciuto: '{time_str}'", field="quando")
 
     # -------------------------------------------------------------------------
     # Persistence: Timers, Routines & Heartbeat
     # -------------------------------------------------------------------------
+
+    def _migrate_legacy_timers_if_needed(self) -> None:
+        """Migrate legacy timers.json (root or sessions/) into state/timers.json and remove duplicates."""
+        for legacy_path in (Paths.root / "timers.json", Paths.sessions / "timers.json"):
+            self._migrate_single_legacy_timers_file(legacy_path)
+
+    def _migrate_single_legacy_timers_file(self, legacy_path: Path) -> None:
+        """Migrate a single legacy timers.json file into self.storage_path."""
+        try:
+            if not legacy_path.exists() or legacy_path.resolve() == self.storage_path.resolve():
+                return
+        except OSError:
+            return
+
+        try:
+            legacy_raw = legacy_path.read_text(encoding="utf-8").strip()
+            legacy_data = json.loads(legacy_raw) if legacy_raw else []
+        except Exception as e:
+            logger.error("Failed to read legacy timers from %s: %s", legacy_path, e)
+            return
+
+        if isinstance(legacy_data, dict):
+            legacy_items = list(legacy_data.values())
+        elif isinstance(legacy_data, list):
+            legacy_items = legacy_data
+        else:
+            logger.warning("Unexpected legacy timers format in %s; skipping migration.", legacy_path)
+            return
+
+        existing_items: List[Dict[str, Any]] = []
+        if self.storage_path.exists():
+            try:
+                existing_raw = self.storage_path.read_text(encoding="utf-8").strip()
+                parsed_existing = json.loads(existing_raw) if existing_raw else []
+                if isinstance(parsed_existing, dict):
+                    existing_items = list(parsed_existing.values())
+                elif isinstance(parsed_existing, list):
+                    existing_items = parsed_existing
+            except Exception as e:
+                logger.error("Failed to read root timers from %s during migration: %s", self.storage_path, e)
+                return
+
+        merged_items: List[Dict[str, Any]] = []
+        seen_ids: Set[str] = set()
+        for item in existing_items:
+            if isinstance(item, dict) and item.get("id"):
+                tid = str(item["id"])
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    merged_items.append(item)
+
+        migrated_count = 0
+        for item in legacy_items:
+            if isinstance(item, dict) and item.get("id"):
+                tid = str(item["id"])
+                if tid not in seen_ids:
+                    seen_ids.add(tid)
+                    merged_items.append(item)
+                    migrated_count += 1
+
+        sync_atomic_write_json(self.storage_path, merged_items)
+        try:
+            legacy_path.unlink()
+        except OSError as e:
+            logger.warning("Failed to remove legacy timers file %s: %s", legacy_path, e)
+        logger.info(
+            "Migrated %d timers from %s to %s (total=%d).",
+            migrated_count,
+            legacy_path,
+            self.storage_path,
+            len(merged_items),
+        )
 
     def _load_timers(self) -> None:
         """Load timers atomically from storage JSON file."""
@@ -1047,78 +1197,90 @@ class BackgroundScheduler:
     # Dispatching & Interactive Gates
     # -------------------------------------------------------------------------
 
-    async def _dispatch_timer(self, timer: TimerEntry, override_text: Optional[str] = None) -> None:
-        """Deliver frozen reminder directly via channel without LLM inference."""
-        text = override_text or f"⏰ <b>Promemoria:</b> {timer.messaggio}"
+    async def _dispatch_timer(self, timer: TimerEntry, override_text: Optional[str] = None, is_catchup: bool = False) -> None:
+        """Emit timer triggered event and deliver plain text notification without Telegram UI/markup."""
+        eff_catchup = is_catchup or (bool(override_text and "recupero" in override_text.lower()))
+        actions = [
+            {"id": f"timer_snz_{timer.id}_5", "label": "💤 +5m", "command": f"/promemoria snooze {timer.id} 5", "callback_data": f"timer_snooze_{timer.id}_5", "row": 0},
+            {"id": f"timer_snz_{timer.id}_15", "label": "💤 +15m", "command": f"/promemoria snooze {timer.id} 15", "callback_data": f"timer_snooze_{timer.id}_15", "row": 0},
+            {"id": f"timer_snz_{timer.id}_60", "label": "💤 +1h", "command": f"/promemoria snooze {timer.id} 60", "callback_data": f"timer_snooze_{timer.id}_60", "row": 0},
+            {"id": f"timer_done_{timer.id}", "label": "✅ Fatto", "command": f"/promemoria cancel {timer.id}", "callback_data": f"timer_done_{timer.id}", "row": 0},
+        ]
+        event = SchedulerEvent(
+            event_type=SchedulerEventType.TIMER_TRIGGERED,
+            agent=timer.agente,
+            channel=timer.canale,
+            chat_id=timer.chat_id,
+            data={
+                "timer_id": timer.id,
+                "message": override_text or timer.messaggio,
+                "raw_message": timer.messaggio,
+                "due_at": timer.due_at,
+                "is_catchup": eff_catchup,
+                "actions": actions,
+            },
+        )
+        await self.emit_event(event)
 
-        reply_markup = None
-        try:
-            from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-
-            keyboard = [
-                [
-                    InlineKeyboardButton("💤 +5m", callback_data=f"timer_snooze_{timer.id}_5"),
-                    InlineKeyboardButton("💤 +15m", callback_data=f"timer_snooze_{timer.id}_15"),
-                    InlineKeyboardButton("💤 +1h", callback_data=f"timer_snooze_{timer.id}_60"),
-                    InlineKeyboardButton("✅ Fatto", callback_data=f"timer_done_{timer.id}"),
-                ]
-            ]
-            reply_markup = InlineKeyboardMarkup(keyboard)
-        except ImportError:
-            reply_markup = None
-
-        if self._channel_manager:
+        text = override_text or f"⏰ Promemoria: {timer.messaggio}"
+        if self._channel_manager and not self._has_channel_listener(timer.canale):
             try:
                 await self._channel_manager.send_proactive_message(
                     channel_name=timer.canale,
                     agent_name=timer.agente,
                     text=text,
                     chat_id=timer.chat_id,
-                    reply_markup=reply_markup,
+                    actions=actions,
                 )
             except Exception as e:
                 logger.error("Failed to send proactive timer message for %s: %s", timer.id, e)
-        else:
+        elif not self._channel_manager and not self._event_listeners:
             print(f"\n{text}\n")
 
     async def _send_routine_approval_request(self, routine: RoutineEntry) -> None:
-        """Send interactive Telegram gate message with approval buttons."""
-        reply_markup = None
-        try:
-            from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-            keyboard = [
-                [
-                    InlineKeyboardButton("✅ Esegui ora", callback_data=f"routine_approve_{routine.id}"),
-                    InlineKeyboardButton("❌ Salta", callback_data=f"routine_skip_{routine.id}"),
-                ]
-            ]
-            reply_markup = InlineKeyboardMarkup(keyboard)
-        except ImportError:
-            reply_markup = None
+        """Emit routine approval request event and deliver plain notification."""
+        actions = [
+            {"id": f"routine_app_{routine.id}", "label": "✅ Esegui ora", "command": f"/automazione run {routine.id}", "callback_data": f"routine_approve_{routine.id}", "row": 0},
+            {"id": f"routine_skip_{routine.id}", "label": "❌ Salta", "command": f"/automazione skip {routine.id}", "callback_data": f"routine_skip_{routine.id}", "row": 0},
+        ]
+        event = SchedulerEvent(
+            event_type=SchedulerEventType.ROUTINE_APPROVAL_REQUEST,
+            agent=routine.agente,
+            channel=routine.canale,
+            data={
+                "routine_id": routine.id,
+                "nome": routine.nome,
+                "tipo": routine.tipo,
+                "quando": routine.quando,
+                "actions": actions,
+            },
+        )
+        await self.emit_event(event)
 
         text = (
-            f"🔔 <b>Richiesta Approvazione Routine:</b>\n"
-            f"📌 <b>Nome:</b> {html.escape(routine.nome)}\n"
-            f"🆔 <code>{routine.id}</code> (Tipo: <i>{routine.tipo}</i>, Agente: <i>{routine.agente}</i>)\n\n"
+            f"🔔 Richiesta Approvazione Routine:\n"
+            f"📌 Nome: {routine.nome}\n"
+            f"🆔 {routine.id} (Tipo: {routine.tipo}, Agente: {routine.agente})\n\n"
             f"Confermi l'esecuzione immediata?"
         )
 
-        if self._channel_manager:
+        if self._channel_manager and not self._has_channel_listener(routine.canale):
             try:
                 await self._channel_manager.send_proactive_message(
                     channel_name=routine.canale,
                     agent_name=routine.agente,
                     text=text,
-                    reply_markup=reply_markup,
+                    reply_markup={"action": "approval", "routine_id": routine.id},
+                    actions=actions,
                 )
             except Exception as e:
                 logger.error("Failed to send routine approval request for %s: %s", routine.id, e)
-        else:
+        elif not self._channel_manager and not self._event_listeners:
             print(f"\n[APPROVAL REQUEST] {routine.nome} ({routine.id})\n")
 
     async def _dispatch_routine_result(self, routine: RoutineEntry, text: str) -> None:
         """Deliver routine execution result to the configured communication channel."""
-        if self._channel_manager:
+        if self._channel_manager and not self._has_channel_listener(routine.canale):
             try:
                 await self._channel_manager.send_proactive_message(
                     channel_name=routine.canale,
@@ -1127,7 +1289,7 @@ class BackgroundScheduler:
                 )
             except Exception as e:
                 logger.error("Failed to dispatch routine result for %s: %s", routine.id, e)
-        else:
+        elif not self._channel_manager and not self._event_listeners:
             print(f"\n{text}\n")
 
     # -------------------------------------------------------------------------
@@ -1233,11 +1395,19 @@ class BackgroundScheduler:
     async def _execute_tool_deterministic(self, tool_name: str, tool_args: Any, agent_name: str) -> Any:
         """Direct deterministic execution of a tool via ToolDispatcher (zero LLM token)."""
         if not self._dispatcher:
-            return f"[Tool '{tool_name}' non eseguibile: dispatcher non inizializzato]"
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Tool '{tool_name}' non eseguibile: dispatcher non inizializzato"
+            )
 
         tool_config = self._dispatcher.get_tool_config(tool_name)
         if not tool_config:
-            return f"[Tool '{tool_name}' non trovato nel registro]"
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Tool '{tool_name}' non trovato nel registro"
+            )
 
         parsed_args = tool_args
         if tool_config.tool_instance and hasattr(tool_config.tool_instance, "parse_cli_args") and isinstance(tool_args, str):
@@ -1255,10 +1425,10 @@ class BackgroundScheduler:
             return await tool_config.func()
 
     async def _execute_agent_isolated(self, routine: RoutineEntry, prompt: str) -> str:
-        """Execute agent on a prompt inside an isolated sandbox session (sessions/routines/)."""
+        """Execute agent on a prompt inside an isolated sandbox session (state/routines/)."""
         from core.subagents.runner import SubagentRunner
 
-        routines_sess_dir = Paths.sessions / "routines"
+        routines_sess_dir = Paths.routines_sessions
         routines_sess_dir.mkdir(parents=True, exist_ok=True)
         session_file = routines_sess_dir / f"sess_routine_{routine.id}_{uuid.uuid4().hex[:6]}.json"
 
@@ -1315,10 +1485,7 @@ class BackgroundScheduler:
                 tool_res = await self._execute_tool_deterministic(routine.tool, routine.tool_args, routine.agente)
                 final_output = str(tool_res)
 
-                notification = (
-                    f"⚙️ <b>Routine Eseguita:</b> <i>{html.escape(routine.nome)}</i>\n\n"
-                    f"{html.escape(final_output)}"
-                )
+                notification = f"⚙️ Routine Eseguita: {routine.nome}\n\n{final_output}"
                 await self._dispatch_routine_result(routine, notification)
                 await self._record_causal_trace(
                     routine=routine,
@@ -1326,21 +1493,46 @@ class BackgroundScheduler:
                     tool_args=tool_args_used,
                     synthesis=final_output,
                 )
+                await self.emit_event(
+                    SchedulerEvent(
+                        event_type=SchedulerEventType.ROUTINE_COMPLETED,
+                        agent=routine.agente,
+                        channel=routine.canale,
+                        data={
+                            "routine_id": routine.id,
+                            "nome": routine.nome,
+                            "tipo": routine.tipo,
+                            "output": final_output,
+                            "success": True,
+                        },
+                    )
+                )
 
             elif routine.tipo == "agentico":
                 synthesis = await self._execute_agent_isolated(routine, routine.prompt or "")
                 final_output = synthesis
 
-                notification = (
-                    f"🤖 <b>Routine '{html.escape(routine.nome)}' ({routine.agente}):</b>\n\n"
-                    f"{final_output}"
-                )
+                notification = f"🤖 Routine '{routine.nome}' ({routine.agente}):\n\n{final_output}"
                 await self._dispatch_routine_result(routine, notification)
                 await self._record_causal_trace(
                     routine=routine,
                     tool_called=None,
                     tool_args=None,
                     synthesis=final_output,
+                )
+                await self.emit_event(
+                    SchedulerEvent(
+                        event_type=SchedulerEventType.ROUTINE_COMPLETED,
+                        agent=routine.agente,
+                        channel=routine.canale,
+                        data={
+                            "routine_id": routine.id,
+                            "nome": routine.nome,
+                            "tipo": routine.tipo,
+                            "output": final_output,
+                            "success": True,
+                        },
+                    )
                 )
 
             elif routine.tipo == "ibrido":
@@ -1359,10 +1551,7 @@ class BackgroundScheduler:
                 synthesis = await self._execute_agent_isolated(routine, injected_prompt)
                 final_output = synthesis
 
-                notification = (
-                    f"⚡ <b>Routine '{html.escape(routine.nome)}' ({routine.agente}):</b>\n\n"
-                    f"{final_output}"
-                )
+                notification = f"⚡ Routine '{routine.nome}' ({routine.agente}):\n\n{final_output}"
                 await self._dispatch_routine_result(routine, notification)
                 await self._record_causal_trace(
                     routine=routine,
@@ -1370,13 +1559,144 @@ class BackgroundScheduler:
                     tool_args=tool_args_used,
                     synthesis=final_output,
                 )
+                await self.emit_event(
+                    SchedulerEvent(
+                        event_type=SchedulerEventType.ROUTINE_COMPLETED,
+                        agent=routine.agente,
+                        channel=routine.canale,
+                        data={
+                            "routine_id": routine.id,
+                            "nome": routine.nome,
+                            "tipo": routine.tipo,
+                            "output": final_output,
+                            "success": True,
+                        },
+                    )
+                )
+
+            elif routine.tipo == "pipeline":
+                steps = routine.pipeline or routine.tools or []
+                step_results = []
+                prev_output = ""
+
+                for idx, step in enumerate(steps, 1):
+                    if isinstance(step, dict):
+                        tool_name = step.get("tool") or step.get("name") or ""
+                        raw_args = step.get("tool_args") if "tool_args" in step else step.get("args")
+                        req_prev = step.get("requires_prev_success", False)
+                    else:
+                        tool_name = str(step)
+                        raw_args = None
+                        req_prev = False
+
+                    if req_prev and step_results and not step_results[-1]["success"]:
+                        logger.warning(
+                            "Pipeline '%s' step %d (%s) skipped: previous step failed.",
+                            routine.id, idx, tool_name
+                        )
+                        step_results.append({
+                            "step": idx,
+                            "tool": tool_name,
+                            "success": False,
+                            "error": "Skipped: previous dependency failed",
+                        })
+                        continue
+
+                    resolved_args = self._resolve_pipeline_args(raw_args, prev_output)
+
+                    try:
+                        tool_res = await self._execute_tool_deterministic(tool_name, resolved_args, routine.agente)
+                        is_success = getattr(tool_res, "success", not (isinstance(tool_res, str) and tool_res.startswith("[Tool '")))
+
+                        if is_success:
+                            out_str = str(getattr(tool_res, "output", tool_res))
+                            err_str = None
+                            step_results.append({
+                                "step": idx,
+                                "tool": tool_name,
+                                "success": True,
+                                "output": out_str,
+                            })
+                            prev_output = out_str
+                        else:
+                            err_str = str(getattr(tool_res, "error", None) or (tool_res if isinstance(tool_res, str) else "Errore sconosciuto"))
+                            out_str = str(getattr(tool_res, "output", ""))
+                            logger.error(
+                                "Pipeline routine '%s' step %d ('%s') failed: %s",
+                                routine.id, idx, tool_name, err_str or out_str
+                            )
+                            step_results.append({
+                                "step": idx,
+                                "tool": tool_name,
+                                "success": False,
+                                "error": err_str or out_str,
+                            })
+                    except Exception as step_exc:
+                        logger.error(
+                            "Pipeline routine '%s' step %d ('%s') raised exception: %s",
+                            routine.id, idx, tool_name, step_exc, exc_info=True
+                        )
+                        step_results.append({
+                            "step": idx,
+                            "tool": tool_name,
+                            "success": False,
+                            "error": str(step_exc),
+                        })
+
+                ok_count = sum(1 for s in step_results if s["success"])
+                total_count = len(step_results)
+                summary_lines = [f"Pipeline '{routine.nome}' completata ({ok_count}/{total_count} passi con successo):"]
+                for s in step_results:
+                    icon = "✅" if s["success"] else "❌"
+                    detail = s.get("output") if s["success"] else s.get("error")
+                    short_detail = (str(detail)[:120] + "...") if detail and len(str(detail)) > 120 else str(detail)
+                    summary_lines.append(f"• Passo {s['step']} [{s['tool']}]: {icon} {short_detail}")
+                final_output = "\n".join(summary_lines)
+
+                notification = f"⛓️ Routine Pipeline '{routine.nome}':\n\n{final_output}"
+                await self._dispatch_routine_result(routine, notification)
+                await self._record_causal_trace(
+                    routine=routine,
+                    tool_called=f"pipeline[{', '.join(s['tool'] for s in step_results)}]",
+                    tool_args=None,
+                    synthesis=final_output,
+                )
+                await self.emit_event(
+                    SchedulerEvent(
+                        event_type=SchedulerEventType.ROUTINE_COMPLETED,
+                        agent=routine.agente,
+                        channel=routine.canale,
+                        data={
+                            "routine_id": routine.id,
+                            "nome": routine.nome,
+                            "tipo": routine.tipo,
+                            "output": final_output,
+                            "step_results": step_results,
+                            "success": ok_count == total_count,
+                        },
+                    )
+                )
             else:
-                raise ValueError(f"Tipo routine non supportato: '{routine.tipo}'")
+                raise ValidationError(f"Tipo routine non supportato: '{routine.tipo}'", field="tipo")
 
         except Exception as e:
             logger.error("Error executing routine %s: %s", routine.id, e, exc_info=True)
             final_output = f"❌ Errore durante l'esecuzione della routine '{routine.nome}': {e}"
             await self._dispatch_routine_result(routine, final_output)
+            await self.emit_event(
+                SchedulerEvent(
+                    event_type=SchedulerEventType.ROUTINE_FAILED,
+                    agent=routine.agente,
+                    channel=routine.canale,
+                    data={
+                        "routine_id": routine.id,
+                        "nome": routine.nome,
+                        "tipo": routine.tipo,
+                        "error": str(e),
+                        "success": False,
+                    },
+                )
+            )
         finally:
             now = datetime.now().astimezone()
             routine.last_run = now.isoformat()
@@ -1412,7 +1732,7 @@ class BackgroundScheduler:
         """Toggle routine enabled/disabled state."""
         routine = self.routines.get(routine_id)
         if not routine:
-            raise ValueError(f"Routine '{routine_id}' non trovata.")
+            raise ValidationError(f"Routine '{routine_id}' non trovata.", field="routine_id")
 
         routine.enabled = not routine.enabled
         if routine.enabled:
@@ -1443,6 +1763,35 @@ class BackgroundScheduler:
     def get_routines(self) -> List[RoutineEntry]:
         """Return list of all registered routines sorted by name."""
         return sorted(list(self.routines.values()), key=lambda r: r.nome)
+
+    def delete_routine(self, routine_id: str) -> bool:
+        """Delete a routine by ID and persist changes to routines.yaml."""
+        if routine_id in self.routines:
+            del self.routines[routine_id]
+            self._save_routines()
+            logger.info("Deleted routine %s", routine_id)
+            return True
+        return False
+
+    @staticmethod
+    def _resolve_pipeline_args(raw_args: Any, prev_output: Any) -> Any:
+        """Deterministically and recursively interpolate {prev_output} and {last_output} placeholders."""
+        if raw_args is None:
+            return None
+        prev_str = str(prev_output) if prev_output is not None else ""
+        if isinstance(raw_args, str):
+            return raw_args.replace("{prev_output}", prev_str).replace("{last_output}", prev_str)
+        if isinstance(raw_args, dict):
+            return {
+                k: BackgroundScheduler._resolve_pipeline_args(v, prev_output)
+                for k, v in raw_args.items()
+            }
+        if isinstance(raw_args, list):
+            return [
+                BackgroundScheduler._resolve_pipeline_args(elem, prev_output)
+                for elem in raw_args
+            ]
+        return raw_args
 
     # -------------------------------------------------------------------------
     # Autonomous Heartbeat Engine (Multi-Agent & Quiet-by-Default)

@@ -40,11 +40,17 @@ class BaseTool(ABC):
     """
     name: str = ""
     description: str = ""
+    user_command: bool = True
+    exclude_from_schema: bool = False
+    allow_in_subagents: bool = True
+    system_only: bool = False
     parameters: Dict[str, Any] = {
         "type": "object",
         "properties": {},
         "required": []
     }
+    reflex_criteria: Optional[str] = None
+    reflex_parameter_questions: Optional[Dict[str, Any]] = None
 
     def __init__(self):
         """Initialize BaseTool with sensible fallbacks for name and description."""
@@ -94,9 +100,18 @@ class BaseTool(ABC):
     def get_reflex_criteria(self) -> str:
         """Return the reflex triggering criteria description for this tool.
 
-        Default implementation: returns self.description.
+        Default implementation: returns self.reflex_criteria or self.description.
         """
+        if getattr(self, "reflex_criteria", None):
+            return str(self.reflex_criteria)
         return self.description
+
+    def get_reflex_parameter_questions(self) -> Optional[Dict[str, Any]]:
+        """Return the reflex parameter extraction questions for this tool, if any.
+
+        Default implementation: returns self.reflex_parameter_questions or None.
+        """
+        return getattr(self, "reflex_parameter_questions", None)
 
     def parse_cli_args(self, raw_args: Union[str, list, dict]) -> Dict[str, Any]:
         """Convert raw textual or tokenized CLI arguments into a parameters-compatible dict.

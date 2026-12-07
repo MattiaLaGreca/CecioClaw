@@ -190,6 +190,12 @@ class EngineExecutor:
         suppress_next_text = False
 
         max_iterations = int(self._engine.agent_config.get("max_iterations") or self._engine.config.get_default("global.max_iterations", 25))
+        raw_max_tc = self._engine.agent_config.get("max_tool_calls_per_turn")
+        if not isinstance(raw_max_tc, (int, float, str)) or isinstance(raw_max_tc, bool):
+            raw_max_tc = self._engine.config.get_default("global.max_tool_calls_per_turn", 10)
+        if not isinstance(raw_max_tc, (int, float, str)) or isinstance(raw_max_tc, bool):
+            raw_max_tc = 10
+        max_tool_calls_per_turn = int(raw_max_tc)
         for iteration in range(max_iterations):
             if getattr(self._engine, "_abort_requested", False) is True:
                 logger.info("Abort signal detected before iteration %d, cancelling.", iteration + 1)
@@ -309,6 +315,14 @@ class EngineExecutor:
                     ai_response = str(llm_res)
                     tool_calls = None
                     reasoning_content = ""
+
+                if max_tool_calls_per_turn > 0 and tool_calls and len(tool_calls) > max_tool_calls_per_turn:
+                    logger.warning(
+                        "LLM requested %d tool calls in a single turn; capping at %d",
+                        len(tool_calls),
+                        max_tool_calls_per_turn,
+                    )
+                    tool_calls = tool_calls[:max_tool_calls_per_turn]
 
                 last_finish_reason = getattr(self._engine, "last_finish_reason", None)
                 self._engine.last_finish_reason = None
